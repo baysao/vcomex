@@ -25,7 +25,14 @@ func (r *InMemoryPositionRepository) ListOpenPositions(_ context.Context, subAcc
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
-	return r.positions[subAccountNo], nil
+	var openPositions []*entity.Position
+	for _, p := range r.positions[subAccountNo] {
+		if p.OpenQuantity > 0 {
+			copied := *p
+			openPositions = append(openPositions, &copied)
+		}
+	}
+	return openPositions, nil
 }
 
 // FindByContract tìm vị thế mở theo hợp đồng

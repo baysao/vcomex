@@ -12,6 +12,7 @@ type OrderRepository interface {
 	FindByID(ctx context.Context, orderID int64) (*entity.Order, error)
 	FindByClientOrderID(ctx context.Context, clientOrderID string) (*entity.Order, error)
 	UpdateStatus(ctx context.Context, orderID int64, status entity.OrderStatus) error
+	ListPendingBySubAccount(ctx context.Context, subAccountNo string) ([]*entity.Order, error)
 }
 
 // PreTradeRiskValidator định nghĩa Driven Port kiểm tra 5 bước rủi ro trước giao dịch (< 2ms)

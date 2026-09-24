@@ -68,6 +68,21 @@ func (r *InMemoryOrderRepository) UpdateStatus(ctx context.Context, orderID int6
 	return nil
 }
 
+func (r *InMemoryOrderRepository) ListPendingBySubAccount(ctx context.Context, subAccountNo string) ([]*entity.Order, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	var pendingOrders []*entity.Order
+	for _, ord := range r.ordersByID {
+		if ord.SubAccountNo == subAccountNo {
+			if ord.Status == entity.OrderStatusPendingSend || ord.Status == entity.OrderStatusSent || ord.Status == entity.OrderStatusPartialFilled {
+				copied := *ord
+				pendingOrders = append(pendingOrders, &copied)
+			}
+		}
+	}
+	return pendingOrders, nil
+}
+
 // GetAll returns all saved orders (useful for test assertions)
 func (r *InMemoryOrderRepository) GetAll() []*entity.Order {
 	r.mu.RLock()
