@@ -1,0 +1,89 @@
+# ==============================================================================
+# FCom Trading Platform - PostgreSQL High Availability Patroni Cluster Configuration
+# Spec Reference: fcom-disaster-recovery-drp.md (Multi-DC Active-Passive Architecture)
+# DC-1: Ha Noi (Primary & Sync Standby) | DC-2: TP. Ho Chi Minh (DR Standby)
+# ==============================================================================
+
+scope: fcom-db-cluster
+namespace: /service/fcom-trading
+
+# Distributed Consensus Store (etcd3)
+etcd3:
+  hosts:
+    - 10.100.1.10:2379
+    - 10.100.1.11:2379
+    - 10.100.1.12:2379
+
+# Bootstrap & Cluster Settings
+bootstrap:
+  dcs:
+    ttl: 30
+    loop_wait: 10
+    retry_timeout: 10
+    maximum_lag_on_failover: 1048576 # 1MB max lag
+    synchronous_mode: true
+    synchronous_mode_strict: false
+    synchronous_node_count: 1
+    
+    postgresql:
+      use_pg_rewind: true
+      use_slots: true
+      parameters:
+        shared_buffers: 8GB
+        work_mem: 64MB
+        maintenance_work_mem: 512MB
+        wal_level: replica
+        max_wal_senders: 10
+        max_replication_slots: 10
+        wal_keep_size: 2048MB
+        hot_standby: "on"
+        hot_standby_feedback: "on"
+        synchronous_commit: "on"
+        archive_mode: "on"
+        archive_command: "envdir /etc/wal-e.d/env wal-e wal-push %p"
+        logging_collector: "on"
+        log_destination: "csvlog"
+        log_directory: "log"
+        log_filename: "postgresql-%Y-%m-%d_%H%M%S.log"
+        log_min_messages: "warning"
+        log_min_error_statement: "error"
+        log_line_prefix: "%m [%p] %q%u@%d "
+
+  initdb:
+    - encoding: UTF8
+    - data-checksums
+
+  pg_hba:
+    - host replication replicator 10.100.0.0/16 md5
+    - host replication replicator 10.200.0.0/16 md5
+    - host all all 10.100.0.0/16 scram-sha-256
+    - host all all 10.200.0.0/16 scram-sha-256
+    - host all all 127.0.0.1/32 scram-sha-256
+
+# REST API for HAProxy / PgBouncer Health Checks
+restapi:
+  listen: 0.0.0.0:8008
+  connect_address: ${NODE_IP}:8008
+
+# PostgreSQL Node Daemon Settings
+postgresql:
+  listen: 0.0.0.0:5432
+  connect_address: ${NODE_IP}:5432
+  data_dir: /var/lib/postgresql/data/fcom-db
+  bin_dir: /usr/lib/postgresql/16/bin
+  pgpass: /etc/patroni/.pgpass
+  authentication:
+    replication:
+      username: replicator
+      password: ${PATRONI_REPLICATION_PASSWORD}
+    superuser:
+      username: postgres
+      password: ${PATRONI_SUPERUSER_PASSWORD}
+
+# Standby Cluster Configuration for DC-2 (DR Site TP.HCM)
+# standby_cluster:
+#   host: 10.100.1.20 # DC-1 VIP / HAProxy
+#   port: 5432
+#   primary_slot_name: fcom_dc2_dr_slot
+#   create_replica_methods:
+#     - basebackup

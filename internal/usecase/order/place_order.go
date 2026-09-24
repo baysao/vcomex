@@ -1,0 +1,135 @@
+package order
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/shopspring/decimal"
+
+	"fcom-trading-platform/internal/domain/entity"
+	"fcom-trading-platform/internal/domain/port"
+)
+
+// PlaceOrderInput chứa dữ liệu đầu vào cho Use Case đặt lệnh
+type PlaceOrderInput struct {
+	OrderID       int64
+	ClientOrderID string
+	SubAccountNo  string
+	ContractCode  string
+	Side          entity.OrderSide
+	OrderType     entity.OrderType
+	Price         decimal.Decimal
+	Quantity      int64
+}
+
+// PlaceOrderOutput chứa kết quả trả về sau khi đặt lệnh thành công
+type PlaceOrderOutput struct {
+	Order *entity.Order
+}
+
+// PlaceOrderUseCase thực thi quy trình điều phối đặt lệnh tuân thủ Clean Architecture
+type PlaceOrderUseCase struct {
+	subAccountRepo port.SubAccountRepository
+	contractRepo   port.ContractRepository
+	orderRepo      port.OrderRepository
+	riskValidator  port.PreTradeRiskValidator
+	fixGateway     port.FIXGatewayPort
+	eventPublisher port.OrderEventPublisher
+}
+
+// NewPlaceOrderUseCase khởi tạo Use Case với các Ports được tiêm phụ thuộc (Dependency Injection)
+func NewPlaceOrderUseCase(
+	subAccountRepo port.SubAccountRepository,
+	contractRepo port.ContractRepository,
+	orderRepo port.OrderRepository,
+	riskValidator port.PreTradeRiskValidator,
+	fixGateway port.FIXGatewayPort,
+	eventPublisher port.OrderEventPublisher,
+) *PlaceOrderUseCase {
+	return &PlaceOrderUseCase{
+		subAccountRepo: subAccountRepo,
+		contractRepo:   contractRepo,
+		orderRepo:      orderRepo,
+		riskValidator:  riskValidator,
+		fixGateway:     fixGateway,
+		eventPublisher: eventPublisher,
+	}
+}
+
+// Execute thực thi 10 bước kiểm tra và định tuyến lệnh
+func (uc *PlaceOrderUseCase) Execute(ctx context.Context, input PlaceOrderInput) (*PlaceOrderOutput, error) {
+	// 1. Kiểm tra tồn tại và tính hợp lệ của tiểu khoản
+	subAccount, err := uc.subAccountRepo.FindBySubAccountNo(ctx, input.SubAccountNo)
+	if err != nil {
+		return nil, fmt.Errorf("lookup sub-account %s: %w", input.SubAccountNo, err)
+	}
+	if subAccount.Status != "ACTIVE" {
+		return nil, fmt.Errorf("%w: sub-account %s is %s", entity.ErrAccountLocked, subAccount.SubAccountNo, subAccount.Status)
+	}
+
+	// 2. Tra cứu thông số hợp đồng hàng hóa MXV
+	contract, err := uc.contractRepo.FindByCode(ctx, input.ContractCode)
+	if err != nil {
+		return nil, fmt.Errorf("lookup contract %s: %w", input.ContractCode, err)
+	}
+
+	// 3. Khởi tạo Entity Order ở trạng thái PENDING_SEND
+	orderID := input.OrderID
+	if orderID == 0 {
+		orderID = time.Now().UnixNano()
+	}
+
+	ord, err := entity.NewOrder(
+		orderID,
+		input.ClientOrderID,
+		input.SubAccountNo,
+		input.ContractCode,
+		input.Side,
+		input.OrderType,
+		input.Price,
+		input.Quantity,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("create order entity: %w", err)
+	}
+
+	// 4. Kiểm tra Pre-trade Risk In-Memory (< 2ms)
+	if err := uc.riskValidator.ValidatePreTradeRisk(ctx, ord, subAccount, contract); err != nil {
+		_ = ord.Reject(err.Error())
+		_ = uc.orderRepo.Save(ctx, ord)
+		_ = uc.eventPublisher.PublishOrderRejected(ctx, ord, err.Error())
+		if errors.Is(err, entity.ErrPreTradeRiskFailed) {
+			return nil, err
+		}
+		return nil, fmt.Errorf("%w: %w", entity.ErrPreTradeRiskFailed, err)
+	}
+
+	// 5. Lưu Order PENDING_SEND vào Repository
+	if err := uc.orderRepo.Save(ctx, ord); err != nil {
+		return nil, fmt.Errorf("persist pending order: %w", err)
+	}
+
+	// 6. Gửi điện FIX 35=D (New Order Single) sang Sở MXV
+	mxvOrderID, err := uc.fixGateway.SendNewOrderSingle(ctx, ord)
+	if err != nil {
+		_ = ord.Reject("FIX Gateway error: " + err.Error())
+		_ = uc.orderRepo.Save(ctx, ord)
+		_ = uc.eventPublisher.PublishOrderRejected(ctx, ord, err.Error())
+		return nil, fmt.Errorf("fix gateway send order: %w", err)
+	}
+
+	// 7. Cập nhật trạng thái SENT và lưu vết
+	if err := ord.MarkSent(mxvOrderID); err != nil {
+		return nil, fmt.Errorf("mark order sent: %w", err)
+	}
+	if err := uc.orderRepo.Save(ctx, ord); err != nil {
+		return nil, fmt.Errorf("update sent order: %w", err)
+	}
+
+	// 8. Phát sinh sự kiện Kafka OrderPlaced
+	_ = uc.eventPublisher.PublishOrderPlaced(ctx, ord)
+
+	return &PlaceOrderOutput{Order: ord}, nil
+}
