@@ -49,7 +49,12 @@ var (
 	// ErrTransactionNotFound phát sinh khi không tìm thấy giao dịch tiền
 	ErrTransactionNotFound = errors.New("cash transaction not found")
 
+	// ErrInstructionNotFound phát sinh khi không tìm thấy chỉ lệnh ngân hàng
+	ErrInstructionNotFound = errors.New("bank instruction not found")
+
+	// ErrInstructionExists phát sinh khi lưu trùng IdempotencyKey — idempotent, không ghi đè
+	ErrInstructionExists = errors.New("bank instruction already exists for idempotency key")
+
 	// ErrOptimisticLocking bí danh cho ErrOptimisticLockConflict
 	ErrOptimisticLocking = ErrOptimisticLockConflict
 )
-
