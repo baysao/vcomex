@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"fcom-trading-platform/internal/infrastructure/security"
+	appsec "fcom-trading-platform/internal/security"
 	"fcom-trading-platform/internal/usecase/customer"
 )
 
@@ -17,6 +18,7 @@ func NewCustomerHandler(service *customer.CustomerService) *CustomerHandler {
 }
 
 func (h *CustomerHandler) CreateCustomer(w http.ResponseWriter, r *http.Request) {
+	appsec.SetSecurityHeaders(w)
 	if r.Method != http.MethodPost {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
@@ -58,6 +60,17 @@ func (h *CustomerHandler) CreateCustomer(w http.ResponseWriter, r *http.Request)
 }
 
 func (h *CustomerHandler) SubmitToMXV(w http.ResponseWriter, r *http.Request, id string) {
+	appsec.SetSecurityHeaders(w)
+	if err := appsec.ValidateID(id); err != nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+			"success": false,
+			"error":   "invalid id",
+		})
+		return
+	}
+
 	actor := security.ActorFromContext(r.Context())
 	if actor.UserID == "" {
 		actor = security.Actor{
@@ -87,10 +100,22 @@ func (h *CustomerHandler) SubmitToMXV(w http.ResponseWriter, r *http.Request, id
 }
 
 func (h *CustomerHandler) ApproveCustomer(w http.ResponseWriter, r *http.Request, id string) {
+	appsec.SetSecurityHeaders(w)
+	if err := appsec.ValidateID(id); err != nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+			"success": false,
+			"error":   "invalid id",
+		})
+		return
+	}
+
 	var body struct {
 		Note string `json:"note"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&body)
+	body.Note = appsec.SanitizeText(body.Note, appsec.MaxFreeTextLen)
 
 	actor := security.ActorFromContext(r.Context())
 	if actor.UserID == "" {
@@ -121,10 +146,22 @@ func (h *CustomerHandler) ApproveCustomer(w http.ResponseWriter, r *http.Request
 }
 
 func (h *CustomerHandler) RejectCustomer(w http.ResponseWriter, r *http.Request, id string) {
+	appsec.SetSecurityHeaders(w)
+	if err := appsec.ValidateID(id); err != nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+			"success": false,
+			"error":   "invalid id",
+		})
+		return
+	}
+
 	var body struct {
 		Reason string `json:"reason"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&body)
+	body.Reason = appsec.SanitizeText(body.Reason, appsec.MaxFreeTextLen)
 
 	actor := security.ActorFromContext(r.Context())
 	if actor.UserID == "" {
@@ -155,6 +192,17 @@ func (h *CustomerHandler) RejectCustomer(w http.ResponseWriter, r *http.Request,
 }
 
 func (h *CustomerHandler) GetCustomerDetail(w http.ResponseWriter, r *http.Request, id string) {
+	appsec.SetSecurityHeaders(w)
+	if err := appsec.ValidateID(id); err != nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+			"success": false,
+			"error":   "invalid id",
+		})
+		return
+	}
+
 	detail, err := h.service.GetCustomerDetail(r.Context(), id)
 	if err != nil {
 		w.Header().Set("Content-Type", "application/json")

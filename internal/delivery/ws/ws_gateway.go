@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+
+	"fcom-trading-platform/internal/security"
 )
 
 // Tên header/query theo quy ước delivery/http có sẵn (X-User-ID...).
@@ -105,15 +107,27 @@ func (g *Gateway) Count() int {
 
 // ServeHTTP xu ly handshake WS: auth -> sub ton tai -> throttle -> cap -> upgrade.
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	// 1) Auth: thieu X-User-ID -> 401
+	// 1) Auth: thieu X-User-ID -> 401; dinh danh sai format (A03/A07) -> 401
 	userID := strings.TrimSpace(r.Header.Get(HeaderUserID))
 	if userID == "" {
 		http.Error(w, "missing X-User-ID", http.StatusUnauthorized)
 		return
 	}
+	if err := security.ValidateID(userID); err != nil {
+		http.Error(w, "invalid X-User-ID", http.StatusUnauthorized)
+		return
+	}
 
-	// 2) Sub-account phai ton tai -> 403
+	// 2) Sub-account phai ton tai -> 403; dinh danh sai format -> 400
 	sub := strings.TrimSpace(r.URL.Query().Get(QuerySub))
+	if sub == "" {
+		http.Error(w, fmt.Sprintf("sub-account %q not found", sub), http.StatusForbidden)
+		return
+	}
+	if err := security.ValidateID(sub); err != nil {
+		http.Error(w, "invalid sub format", http.StatusBadRequest)
+		return
+	}
 	if _, ok := g.knownSubs[sub]; !ok {
 		http.Error(w, fmt.Sprintf("sub-account %q not found", sub), http.StatusForbidden)
 		return

@@ -92,3 +92,37 @@ func TestCustomerHandler_ApproveCustomer_SoD_Violation(t *testing.T) {
 		t.Errorf("expected status 403 Forbidden for SoD violation, got %d", w.Code)
 	}
 }
+
+func TestCustomerHandler_ApproveCustomer_InvalidIDRejected(t *testing.T) {
+	handler, _ := setupTestCustomerHandler()
+
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/backoffice/customers/bad/approve", bytes.NewReader([]byte(`{"note":"Approved"}`)))
+	req.Header.Set("X-User-ID", "1001")
+	req.Header.Set("X-User-Role", "ROLE_CHECKER")
+
+	w := httptest.NewRecorder()
+	// A03: id chứa ký tự ngoài whitelist / injection-ish → chặn ở cửa vào (400).
+	handler.ApproveCustomer(w, req, "sub; DROP TABLE customers")
+
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("expected status 400 for invalid id, got %d: %s", w.Code, w.Body.String())
+	}
+	if got := w.Header().Get("X-Content-Type-Options"); got != "nosniff" {
+		t.Errorf("expected security header nosniff on error response, got %q", got)
+	}
+}
+
+func TestCustomerHandler_GetCustomerDetail_PathTraversalIDRejected(t *testing.T) {
+	handler, _ := setupTestCustomerHandler()
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/backoffice/customers/x", nil)
+	w := httptest.NewRecorder()
+	handler.GetCustomerDetail(w, req, "../../etc/passwd")
+
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("expected status 400 for path-traversal id, got %d: %s", w.Code, w.Body.String())
+	}
+	if got := w.Header().Get("X-Frame-Options"); got != "DENY" {
+		t.Errorf("expected security header DENY on error response, got %q", got)
+	}
+}

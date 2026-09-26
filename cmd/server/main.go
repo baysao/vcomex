@@ -30,6 +30,7 @@ import (
 	"fcom-trading-platform/internal/delivery/ws"
 	"fcom-trading-platform/internal/domain/entity"
 	"fcom-trading-platform/internal/infrastructure/security"
+	appsec "fcom-trading-platform/internal/security"
 	"fcom-trading-platform/internal/usecase/customer"
 	"fcom-trading-platform/internal/usecase/order"
 )
@@ -138,7 +139,21 @@ func (h *orderHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	price, err := decimal.NewFromString(req.Price)
+	// Input validation (A03/A07): định danh whitelist + money luôn decimal (Rule #1).
+	if err := appsec.ValidateID(req.ClientOrderID); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid client_order_id")
+		return
+	}
+	if err := appsec.ValidateID(req.SubAccountNo); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid sub_account_no")
+		return
+	}
+	if err := appsec.ValidateID(req.ContractCode); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid contract_code")
+		return
+	}
+
+	price, err := appsec.ValidateAmount(req.Price)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, "price phai la decimal string")
 		return
@@ -237,7 +252,7 @@ func main() {
 	log.Printf("WS: max_connections=%d stream_interval=%dms throttle=>10 reconnect/s -> 429 (TC-WS-THR-01)", wsMaxConns, streamIntervalMS)
 	log.Printf("FRD-03: %d subs seeded; order spam guard 50/5s -> 429 + Risk alert (15m ban)", len(subs))
 
-	if err := http.ListenAndServe(addr, mux); err != nil && !errors.Is(err, http.ErrServerClosed) {
+	if err := http.ListenAndServe(addr, appsec.SecurityHeadersMiddleware(mux)); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatalf("server error: %v", err)
 	}
 }

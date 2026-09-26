@@ -136,3 +136,34 @@ func RunScenario2Drill(
 
 	return report, nil
 }
+
+// RunScenario1Drill thực thi bài diễn tập phục hồi sự cố mất toàn bộ Datacenter
+func RunScenario1Drill(
+	ctx context.Context,
+	ctrl *DCFailoverController,
+	targetDC string,
+	activeOrders []*entity.Order,
+	stepLatencies map[string]time.Duration,
+) (*DrillReport, error) {
+	if ctrl == nil {
+		return nil, fmt.Errorf("dc failover controller is nil")
+	}
+
+	primaryID := ctrl.GetActivePrimary()
+	if primaryID == "" {
+		return nil, ErrNoStandbyDCAvailable
+	}
+
+	// 1. Kích hoạt sự cố mất toàn bộ DC chính
+	if err := ctrl.SimulateDCCrash(primaryID); err != nil {
+		return nil, fmt.Errorf("simulate dc crash: %w", err)
+	}
+
+	// 2. Chạy quá trình chuyển vùng sang target DC
+	report, err := ctrl.ExecuteFailover(ctx, targetDC, activeOrders, stepLatencies)
+	if err != nil {
+		return nil, fmt.Errorf("execute dc failover: %w", err)
+	}
+
+	return report, nil
+}
