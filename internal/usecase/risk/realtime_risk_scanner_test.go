@@ -161,7 +161,7 @@ func TestRealtimeRiskScanner_LifecycleAndTickProcessing(t *testing.T) {
 	tick := port.PriceTick{
 		ContractCode: "ZCEH26",
 		Price:        decimal.NewFromInt(1380),
-		Timestamp:    time.Now().Unix(),
+		Timestamp:    time.Now(),
 	}
 	_ = streamPort.PublishTick(ctx, tick)
 

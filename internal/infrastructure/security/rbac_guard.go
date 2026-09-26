@@ -1,0 +1,204 @@
+package security
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"fcom-trading-platform/internal/domain/entity"
+)
+
+// Sentinel errors cho RBAC Guard
+var (
+	ErrForbidden    = errors.New("ERR_FORBIDDEN: access denied by RBAC guard")
+	ErrUnauthorized = errors.New("ERR_UNAUTHORIZED: missing or invalid authentication")
+)
+
+// Định nghĩa 3 tầng vai trò chuẩn Backoffice 9999
+const (
+	RoleMaker       = "ROLE_MAKER"        // Tầng 1: Giao dịch viên / Kế toán viên
+	RoleChecker     = "ROLE_CHECKER"      // Tầng 2: Kiểm soát viên / Kế toán trưởng
+	RoleAdmin       = "ROLE_ADMIN"        // Tầng 3: Quản trị hệ thống
+	RoleRiskManager = "ROLE_RISK_MANAGER" // Tầng 3: Giám sát rủi ro
+)
+
+// Định nghĩa các hành động nghiệp vụ
+const (
+	ActionCreate  = "CREATE"
+	ActionApprove = "APPROVE"
+	ActionReject  = "REJECT"
+	ActionView    = "VIEW"
+	ActionManage  = "MANAGE"
+)
+
+// roleLevel ánh xạ vai trò thành cấp bậc thẩm quyền
+var roleLevel = map[string]int{
+	RoleMaker:       1,
+	RoleChecker:     2,
+	RoleAdmin:       3,
+	RoleRiskManager: 3,
+}
+
+// actionMinRole ánh xạ hành động tối thiểu theo vai trò
+var actionMinRole = map[string]int{
+	ActionCreate:  1, // Maker trở lên
+	ActionView:    1, // Maker trở lên
+	ActionApprove: 2, // Checker trở lên
+	ActionReject:  2, // Checker trở lên
+	ActionManage:  3, // Admin trở lên
+}
+
+// Actor đại diện cho người thực thi hành động trong hệ thống
+type Actor struct {
+	UserID    string
+	Username  string
+	Role      string
+	IPAddress string
+}
+
+type actorContextKey struct{}
+
+func WithActor(ctx context.Context, actor Actor) context.Context {
+	return context.WithValue(ctx, actorContextKey{}, actor)
+}
+
+func ActorFromContext(ctx context.Context) Actor {
+	if actor, ok := ctx.Value(actorContextKey{}).(Actor); ok {
+		return actor
+	}
+	return Actor{}
+}
+
+// AuditLogger interface cho WORM Audit Log
+type AuditLogger interface {
+	LogSecurityViolation(entry SecurityViolationEntry) error
+}
+
+// SecurityViolationEntry bản ghi vi phạm bảo mật SEV-1
+type SecurityViolationEntry struct {
+	Timestamp         time.Time `json:"timestamp"`
+	Severity          string    `json:"severity"`
+	ViolationType     string    `json:"violation_type"`
+	ActorUserID       string    `json:"actor_user_id"`
+	ActorUsername      string    `json:"actor_username"`
+	ActorRole         string    `json:"actor_role"`
+	AttemptedAction   string    `json:"attempted_action"`
+	AttemptedResource string    `json:"attempted_resource"`
+	IPAddress         string    `json:"ip_address"`
+	Message           string    `json:"message"`
+}
+
+// DynamicPermissionChecker interface cho dynamic permission lookup
+type DynamicPermissionChecker interface {
+	EnforceDynamicPermission(ctx context.Context, userID string, functionCode string, action string) (bool, error)
+}
+
+// RBACGuard thực thi phân quyền 3 tầng và bảo vệ nguyên tắc Bất kiêm nhiệm
+type RBACGuard struct {
+	auditLogger    AuditLogger
+	dynamicChecker DynamicPermissionChecker
+}
+
+// NewRBACGuard khởi tạo RBAC Guard với WORM Audit Logger
+func NewRBACGuard(logger AuditLogger) *RBACGuard {
+	return &RBACGuard{auditLogger: logger}
+}
+
+// SetDynamicChecker thiết lập dynamic permission checker
+func (g *RBACGuard) SetDynamicChecker(checker DynamicPermissionChecker) {
+	g.dynamicChecker = checker
+}
+
+// Enforce kiểm tra thẩm quyền của actor đối với hành động trên tài nguyên
+// Trả về nil nếu hợp lệ, ErrUnauthorized nếu thiếu xác thực, ErrForbidden nếu vi phạm
+func (g *RBACGuard) Enforce(actor Actor, requiredAction string, resource string) error {
+	// Kiểm tra xác thực cơ bản
+	if actor.UserID == "" || actor.Role == "" {
+		return fmt.Errorf("%w: missing user_id or role", ErrUnauthorized)
+	}
+
+	// Lấy cấp bậc thẩm quyền của actor
+	actorLevel, known := roleLevel[actor.Role]
+	if !known {
+		g.logViolation(actor, requiredAction, resource, "UNKNOWN_ROLE")
+		return fmt.Errorf("%w: unknown role %q", ErrForbidden, actor.Role)
+	}
+
+	// Lấy cấp bậc tối thiểu yêu cầu cho hành động
+	minLevel, actionKnown := actionMinRole[requiredAction]
+	if !actionKnown {
+		return fmt.Errorf("%w: unknown action %q", ErrForbidden, requiredAction)
+	}
+
+	// So sánh thẩm quyền
+	if actorLevel < minLevel {
+		g.logViolation(actor, requiredAction, resource, "SOD_MAKER_CHECKER_BREACH")
+		return fmt.Errorf("%w: role %s (level %d) cannot perform %s (requires level %d)",
+			ErrForbidden, actor.Role, actorLevel, requiredAction, minLevel)
+	}
+
+	return nil
+}
+
+// EnforceDynamic kiểm tra cả thẩm quyền cấp bậc (Role) và quyền động theo ma trận phân quyền
+func (g *RBACGuard) EnforceDynamic(ctx context.Context, actor Actor, functionCode string, action string) error {
+	if err := g.Enforce(actor, action, functionCode); err != nil {
+		return err
+	}
+
+	if g.dynamicChecker != nil {
+		allowed, err := g.dynamicChecker.EnforceDynamicPermission(ctx, actor.UserID, functionCode, action)
+		if err != nil {
+			return err
+		}
+		if !allowed {
+			g.logViolation(actor, action, functionCode, "DYNAMIC_PERMISSION_DENIED")
+			return fmt.Errorf("%w: user %s denied action %s on function %s", ErrForbidden, actor.UserID, action, functionCode)
+		}
+	}
+	return nil
+}
+
+// EnforceSoD kiểm tra nguyên tắc Bất kiêm nhiệm: Maker không được tự duyệt giao dịch của mình
+func (g *RBACGuard) EnforceSoD(checkerID string, makerID string, resource string) error {
+	if checkerID == makerID {
+		if g.auditLogger != nil {
+			_ = g.auditLogger.LogSecurityViolation(SecurityViolationEntry{
+				Timestamp:         time.Now().UTC(),
+				Severity:          "SEV-1",
+				ViolationType:     "SOD_SELF_APPROVAL_BREACH",
+				ActorUserID:       checkerID,
+				AttemptedAction:   ActionApprove,
+				AttemptedResource: resource,
+				Message: fmt.Sprintf(
+					"SECURITY ALERT: User %s attempted to approve own transaction on %s",
+					checkerID, resource),
+			})
+		}
+		return fmt.Errorf("%w: checker_id=%s equals maker_id=%s",
+			entity.ErrUnauthorizedChecker, checkerID, makerID)
+	}
+	return nil
+}
+
+// logViolation ghi bản ghi SEV-1 SECURITY ALERT vào WORM Audit Chain
+func (g *RBACGuard) logViolation(actor Actor, action string, resource string, violationType string) {
+	if g.auditLogger == nil {
+		return
+	}
+	_ = g.auditLogger.LogSecurityViolation(SecurityViolationEntry{
+		Timestamp:         time.Now().UTC(),
+		Severity:          "SEV-1",
+		ViolationType:     violationType,
+		ActorUserID:       actor.UserID,
+		ActorUsername:      actor.Username,
+		ActorRole:         actor.Role,
+		AttemptedAction:   action,
+		AttemptedResource: resource,
+		IPAddress:         actor.IPAddress,
+		Message: fmt.Sprintf(
+			"SECURITY ALERT: %s (%s) attempted unauthorized %s on %s from %s",
+			actor.Username, actor.Role, action, resource, actor.IPAddress),
+	})
+}

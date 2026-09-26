@@ -61,6 +61,10 @@ type mockEventPubForTestnet struct {
 	rejected []*entity.Order
 }
 
+func (m *mockEventPubForTestnet) PublishExecutionReport(_ context.Context, ord *entity.Order) error {
+	return nil
+}
+
 func (m *mockEventPubForTestnet) PublishOrderPlaced(_ context.Context, ord *entity.Order) error {
 	m.placed = append(m.placed, ord)
 	return nil

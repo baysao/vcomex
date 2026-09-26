@@ -21,6 +21,9 @@ const (
 type SubAccount struct {
 	SubAccountNo        string          `db:"sub_account_no" json:"sub_account_no"` // Ví dụ: 045C000123-1
 	AccountNumber       string          `db:"account_number" json:"account_number"`
+	CustomerID          string          `db:"customer_id" json:"customer_id,omitempty"`
+	AccountType         string          `db:"account_type" json:"account_type,omitempty"`         // MARGIN, TRADING
+	AccountSubType      string          `db:"account_sub_type" json:"account_sub_type,omitempty"` // NORMAL, LME, SPREAD, NANO
 	SubAccountType      SubAccountType  `db:"sub_account_type" json:"sub_account_type"`
 	AccountTypeID       string          `db:"account_type_id" json:"account_type_id"`
 	FeeSchemeID         *string         `db:"fee_scheme_id" json:"fee_scheme_id,omitempty"`

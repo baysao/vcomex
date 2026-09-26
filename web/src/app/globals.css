@@ -1,0 +1,207 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap');
+
+:root {
+  /* Canvas & Surface - Binance Pro Dark Canvas */
+  --canvas-dark: #0b0e11;
+  --surface-card-dark: #1e2329;
+  --surface-elevated-dark: #2b3139;
+  --hairline-on-dark: #2b3139;
+  --border-strong: #474d57;
+
+  /* Brand Accent - Binance Iconic Yellow */
+  --primary: #fcd535;
+  --primary-active: #f0b90b;
+  --primary-disabled: #3a3a1f;
+  --on-primary: #181a20;
+
+  /* Trading Colors */
+  --trading-up: #0ecb81;
+  --trading-up-bg: rgba(14, 203, 129, 0.12);
+  --trading-down: #f6465d;
+  --trading-down-bg: rgba(246, 70, 93, 0.12);
+  --trading-ref: #f5ac37;
+  --accent-turquoise: #2dbdb6;
+  --info: #3b82f6;
+
+  /* Text & Labels */
+  --text-on-dark: #ffffff;
+  --text-body: #eaecef;
+  --text-muted: #707a8a;
+  --text-muted-strong: #929aa5;
+
+  /* Shape Tokens (Shape Consistency Lock) */
+  --radius-xs: 2px;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-pill: 9999px;
+
+  /* Spacing Scale (Base 4px) */
+  --space-xxs: 4px;
+  --space-xs: 8px;
+  --space-sm: 12px;
+  --space-md: 16px;
+  --space-lg: 24px;
+  --space-xl: 32px;
+
+  /* Typography */
+  --font-text: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: 'JetBrains Mono', 'IBM Plex Sans', monospace;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body {
+  height: 100%;
+  width: 100%;
+  background-color: var(--canvas-dark);
+  color: var(--text-body);
+  font-family: var(--font-text);
+  font-size: 13px;
+  line-height: 1.4;
+  overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Tabular numbers for financial integrity */
+.tabular-nums,
+.num-cell,
+.ticker-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.2px;
+}
+
+/* Custom Scrollbars */
+::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--canvas-dark);
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--hairline-on-dark);
+  border-radius: var(--radius-xs);
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--border-strong);
+}
+
+/* Realtime Price Blinking Animations */
+@keyframes flashGreen {
+  0% {
+    background-color: rgba(14, 203, 129, 0.35);
+    color: #ffffff;
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
+@keyframes flashRed {
+  0% {
+    background-color: rgba(246, 70, 93, 0.35);
+    color: #ffffff;
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
+.flash-up {
+  animation: flashGreen 300ms ease-out forwards;
+}
+
+.flash-down {
+  animation: flashRed 300ms ease-out forwards;
+}
+
+/* Layout Utilities */
+.workstation-container {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  width: 100vw;
+  background-color: var(--canvas-dark);
+}
+
+.workstation-body {
+  display: grid;
+  grid-template-columns: 320px 1fr 340px;
+  height: calc(100dvh - 50px);
+  width: 100%;
+  overflow: hidden;
+  gap: 1px;
+  background-color: var(--hairline-on-dark);
+}
+
+.panel-card {
+  background-color: var(--surface-card-dark);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  position: relative;
+}
+
+.panel-header {
+  height: 36px;
+  min-height: 36px;
+  padding: 0 var(--space-sm);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--hairline-on-dark);
+  background-color: var(--surface-card-dark);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted-strong);
+}
+
+/* Interactive Elements */
+button {
+  font-family: inherit;
+  cursor: pointer;
+  border: none;
+  outline: none;
+  transition: all 0.15s ease;
+}
+
+button:active {
+  transform: translateY(1px);
+}
+
+input,
+select {
+  font-family: inherit;
+  outline: none;
+  border: 1px solid var(--hairline-on-dark);
+  background-color: var(--canvas-dark);
+  color: var(--text-on-dark);
+  border-radius: var(--radius-sm);
+  transition: border-color 0.15s ease;
+}
+
+input:focus,
+select:focus {
+  border-color: var(--primary);
+}
+
+/* Micro Status Pulse */
+@keyframes pulseSafe {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.7; }
+}
+
+.pulse-status {
+  animation: pulseSafe 2s infinite ease-in-out;
+}

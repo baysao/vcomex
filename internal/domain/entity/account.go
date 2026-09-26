@@ -1,18 +1,44 @@
 package entity
 
-import "time"
+import (
+	"errors"
+	"strings"
+	"time"
+)
 
 // CustomerType phân loại khách hàng
 type CustomerType string
 
 const (
 	CustomerTypeIndividual   CustomerType = "INDIVIDUAL"   // Cá nhân
-	CustomerTypeOrganization CustomerType = "ORGANIZATION" // Tổ chức / Doanh nghiệp
+	CustomerTypeCorporate    CustomerType = "CORPORATE"    // Tổ chức / Doanh nghiệp
+	CustomerTypeOrganization CustomerType = "ORGANIZATION" // Alias cho Doanh nghiệp
 )
 
-// Customer đại diện cho hồ sơ định danh của khách hàng
+type CustomerStatus string
+
+const (
+	CustomerStatusPendingKYC CustomerStatus = "PENDING_KYC"
+	CustomerStatusPending    CustomerStatus = "PENDING"
+	CustomerStatusActive     CustomerStatus = "ACTIVE"
+	CustomerStatusRejected   CustomerStatus = "REJECTED"
+	CustomerStatusClosed     CustomerStatus = "CLOSED"
+)
+
+var (
+	ErrInvalidCustomerName = errors.New("họ tên khách hàng không được để trống")
+	ErrInvalidCustomerType = errors.New("loại khách hàng phải là INDIVIDUAL hoặc CORPORATE/ORGANIZATION")
+	ErrInvalidIDNumber     = errors.New("số giấy tờ/mã số thuế không hợp lệ")
+	ErrInvalidAge          = errors.New("khách hàng cá nhân phải từ 18 tuổi trở lên")
+	ErrInvalidTaxCode      = errors.New("mã số thuế doanh nghiệp không được để trống")
+	ErrInvalidEmail        = errors.New("địa chỉ email không hợp lệ")
+	ErrInvalidStatusChange = errors.New("chuyển đổi trạng thái khách hàng không hợp lệ")
+)
+
+// Customer đại diện cho hồ sơ định danh của khách hàng (HDSD 2.3)
 type Customer struct {
 	CustomerID      string       `db:"customer_id" json:"customer_id"`
+	CustomerCode    string       `db:"customer_code" json:"customer_code,omitempty"`
 	UserID          *int64       `db:"user_id" json:"user_id,omitempty"`
 	FullName        string       `db:"full_name" json:"full_name"`
 	CustomerType    CustomerType `db:"customer_type" json:"customer_type"`
@@ -26,13 +52,78 @@ type Customer struct {
 	Email           string       `db:"email" json:"email"`
 	PhoneNumber     string       `db:"phone_number" json:"phone_number"`
 	Address         string       `db:"address" json:"address,omitempty"`
+	MailingAddress  string       `db:"mailing_address" json:"mailing_address,omitempty"`
+	Nationality     string       `db:"nationality" json:"nationality,omitempty"`
+	MaritalStatus   string       `db:"marital_status" json:"marital_status,omitempty"`
 	TaxCode         string       `db:"tax_code" json:"tax_code,omitempty"`
 	CallPIN         string       `db:"call_pin" json:"-"`
-	Status          string       `db:"status" json:"status"` // PENDING, ACTIVE, REJECTED, CLOSED
+	Status          string       `db:"status" json:"status"` // PENDING_KYC, ACTIVE, REJECTED, CLOSED
 	IsOnlineTrading bool         `db:"is_online_trading" json:"is_online_trading"`
 	IsCallTrading   bool         `db:"is_call_trading" json:"is_call_trading"`
+	MakerID         int64        `db:"maker_id" json:"maker_id,omitempty"`
+	CheckerID       int64        `db:"checker_id" json:"checker_id,omitempty"`
+	ApprovedAt      *time.Time   `db:"approved_at" json:"approved_at,omitempty"`
+	RejectedAt      *time.Time   `db:"rejected_at" json:"rejected_at,omitempty"`
+	RejectReason    string       `db:"reject_reason" json:"reject_reason,omitempty"`
 	CreatedAt       time.Time    `db:"created_at" json:"created_at"`
 	UpdatedAt       time.Time    `db:"updated_at" json:"updated_at"`
+	VersionID       int64        `db:"version_id" json:"version_id"`
+}
+
+func (c *Customer) IsIndividual() bool {
+	return c.CustomerType == CustomerTypeIndividual
+}
+
+func (c *Customer) IsCorporate() bool {
+	return c.CustomerType == CustomerTypeCorporate || c.CustomerType == CustomerTypeOrganization
+}
+
+func (c *Customer) Validate() error {
+	if strings.TrimSpace(c.FullName) == "" {
+		return ErrInvalidCustomerName
+	}
+	if !c.IsIndividual() && !c.IsCorporate() {
+		return ErrInvalidCustomerType
+	}
+	if strings.TrimSpace(c.IDNumber) == "" {
+		return ErrInvalidIDNumber
+	}
+	if strings.TrimSpace(c.Email) == "" || !strings.Contains(c.Email, "@") {
+		return ErrInvalidEmail
+	}
+
+	if c.IsIndividual() {
+		if c.DOB == nil || c.DOB.IsZero() {
+			return ErrInvalidAge
+		}
+		age := time.Now().Year() - c.DOB.Year()
+		if time.Now().Before(c.DOB.AddDate(age, 0, 0)) {
+			age--
+		}
+		if age < 18 {
+			return ErrInvalidAge
+		}
+	} else if c.IsCorporate() {
+		if strings.TrimSpace(c.TaxCode) == "" && strings.TrimSpace(c.IDNumber) == "" {
+			return ErrInvalidTaxCode
+		}
+	}
+
+	return nil
+}
+
+func (c *Customer) CanTransitionTo(targetStatus CustomerStatus) bool {
+	st := CustomerStatus(c.Status)
+	switch st {
+	case CustomerStatusPendingKYC, CustomerStatusPending:
+		return targetStatus == CustomerStatusActive || targetStatus == CustomerStatusRejected || targetStatus == CustomerStatusClosed
+	case CustomerStatusActive:
+		return targetStatus == CustomerStatusClosed
+	case CustomerStatusRejected, CustomerStatusClosed:
+		return false
+	default:
+		return false
+	}
 }
 
 // TradingAccount đại diện cho tài khoản lưu ký chính tại TVKD và Sở MXV

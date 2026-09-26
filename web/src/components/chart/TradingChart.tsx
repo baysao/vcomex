@@ -1,0 +1,273 @@
+'use client';
+
+import React, { useEffect, useRef, useState } from 'react';
+import { createChart, IChartApi, ISeriesApi, ColorType } from 'lightweight-charts';
+import { Contract, CandleData } from '@/types/trading';
+
+interface TradingChartProps {
+  contract: Contract;
+  candles: CandleData[];
+}
+
+const TIMEFRAMES = ['1m', '5m', '15m', '1h', '1D'] as const;
+
+export const TradingChart: React.FC<TradingChartProps> = ({ contract, candles }) => {
+  const chartContainerRef = useRef<HTMLDivElement>(null);
+  const chartRef = useRef<IChartApi | null>(null);
+  const candleSeriesRef = useRef<ISeriesApi<'Candlestick'> | null>(null);
+  const volumeSeriesRef = useRef<ISeriesApi<'Histogram'> | null>(null);
+
+  const [activeTimeframe, setActiveTimeframe] = useState<string>('15m');
+  const [hoveredCandle, setHoveredCandle] = useState<CandleData | null>(null);
+
+  useEffect(() => {
+    if (!chartContainerRef.current) return;
+
+    // Create chart
+    const chart = createChart(chartContainerRef.current, {
+      layout: {
+        background: { type: ColorType.Solid, color: '#1e2329' },
+        textColor: '#929aa5',
+        fontSize: 11,
+      },
+      grid: {
+        vertLines: { color: 'rgba(43, 49, 57, 0.4)' },
+        horzLines: { color: 'rgba(43, 49, 57, 0.4)' },
+      },
+      crosshair: {
+        vertLine: {
+          color: '#fcd535',
+          width: 1,
+          style: 3, // dashed
+          labelBackgroundColor: '#2b3139',
+        },
+        horzLine: {
+          color: '#fcd535',
+          width: 1,
+          style: 3,
+          labelBackgroundColor: '#2b3139',
+        },
+      },
+      rightPriceScale: {
+        borderColor: '#2b3139',
+        scaleMargins: {
+          top: 0.1,
+          bottom: 0.22,
+        },
+      },
+      timeScale: {
+        borderColor: '#2b3139',
+        timeVisible: true,
+        secondsVisible: false,
+      },
+    });
+
+    chartRef.current = chart;
+
+    // Add Candlestick Series
+    const candleSeries = chart.addCandlestickSeries({
+      upColor: '#0ecb81',
+      downColor: '#f6465d',
+      borderVisible: true,
+      borderUpColor: '#0ecb81',
+      borderDownColor: '#f6465d',
+      wickUpColor: '#0ecb81',
+      wickDownColor: '#f6465d',
+    });
+    candleSeriesRef.current = candleSeries;
+
+    // Add Volume Series
+    const volumeSeries = chart.addHistogramSeries({
+      priceFormat: {
+        type: 'volume',
+      },
+      priceScaleId: '', // Overlay on bottom
+    });
+    volumeSeries.priceScale().applyOptions({
+      scaleMargins: {
+        top: 0.8,
+        bottom: 0,
+      },
+    });
+    volumeSeriesRef.current = volumeSeries;
+
+    // Format candle and volume data
+    const formattedCandles = candles.map((c) => ({
+      time: c.time as any,
+      open: c.open,
+      high: c.high,
+      low: c.low,
+      close: c.close,
+    }));
+
+    const formattedVolume = candles.map((c) => ({
+      time: c.time as any,
+      value: c.volume,
+      color: c.close >= c.open ? 'rgba(14, 203, 129, 0.35)' : 'rgba(246, 70, 93, 0.35)',
+    }));
+
+    candleSeries.setData(formattedCandles);
+    volumeSeries.setData(formattedVolume);
+
+    // Crosshair move subscription for Legend
+    chart.subscribeCrosshairMove((param) => {
+      if (
+        param.point === undefined ||
+        !param.time ||
+        param.point.x < 0 ||
+        param.point.x > chartContainerRef.current!.clientWidth ||
+        param.point.y < 0 ||
+        param.point.y > chartContainerRef.current!.clientHeight
+      ) {
+        setHoveredCandle(null);
+      } else {
+        const candle = candles.find((c) => c.time === param.time);
+        if (candle) {
+          setHoveredCandle(candle);
+        }
+      }
+    });
+
+    // Resize Observer
+    const resizeObserver = new ResizeObserver((entries) => {
+      if (entries.length === 0 || !entries[0].contentRect) return;
+      const { width, height } = entries[0].contentRect;
+      chart.applyOptions({ width, height });
+    });
+
+    resizeObserver.observe(chartContainerRef.current);
+
+    return () => {
+      resizeObserver.disconnect();
+      chart.remove();
+      chartRef.current = null;
+    };
+  }, [candles]);
+
+  // Update latest price when contract tick updates
+  useEffect(() => {
+    if (!candleSeriesRef.current || candles.length === 0) return;
+    const lastCandle = candles[candles.length - 1];
+    if (lastCandle) {
+      candleSeriesRef.current.update({
+        time: lastCandle.time as any,
+        open: lastCandle.open,
+        high: Math.max(lastCandle.high, contract.lastPrice),
+        low: Math.min(lastCandle.low, contract.lastPrice),
+        close: contract.lastPrice,
+      });
+    }
+  }, [contract.lastPrice, candles]);
+
+  const activeCandle = hoveredCandle || candles[candles.length - 1];
+  const isUp = contract.change >= 0;
+  const priceColor = isUp ? 'var(--trading-up)' : 'var(--trading-down)';
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', width: '100%', position: 'relative' }}>
+      {/* Chart Top Bar */}
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          padding: '6px 12px',
+          borderBottom: '1px solid var(--hairline-on-dark)',
+          backgroundColor: 'var(--surface-card-dark)',
+          flexWrap: 'wrap',
+          gap: '8px',
+        }}
+      >
+        {/* Symbol & Ticker metrics */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
+          <div>
+            <span style={{ fontSize: '15px', fontWeight: 700, color: 'var(--text-on-dark)' }}>
+              {contract.symbol}
+            </span>
+            <span style={{ fontSize: '11px', color: 'var(--text-muted)', marginLeft: '6px' }}>
+              {contract.name} ({contract.exchange})
+            </span>
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'baseline', gap: '8px' }}>
+            <span style={{ fontSize: '18px', fontWeight: 700, color: priceColor }} className="tabular-nums">
+              {contract.lastPrice.toFixed(2)}
+            </span>
+            <span style={{ fontSize: '12px', fontWeight: 600, color: priceColor }} className="tabular-nums">
+              {isUp ? `+${contract.changePercent.toFixed(2)}%` : `${contract.changePercent.toFixed(2)}%`}
+            </span>
+          </div>
+
+          <div style={{ display: 'flex', gap: '12px', fontSize: '11px', color: 'var(--text-muted)' }}>
+            <div>
+              24h High: <span style={{ color: 'var(--text-body)', fontWeight: 500 }} className="tabular-nums">{contract.high.toFixed(2)}</span>
+            </div>
+            <div>
+              24h Low: <span style={{ color: 'var(--text-body)', fontWeight: 500 }} className="tabular-nums">{contract.low.toFixed(2)}</span>
+            </div>
+            <div>
+              24h Vol: <span style={{ color: 'var(--text-body)', fontWeight: 500 }} className="tabular-nums">{contract.volume.toLocaleString()}</span>
+            </div>
+          </div>
+        </div>
+
+        {/* Timeframe selector */}
+        <div style={{ display: 'flex', gap: '2px', backgroundColor: 'var(--canvas-dark)', padding: '2px', borderRadius: 'var(--radius-sm)' }}>
+          {TIMEFRAMES.map((tf) => (
+            <button
+              key={tf}
+              onClick={() => setActiveTimeframe(tf)}
+              style={{
+                padding: '2px 8px',
+                fontSize: '11px',
+                fontWeight: activeTimeframe === tf ? 600 : 400,
+                color: activeTimeframe === tf ? 'var(--primary)' : 'var(--text-muted)',
+                backgroundColor: activeTimeframe === tf ? 'var(--surface-elevated-dark)' : 'transparent',
+                borderRadius: 'var(--radius-xs)',
+              }}
+            >
+              {tf}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* OHLC Bar Overlay Legend */}
+      {activeCandle && (
+        <div
+          style={{
+            position: 'absolute',
+            top: '44px',
+            left: '12px',
+            zIndex: 10,
+            display: 'flex',
+            gap: '12px',
+            fontSize: '11px',
+            color: 'var(--text-muted)',
+            pointerEvents: 'none',
+          }}
+          className="tabular-nums"
+        >
+          <span>
+            Time:{' '}
+            <strong style={{ color: 'var(--text-body)' }}>
+              {new Date(activeCandle.time * 1000).toLocaleTimeString([], {
+                hour: '2-digit',
+                minute: '2-digit',
+                hour12: false,
+              })}
+            </strong>
+          </span>
+          <span>O: <strong style={{ color: 'var(--text-body)' }}>{activeCandle.open.toFixed(2)}</strong></span>
+          <span>H: <strong style={{ color: 'var(--trading-up)' }}>{activeCandle.high.toFixed(2)}</strong></span>
+          <span>L: <strong style={{ color: 'var(--trading-down)' }}>{activeCandle.low.toFixed(2)}</strong></span>
+          <span>C: <strong style={{ color: activeCandle.close >= activeCandle.open ? 'var(--trading-up)' : 'var(--trading-down)' }}>{activeCandle.close.toFixed(2)}</strong></span>
+          <span>Vol: <strong style={{ color: 'var(--text-body)' }}>{activeCandle.volume}</strong></span>
+        </div>
+      )}
+
+      {/* Chart Canvas Area */}
+      <div ref={chartContainerRef} style={{ flex: 1, width: '100%', minHeight: '260px' }} />
+    </div>
+  );
+};

@@ -1,0 +1,218 @@
+package cash
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"fcom-trading-platform/internal/domain/entity"
+	"fcom-trading-platform/internal/infrastructure/security"
+
+	"github.com/shopspring/decimal"
+)
+
+// Sentinel errors cho Backoffice Approval
+var (
+	ErrTransactionNotFound             = errors.New("cash transaction not found")
+	ErrTransactionNotPending           = errors.New("transaction is not in pending status")
+	ErrMakerCannotApproveOwnTransaction = errors.New("SoD violation: maker cannot approve own transaction")
+)
+
+// CashTransactionRepository interface truy vấn giao dịch tiền
+type CashTransactionRepository interface {
+	FindByID(ctx context.Context, transID int64) (*entity.CashTransaction, error)
+	FindPending(ctx context.Context, filter PendingFilter) ([]entity.CashTransaction, error)
+	UpdateStatus(ctx context.Context, trans *entity.CashTransaction) error
+}
+
+// SubAccountRepository interface cập nhật số dư tiểu khoản
+type SubAccountRepository interface {
+	FindByNo(ctx context.Context, subAccountNo string) (*entity.SubAccount, error)
+	UpdateWithVersionCheck(ctx context.Context, account *entity.SubAccount, expectedVersion int64) error
+}
+
+// PendingFilter bộ lọc truy vấn giao dịch chờ duyệt
+type PendingFilter struct {
+	Status       *entity.TransStatus
+	TransCode    *entity.TransCode
+	SubAccountNo *string
+}
+
+// CashApprovalUseCase quản lý hàng đợi duyệt giao dịch tiền Maker-Checker
+type CashApprovalUseCase struct {
+	txnRepo    CashTransactionRepository
+	acctRepo   SubAccountRepository
+	rbacGuard  *security.RBACGuard
+}
+
+// NewCashApprovalUseCase khởi tạo use case duyệt tiền Backoffice
+func NewCashApprovalUseCase(
+	txnRepo CashTransactionRepository,
+	acctRepo SubAccountRepository,
+	rbacGuard *security.RBACGuard,
+) *CashApprovalUseCase {
+	return &CashApprovalUseCase{
+		txnRepo:   txnRepo,
+		acctRepo:  acctRepo,
+		rbacGuard: rbacGuard,
+	}
+}
+
+// GetPendingTransactions truy vấn giao dịch có trạng thái PENDING/PENDING_APPROVAL
+func (uc *CashApprovalUseCase) GetPendingTransactions(ctx context.Context, filter PendingFilter) ([]entity.CashTransaction, error) {
+	return uc.txnRepo.FindPending(ctx, filter)
+}
+
+// ApproveTransaction phê duyệt giao dịch tiền theo nguyên tắc Maker-Checker
+func (uc *CashApprovalUseCase) ApproveTransaction(
+	ctx context.Context,
+	transID int64,
+	checkerID string,
+	note string,
+) error {
+	// 1. Tải giao dịch
+	trans, err := uc.txnRepo.FindByID(ctx, transID)
+	if err != nil {
+		return fmt.Errorf("%w: id=%d", ErrTransactionNotFound, transID)
+	}
+
+	// 2. Kiểm tra nguyên tắc Bất kiêm nhiệm: maker_id != checker_id
+	if trans.MakerID == checkerID {
+		return ErrMakerCannotApproveOwnTransaction
+	}
+
+	// 3. Kiểm tra trạng thái giao dịch
+	if trans.Status != entity.TransStatusPending && trans.Status != entity.TransStatusPendingApproval {
+		return fmt.Errorf("%w: current=%s", ErrTransactionNotPending, trans.Status)
+	}
+
+	// 4. Tải tiểu khoản để cập nhật số dư
+	account, err := uc.acctRepo.FindByNo(ctx, trans.SubAccountNo)
+	if err != nil {
+		return fmt.Errorf("load sub_account %s: %w", trans.SubAccountNo, err)
+	}
+	expectedVersion := account.VersionID
+
+	// 5. Cập nhật số dư theo mã giao dịch sử dụng domain methods chuẩn
+	switch trans.TransCode {
+	case entity.TransCodeDT01:
+		// DT01 -> DT02: Duyệt nộp tiền ký quỹ MXV (pending -> confirmed)
+		if err := account.ConfirmDepositMXV(trans.Amount); err != nil {
+			return fmt.Errorf("confirm deposit MXV: %w", err)
+		}
+		trans.TransCode = entity.TransCodeDT02
+
+	case entity.TransCodeDT31:
+		// DT31 -> DT33: Duyệt rút tiền ký quỹ MXV về TVKD (pending withdraw -> confirmed)
+		if err := account.ConfirmWithdrawMXV(trans.Amount); err != nil {
+			return fmt.Errorf("confirm withdraw MXV: %w", err)
+		}
+		trans.TransCode = entity.TransCodeDT33
+
+	case entity.TransCodeDT60:
+		// DT60 -> DT62: Duyệt rút tiền TVKD ra Ngân hàng (pending bank -> confirmed)
+		if err := account.ConfirmWithdrawBank(trans.Amount); err != nil {
+			return fmt.Errorf("confirm withdraw bank: %w", err)
+		}
+		trans.TransCode = entity.TransCodeDT62
+
+	default:
+		return fmt.Errorf("unsupported transaction code for approval: %s", trans.TransCode)
+	}
+
+	// 6. Lưu số dư với Optimistic Locking
+	if err := uc.acctRepo.UpdateWithVersionCheck(ctx, account, expectedVersion); err != nil {
+		return fmt.Errorf("optimistic lock failed: %w", err)
+	}
+
+	// 7. Cập nhật trạng thái giao dịch
+	now := time.Now()
+	trans.Status = entity.TransStatusApproved
+	checkerStr := checkerID
+	trans.CheckerID = &checkerStr
+	trans.ApprovedAt = &now
+	if note != "" {
+		trans.Description = note
+	}
+
+	if err := uc.txnRepo.UpdateStatus(ctx, trans); err != nil {
+		return fmt.Errorf("update transaction status: %w", err)
+	}
+
+	return nil
+}
+
+// RejectTransaction từ chối giao dịch tiền và hoàn trả phong tỏa
+func (uc *CashApprovalUseCase) RejectTransaction(
+	ctx context.Context,
+	transID int64,
+	checkerID string,
+	reason string,
+) error {
+	// 1. Tải giao dịch
+	trans, err := uc.txnRepo.FindByID(ctx, transID)
+	if err != nil {
+		return fmt.Errorf("%w: id=%d", ErrTransactionNotFound, transID)
+	}
+
+	// 2. Kiểm tra SoD
+	if trans.MakerID == checkerID {
+		return ErrMakerCannotApproveOwnTransaction
+	}
+
+	// 3. Kiểm tra trạng thái
+	if trans.Status != entity.TransStatusPending && trans.Status != entity.TransStatusPendingApproval {
+		return fmt.Errorf("%w: current=%s", ErrTransactionNotPending, trans.Status)
+	}
+
+	// 4. Hoàn trả phong tỏa nếu là lệnh rút
+	account, err := uc.acctRepo.FindByNo(ctx, trans.SubAccountNo)
+	if err != nil {
+		return fmt.Errorf("load sub_account: %w", err)
+	}
+	expectedVersion := account.VersionID
+
+	needsBalanceRestore := false
+	switch trans.TransCode {
+	case entity.TransCodeDT31:
+		// Hoàn trả phong tỏa rút MXV
+		account.PendingWithdrawMXV = account.PendingWithdrawMXV.Sub(trans.Amount)
+		if account.PendingWithdrawMXV.LessThan(decimal.Zero) {
+			account.PendingWithdrawMXV = decimal.Zero
+		}
+		account.VersionID++
+		account.UpdatedAt = time.Now()
+		needsBalanceRestore = true
+
+	case entity.TransCodeDT60:
+		// Hoàn trả phong tỏa rút NH
+		account.PendingWithdrawBank = account.PendingWithdrawBank.Sub(trans.Amount)
+		if account.PendingWithdrawBank.LessThan(decimal.Zero) {
+			account.PendingWithdrawBank = decimal.Zero
+		}
+		account.VersionID++
+		account.UpdatedAt = time.Now()
+		needsBalanceRestore = true
+	}
+
+	if needsBalanceRestore {
+		if err := uc.acctRepo.UpdateWithVersionCheck(ctx, account, expectedVersion); err != nil {
+			return fmt.Errorf("restore balance: %w", err)
+		}
+	}
+
+	// 5. Cập nhật trạng thái giao dịch
+	trans.Status = entity.TransStatusRejected
+	checkerStr := checkerID
+	trans.CheckerID = &checkerStr
+	if reason != "" {
+		trans.Description = reason
+	}
+
+	if err := uc.txnRepo.UpdateStatus(ctx, trans); err != nil {
+		return fmt.Errorf("update transaction status: %w", err)
+	}
+
+	return nil
+}

@@ -1,0 +1,139 @@
+export type CommodityGroup = 'ALL' | 'AGRI' | 'METAL' | 'ENERGY' | 'RAW';
+
+export type OrderSide = 'BUY' | 'SELL';
+
+export type OrderType = 'LO' | 'MKT' | 'STP' | 'STL';
+
+export type TimeInForce = 'DAY' | 'IOC' | 'FOK';
+
+export type OrderStatus =
+  | 'PENDING_NEW'
+  | 'NEW'
+  | 'PARTIALLY_FILLED'
+  | 'FILLED'
+  | 'CANCELLED'
+  | 'REJECTED'
+  | 'EXPIRED';
+
+export type MarginStatus = 'SAFE' | 'WARNING' | 'CALL_MARGIN' | 'FORCE_CLOSE';
+
+export interface Contract {
+  symbol: string;
+  name: string;
+  group: Exclude<CommodityGroup, 'ALL'>;
+  exchange: string;
+  currency: 'USD' | 'VND';
+  multiplier: number;
+  tickSize: number;
+  initialMarginVND: number;
+  lastPrice: number;
+  previousClose: number;
+  change: number;
+  changePercent: number;
+  bidPrice: number;
+  bidQty: number;
+  askPrice: number;
+  askQty: number;
+  high: number;
+  low: number;
+  volume: number;
+  lastUpdate: number;
+}
+
+export interface OrderBookLevel {
+  price: number;
+  quantity: number;
+  accumulatedQuantity: number;
+  percentage: number;
+}
+
+export interface OrderBookData {
+  symbol: string;
+  timestamp: number;
+  bids: OrderBookLevel[];
+  asks: OrderBookLevel[];
+  spread: number;
+}
+
+export interface Order {
+  orderId: string;
+  clientOrderId: string;
+  subAccountNo: string;
+  symbol: string;
+  side: OrderSide;
+  orderType: OrderType;
+  timeInForce: TimeInForce;
+  price: number;
+  quantity: number;
+  filledQuantity: number;
+  leavesQuantity: number;
+  avgPrice: number;
+  status: OrderStatus;
+  createTime: string;
+  updateTime: string;
+}
+
+export interface Position {
+  positionId: string;
+  subAccountNo: string;
+  symbol: string;
+  side: 'LONG' | 'SHORT';
+  quantity: number;
+  avgCostPrice: number;
+  marketPrice: number;
+  multiplier: number;
+  unrealizedPnLUSD: number;
+  unrealizedPnLVND: number;
+  realizedPnLVND: number;
+  takeProfitPrice?: number;
+  stopLossPrice?: number;
+}
+
+export interface ClosedPosition {
+  closedId: string;
+  subAccountNo: string;
+  symbol: string;
+  side: 'LONG' | 'SHORT';
+  quantity: number;
+  avgOpenPrice: number;
+  avgClosePrice: number;
+  multiplier: number;
+  feeUSD: number;
+  taxVND: number;
+  realizedPnLUSD: number;
+  realizedPnLVND: number;
+  closeTime: string;
+}
+
+export interface AccountSummary {
+  subAccountNo: string;
+  accountName: string;
+  cashTVKD: number; // Tiền mặt TVKD
+  cashMXV: number;  // Tiền mặt ký quỹ MXV
+  totalEquityVND: number; // NAV
+  initialMarginRequiredVND: number;
+  maintenanceMarginRequiredVND: number;
+  usableMarginVND: number;
+  marginRatio: number; // e.g. 109% (Equity / IM)
+  marginStatus: MarginStatus;
+}
+
+export interface ExecutionReport {
+  execId: string;
+  orderId: string;
+  symbol: string;
+  side: OrderSide;
+  execPrice: number;
+  execQty: number;
+  execTime: string;
+  feeUSD: number;
+}
+
+export interface CandleData {
+  time: number;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+}

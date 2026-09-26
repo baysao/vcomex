@@ -2,50 +2,45 @@ package port
 
 import (
 	"context"
-
-	"github.com/shopspring/decimal"
+	"time"
 
 	"fcom-trading-platform/internal/domain/entity"
+	"github.com/shopspring/decimal"
 )
 
-// ContractRepository định nghĩa Driven Port tra cứu danh mục hàng hóa & hợp đồng MXV
-type ContractRepository interface {
-	FindByCode(ctx context.Context, contractCode string) (*entity.Contract, error)
-	ListActive(ctx context.Context) ([]*entity.Contract, error)
-	Save(ctx context.Context, contract *entity.Contract) error
-}
-
-// CommodityRepository định nghĩa Driven Port tra cứu danh mục mặt hàng hàng hóa MXV
-type CommodityRepository interface {
-	FindByCode(ctx context.Context, commodityCode string) (*entity.Commodity, error)
-	Save(ctx context.Context, commodity *entity.Commodity) error
-}
-
-// MarketDataPort định nghĩa Driven Port truy xuất giá thị trường thời gian thực (L2 / Ticker)
-type MarketDataPort interface {
-	GetLatestPrice(ctx context.Context, contractCode string) (decimal.Decimal, error)
-	GetPriceRange(ctx context.Context, contractCode string) (floorPrice, ceilingPrice decimal.Decimal, err error)
-}
-
-// PriceTick chứa thông tin một bước giá cập nhật của mã hợp đồng
 type PriceTick struct {
 	ContractCode string          `json:"contract_code"`
 	Price        decimal.Decimal `json:"price"`
-	Timestamp    int64           `json:"timestamp"`
+	Timestamp    time.Time       `json:"timestamp"`
 }
 
-// MarketDataStreamPort định nghĩa Driven Port cho cơ chế Pub/Sub luồng giá thời gian thực
+type AlertNotifierPort interface {
+	SendRiskAlert(ctx context.Context, event *entity.RiskAlertEvent) error
+}
+
 type MarketDataStreamPort interface {
 	SubscribeTicks(ctx context.Context) (<-chan PriceTick, error)
-	PublishTick(ctx context.Context, tick PriceTick) error
 }
 
-// AlertNotifierPort định nghĩa Driven Port phát cảnh báo đa kênh (SMS, Push, Email, Backoffice)
-type AlertNotifierPort interface {
-	SendRiskAlert(ctx context.Context, alert *entity.RiskAlertEvent) error
-}
-
-// PositionQueryPort định nghĩa Driven Port tra cứu danh sách tài khoản theo vị thế nắm giữ
 type PositionQueryPort interface {
 	ListAccountsWithPositionsInContract(ctx context.Context, contractCode string) ([]string, error)
+}
+
+type RiskRepository interface {
+	SaveAccountRiskStatus(ctx context.Context, status *entity.AccountRiskStatus) error
+	GetAccountRiskStatus(ctx context.Context, subAccountID string) (*entity.AccountRiskStatus, error)
+	ListAccountRiskStatus(ctx context.Context, riskLevel string) ([]*entity.AccountRiskStatus, error)
+
+	CreateMarginViolation(ctx context.Context, violation *entity.MarginViolation) error
+	GetMarginViolation(ctx context.Context, id string) (*entity.MarginViolation, error)
+	ListMarginViolations(ctx context.Context, vType entity.ViolationType, status string) ([]*entity.MarginViolation, error)
+	UpdateMarginViolation(ctx context.Context, violation *entity.MarginViolation) error
+
+	AddPendingOrderCancel(ctx context.Context, item *entity.PendingOrderCancel) error
+	ListPendingOrdersForViolation(ctx context.Context, violationID string) ([]*entity.PendingOrderCancel, error)
+	UpdatePendingOrderCancelStatus(ctx context.Context, id, status string) error
+
+	AddPositionForceClose(ctx context.Context, item *entity.PositionForceClose) error
+	ListPositionsForViolation(ctx context.Context, violationID string) ([]*entity.PositionForceClose, error)
+	UpdatePositionForceCloseStatus(ctx context.Context, id, status string) error
 }

@@ -60,6 +60,10 @@ type MockEventPublisher struct {
 	rejectedEvents []*entity.Order
 }
 
+func (m *MockEventPublisher) PublishExecutionReport(ctx context.Context, ord *entity.Order) error {
+	return nil
+}
+
 func (m *MockEventPublisher) PublishOrderPlaced(ctx context.Context, ord *entity.Order) error {
 	m.placedEvents = append(m.placedEvents, ord)
 	return nil

@@ -1,0 +1,42 @@
+package port
+
+import (
+	"context"
+
+	"fcom-trading-platform/internal/domain/entity"
+)
+
+type CustomerFilter struct {
+	Status       *entity.CustomerStatus
+	CustomerType *entity.CustomerType
+	SearchQuery  string
+	Offset       int
+	Limit        int
+}
+
+type CustomerRepository interface {
+	Create(ctx context.Context, customer *entity.Customer) error
+	GetByID(ctx context.Context, id string) (*entity.Customer, error)
+	GetByCode(ctx context.Context, code string) (*entity.Customer, error)
+	GetByIdNumber(ctx context.Context, idNumber string) (*entity.Customer, error)
+	List(ctx context.Context, filter CustomerFilter) ([]*entity.Customer, int, error)
+	Update(ctx context.Context, customer *entity.Customer) error
+	UpdateStatus(ctx context.Context, id string, status entity.CustomerStatus, checkerID int64, reason string) error
+
+	AddDocument(ctx context.Context, doc *entity.KYCDocument) error
+	GetDocumentsByCustomerID(ctx context.Context, customerID string) ([]*entity.KYCDocument, error)
+
+	AddBankAccount(ctx context.Context, bank *entity.CustomerBankAccount) error
+	GetBankAccountsByCustomerID(ctx context.Context, customerID string) ([]*entity.CustomerBankAccount, error)
+
+	AddAuthorizedPerson(ctx context.Context, auth *entity.AuthorizedPerson) error
+	GetAuthorizedPersonsByCustomerID(ctx context.Context, customerID string) ([]*entity.AuthorizedPerson, error)
+
+	RegisterOnlineService(ctx context.Context, svc *entity.OnlineService) error
+	GetOnlineServicesByCustomerID(ctx context.Context, customerID string) ([]*entity.OnlineService, error)
+
+	RegisterCommodity(ctx context.Context, reg *entity.CommodityRegistration) error
+	GetCommodityRegistrationsByCustomerID(ctx context.Context, customerID string) ([]*entity.CommodityRegistration, error)
+
+	GetPendingKYCOlderThanDays(ctx context.Context, days int) ([]*entity.Customer, error)
+}

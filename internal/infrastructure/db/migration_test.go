@@ -40,6 +40,18 @@ func TestMigrations_FileIntegrity(t *testing.T) {
 		"000002_commodities_and_cash.down.sql",
 		"000003_security_and_audit_trail.up.sql",
 		"000003_security_and_audit_trail.down.sql",
+		"000004_customer_management.up.sql",
+		"000004_customer_management.down.sql",
+		"000005_money_operations.up.sql",
+		"000005_money_operations.down.sql",
+		"000006_broker_order_management.up.sql",
+		"000006_broker_order_management.down.sql",
+		"000007_operations_eod.up.sql",
+		"000007_operations_eod.down.sql",
+		"000008_system_admin.up.sql",
+		"000008_system_admin.down.sql",
+		"000009_risk_management.up.sql",
+		"000009_risk_management.down.sql",
 	}
 
 	for _, file := range requiredFiles {
@@ -48,6 +60,47 @@ func TestMigrations_FileIntegrity(t *testing.T) {
 		require.NoError(t, err, "Migration file %s must exist", file)
 		assert.NotEmpty(t, content, "Migration file %s must not be empty", file)
 	}
+}
+
+func TestMigrations_000006_BrokerOrderManagement(t *testing.T) {
+	migrationsDir := findMigrationsDir(t)
+	contentBytes, err := os.ReadFile(filepath.Join(migrationsDir, "000006_broker_order_management.up.sql"))
+	require.NoError(t, err)
+	content := string(contentBytes)
+
+	expectedTables := []string{
+		"broker_orders",
+		"order_modifications",
+		"position_closures",
+		"order_matches",
+	}
+	for _, tbl := range expectedTables {
+		assert.True(t, strings.Contains(content, "CREATE TABLE IF NOT EXISTS "+tbl), "Missing table %s", tbl)
+	}
+
+	assert.Contains(t, content, "order_id VARCHAR(64) PRIMARY KEY")
+	assert.Contains(t, content, "price NUMERIC(18, 4)")
+	assert.Contains(t, content, "version_id INT NOT NULL DEFAULT 1")
+}
+
+func TestMigrations_000005_MoneyOperations(t *testing.T) {
+	migrationsDir := findMigrationsDir(t)
+	contentBytes, err := os.ReadFile(filepath.Join(migrationsDir, "000005_money_operations.up.sql"))
+	require.NoError(t, err)
+	content := string(contentBytes)
+
+	expectedTables := []string{
+		"cash_balances",
+		"position_cost_basis",
+	}
+	for _, tbl := range expectedTables {
+		assert.True(t, strings.Contains(content, "CREATE TABLE IF NOT EXISTS "+tbl), "Missing table %s", tbl)
+	}
+
+	assert.Contains(t, content, "fee_amount NUMERIC(18, 4)")
+	assert.Contains(t, content, "fee_type VARCHAR(10)")
+	assert.Contains(t, content, "beneficiary_account VARCHAR(50)")
+	assert.Contains(t, content, "version_id INT DEFAULT 1 NOT NULL")
 }
 
 func TestMigrations_000001_CoreAndAccounts(t *testing.T) {
@@ -194,5 +247,105 @@ func TestMigrations_DownScripts_Completeness(t *testing.T) {
 	require.NoError(t, err)
 	down3 := string(down3Bytes)
 	assert.Contains(t, down3, "DROP TABLE IF EXISTS audit_logs CASCADE;")
+
+	// Down 000004
+	down4Bytes, err := os.ReadFile(filepath.Join(migrationsDir, "000004_customer_management.down.sql"))
+	require.NoError(t, err)
+	down4 := string(down4Bytes)
+	assert.Contains(t, down4, "DROP TABLE IF EXISTS customer_commodity_registrations CASCADE;")
+	assert.Contains(t, down4, "DROP TABLE IF EXISTS customer_online_services CASCADE;")
 }
+
+func TestMigrations_000004_CustomerManagement(t *testing.T) {
+	migrationsDir := findMigrationsDir(t)
+	contentBytes, err := os.ReadFile(filepath.Join(migrationsDir, "000004_customer_management.up.sql"))
+	require.NoError(t, err)
+	content := string(contentBytes)
+
+	// Bảng mới cho Customer Management
+	expectedTables := []string{
+		"customer_documents",
+		"customer_bank_accounts",
+		"customer_authorized_persons",
+		"customer_online_services",
+		"customer_commodity_registrations",
+	}
+	for _, tbl := range expectedTables {
+		assert.True(t, strings.Contains(content, "CREATE TABLE IF NOT EXISTS "+tbl), "Missing table %s", tbl)
+	}
+
+	// Columns alter
+	assert.Contains(t, content, "customer_code VARCHAR(50)")
+	assert.Contains(t, content, "maker_id BIGINT")
+	assert.Contains(t, content, "checker_id BIGINT")
+	assert.Contains(t, content, "version_id BIGINT NOT NULL DEFAULT 1")
+}
+
+func TestMigrations_000007_OperationsEOD(t *testing.T) {
+	migrationsDir := findMigrationsDir(t)
+	contentBytes, err := os.ReadFile(filepath.Join(migrationsDir, "000007_operations_eod.up.sql"))
+	require.NoError(t, err)
+	content := string(contentBytes)
+
+	expectedTables := []string{
+		"system_status",
+		"after_hours_orders",
+		"eod_batch_log",
+		"mxv_query_log",
+		"mxv_requests",
+		"reconciliation_results",
+	}
+	for _, tbl := range expectedTables {
+		assert.True(t, strings.Contains(content, "CREATE TABLE IF NOT EXISTS "+tbl), "Missing table %s", tbl)
+	}
+
+	assert.Contains(t, content, "status VARCHAR(20)")
+	assert.Contains(t, content, "version_id BIGINT NOT NULL DEFAULT 1")
+}
+
+func TestMigrations_000008_SystemAdmin(t *testing.T) {
+	migrationsDir := findMigrationsDir(t)
+	contentBytes, err := os.ReadFile(filepath.Join(migrationsDir, "000008_system_admin.up.sql"))
+	require.NoError(t, err)
+	content := string(contentBytes)
+
+	expectedTables := []string{
+		"branches",
+		"trading_calendar",
+		"message_templates",
+		"system_sessions",
+	}
+	for _, tbl := range expectedTables {
+		assert.True(t, strings.Contains(content, "CREATE TABLE IF NOT EXISTS "+tbl), "Missing table %s", tbl)
+	}
+
+	assert.Contains(t, content, "branch_code VARCHAR(32) NOT NULL UNIQUE")
+	assert.Contains(t, content, "calendar_date DATE NOT NULL UNIQUE")
+	assert.Contains(t, content, "template_code VARCHAR(64) NOT NULL UNIQUE")
+	assert.Contains(t, content, "session_id VARCHAR(128) NOT NULL UNIQUE")
+}
+
+func TestMigrations_000009_RiskManagement(t *testing.T) {
+	migrationsDir := findMigrationsDir(t)
+	contentBytes, err := os.ReadFile(filepath.Join(migrationsDir, "000009_risk_management.up.sql"))
+	require.NoError(t, err)
+	content := string(contentBytes)
+
+	expectedTables := []string{
+		"account_risk_status",
+		"margin_violations",
+		"pending_orders_for_cancel",
+		"positions_for_force_close",
+	}
+	for _, tbl := range expectedTables {
+		assert.True(t, strings.Contains(content, "CREATE TABLE IF NOT EXISTS "+tbl), "Missing table %s", tbl)
+	}
+
+	assert.Contains(t, content, "af_ratio NUMERIC(7, 2) NOT NULL DEFAULT 100.00")
+	assert.Contains(t, content, "violation_type VARCHAR(64) NOT NULL")
+}
+
+
+
+
 

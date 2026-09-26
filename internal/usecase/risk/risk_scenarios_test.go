@@ -154,7 +154,7 @@ func TestScenario_TC_RISK_001_CallMarginWarning(t *testing.T) {
 	tick := port.PriceTick{
 		ContractCode: contractCode,
 		Price:        newPrice,
-		Timestamp:    time.Now().Unix(),
+		Timestamp:    time.Now(),
 	}
 	_ = streamPort.PublishTick(ctx, tick)
 
@@ -288,7 +288,7 @@ func TestScenario_TC_RISK_002_AutoForceCloseExecution(t *testing.T) {
 	crashTick := port.PriceTick{
 		ContractCode: contractCode,
 		Price:        crashPrice,
-		Timestamp:    time.Now().Unix(),
+		Timestamp:    time.Now(),
 	}
 	_ = streamPort.PublishTick(ctx, crashTick)
 

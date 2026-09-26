@@ -8,7 +8,7 @@ import (
 	"github.com/shopspring/decimal"
 )
 
-// TransCode định danh mã giao dịch tiền theo quy chuẩn PRD v2 & Backoffice 9999
+// TransCode định danh mã giao dịch tiền theo quy chuẩn PRD v2 & Backoffice HDSD 2.4
 type TransCode string
 
 const (
@@ -37,31 +37,45 @@ const (
 type TransStatus string
 
 const (
-	TransStatusPending          TransStatus = "PENDING"
-	TransStatusPendingApproval  TransStatus = "PENDING_APPROVAL"
-	TransStatusApproved         TransStatus = "APPROVED"
-	TransStatusRejected         TransStatus = "REJECTED"
-	TransStatusCompleted        TransStatus = "COMPLETED"
+	TransStatusPending         TransStatus = "PENDING"
+	TransStatusPendingApproval TransStatus = "PENDING_APPROVAL"
+	TransStatusApproved        TransStatus = "APPROVED"
+	TransStatusRejected        TransStatus = "REJECTED"
+	TransStatusCompleted       TransStatus = "COMPLETED"
+)
+
+type FeeType string
+
+const (
+	FeeTypeIn  FeeType = "IN"  // Trong (khấu trừ từ số tiền rút)
+	FeeTypeOut FeeType = "OUT" // Ngoài (khấu trừ thêm ngoài số tiền rút)
 )
 
 var transCodeRegex = regexp.MustCompile(`^[D][TC][0-9]{2}$`)
 
 // CashTransaction đại diện cho bản ghi sổ cái giao dịch tiền mặt và ký quỹ
 type CashTransaction struct {
-	TransID       int64           `db:"trans_id" json:"trans_id"`
-	SubAccountNo  string          `db:"sub_account_no" json:"sub_account_no"`
-	TransCode     TransCode       `db:"trans_code" json:"trans_code"`
-	Status        TransStatus     `db:"status" json:"status"`
-	Amount        decimal.Decimal `db:"amount" json:"amount"`
-	FeeAmount     decimal.Decimal `db:"fee_amount" json:"fee_amount"`
-	BeforeBalance decimal.Decimal `db:"before_balance" json:"before_balance"`
-	AfterBalance  decimal.Decimal `db:"after_balance" json:"after_balance"`
-	MakerID       string          `db:"maker_id" json:"maker_id"`
-	CheckerID     *string         `db:"checker_id" json:"checker_id,omitempty"`
-	BankRefNo     *string         `db:"bank_ref_no" json:"bank_ref_no,omitempty"`
-	Description   string          `db:"description" json:"description,omitempty"`
-	CreatedAt     time.Time       `db:"created_at" json:"created_at"`
-	ApprovedAt    *time.Time      `db:"approved_at" json:"approved_at,omitempty"`
+	TransID            int64           `db:"trans_id" json:"trans_id"`
+	SubAccountNo       string          `db:"sub_account_no" json:"sub_account_no"`
+	TransCode          TransCode       `db:"trans_code" json:"trans_code"`
+	Status             TransStatus     `db:"status" json:"status"`
+	Amount             decimal.Decimal `db:"amount" json:"amount"`
+	FeeAmount          decimal.Decimal `db:"fee_amount" json:"fee_amount"`
+	FeeType            FeeType         `db:"fee_type" json:"fee_type"`
+	BeforeBalance      decimal.Decimal `db:"before_balance" json:"before_balance"`
+	AfterBalance       decimal.Decimal `db:"after_balance" json:"after_balance"`
+	BeneficiaryAccount string          `db:"beneficiary_account" json:"beneficiary_account,omitempty"`
+	BeneficiaryBank    string          `db:"beneficiary_bank" json:"beneficiary_bank,omitempty"`
+	BeneficiaryName    string          `db:"beneficiary_name" json:"beneficiary_name,omitempty"`
+	RefTransactionID   *int64          `db:"reference_transaction_id" json:"reference_transaction_id,omitempty"`
+	MakerID            string          `db:"maker_id" json:"maker_id"`
+	CheckerID          *string         `db:"checker_id" json:"checker_id,omitempty"`
+	BankRefNo          *string         `db:"bank_ref_no" json:"bank_ref_no,omitempty"`
+	Description        string          `db:"description" json:"description,omitempty"`
+	RejectReason       string          `db:"reject_reason" json:"reject_reason,omitempty"`
+	CreatedAt          time.Time       `db:"created_at" json:"created_at"`
+	ApprovedAt         *time.Time      `db:"approved_at" json:"approved_at,omitempty"`
+	RejectedAt         *time.Time      `db:"rejected_at" json:"rejected_at,omitempty"`
 }
 
 // Validate kiểm tra tính toàn vẹn của giao dịch tiền
@@ -76,4 +90,33 @@ func (t *CashTransaction) Validate() error {
 		return fmt.Errorf("maker_id is required for financial audit trail")
 	}
 	return nil
+}
+
+// IsDeposit trả về true nếu là giao dịch nộp tiền
+func (t *CashTransaction) IsDeposit() bool {
+	return t.TransCode == TransCodeDT01 || t.TransCode == TransCodeDT02
+}
+
+// IsWithdrawal trả về true nếu là giao dịch rút tiền
+func (t *CashTransaction) IsWithdrawal() bool {
+	return t.TransCode == TransCodeDT31 || t.TransCode == TransCodeDT60
+}
+
+// IsAdjustment trả về true nếu là giao dịch điều chỉnh số dư/giá vốn
+func (t *CashTransaction) IsAdjustment() bool {
+	return t.TransCode == TransCodeDC04 || t.TransCode == TransCodeDC05
+}
+
+// CanTransitionTo kiểm tra chuyển đổi trạng thái giao dịch
+func (t *CashTransaction) CanTransitionTo(next TransStatus) bool {
+	switch t.Status {
+	case TransStatusPending, TransStatusPendingApproval:
+		return next == TransStatusApproved || next == TransStatusRejected || next == TransStatusCompleted
+	case TransStatusApproved:
+		return next == TransStatusCompleted || next == TransStatusRejected
+	case TransStatusRejected, TransStatusCompleted:
+		return false
+	default:
+		return false
+	}
 }

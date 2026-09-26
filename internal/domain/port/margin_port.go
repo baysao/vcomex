@@ -19,3 +19,9 @@ type PositionRepository interface {
 	FindByContract(ctx context.Context, subAccountNo, contractCode string) (*entity.Position, error)
 	Save(ctx context.Context, position *entity.Position) error
 }
+
+// MarketDataPort định nghĩa Driven Port tra cứu giá thị trường phục vụ tính Mark-to-Market
+type MarketDataPort interface {
+	GetLatestPrice(ctx context.Context, contractCode string) (decimal.Decimal, error)
+	GetPriceRange(ctx context.Context, contractCode string) (decimal.Decimal, decimal.Decimal, error)
+}

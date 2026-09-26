@@ -45,5 +45,11 @@ var (
 
 	// ErrUnauthorizedChecker phát sinh khi checker trùng với maker hoặc không đủ thẩm quyền
 	ErrUnauthorizedChecker = errors.New("unauthorized checker: maker cannot approve own transaction")
+
+	// ErrTransactionNotFound phát sinh khi không tìm thấy giao dịch tiền
+	ErrTransactionNotFound = errors.New("cash transaction not found")
+
+	// ErrOptimisticLocking bí danh cho ErrOptimisticLockConflict
+	ErrOptimisticLocking = ErrOptimisticLockConflict
 )
 
