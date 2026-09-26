@@ -83,3 +83,43 @@ func TestOrder_ValidationInvariants(t *testing.T) {
 	assert.True(t, ord.IsFinal())
 	assert.Equal(t, "Pre-trade risk failed: margin insufficient", *ord.RejectReason)
 }
+
+func TestOrder_SetConditional(t *testing.T) {
+	// LO không hỗ trợ stop price
+	lo, err := NewOrder(1, "cl-1", "sub-1", "ZLEK25", SideBuy, OrderTypeLO, decimal.NewFromInt(62), 5)
+	require.NoError(t, err)
+	err = lo.SetConditional(decimal.NewFromInt(60))
+	assert.ErrorIs(t, err, ErrInvalidOrderStateTransition)
+
+	// STP stop <= 0 → lỗi
+	stp, err := NewOrder(2, "cl-2", "sub-1", "ZLEK25", SideBuy, OrderTypeSTP, decimal.Zero, 5)
+	require.NoError(t, err)
+	err = stp.SetConditional(decimal.Zero)
+	assert.ErrorIs(t, err, ErrInvalidStopPrice)
+
+	// STL Mua: price < stop → lỗi (ma trận §4)
+	stlBuy, err := NewOrder(3, "cl-3", "sub-1", "ZLEK25", SideBuy, OrderTypeSTL, decimal.NewFromInt(45), 5)
+	require.NoError(t, err)
+	err = stlBuy.SetConditional(decimal.NewFromInt(47))
+	assert.ErrorIs(t, err, ErrInvalidStopPrice)
+
+	// STL Bán: price > stop → lỗi (ma trận §4)
+	stlSell, err := NewOrder(4, "cl-4", "sub-1", "ZLEK25", SideSell, OrderTypeSTL, decimal.NewFromInt(45), 5)
+	require.NoError(t, err)
+	err = stlSell.SetConditional(decimal.NewFromInt(43))
+	assert.ErrorIs(t, err, ErrInvalidStopPrice)
+
+	// STP hợp lệ → StopPrice gán đúng
+	stpOK, err := NewOrder(5, "cl-5", "sub-1", "ZLEK25", SideBuy, OrderTypeSTP, decimal.Zero, 5)
+	require.NoError(t, err)
+	require.NoError(t, stpOK.SetConditional(decimal.NewFromInt(47)))
+	require.NotNil(t, stpOK.StopPrice)
+	assert.True(t, stpOK.StopPrice.Equal(decimal.NewFromInt(47)))
+
+	// STL Mua hợp lệ: price 48 >= stop 47
+	stlOK, err := NewOrder(6, "cl-6", "sub-1", "ZLEK25", SideBuy, OrderTypeSTL, decimal.NewFromInt(48), 5)
+	require.NoError(t, err)
+	require.NoError(t, stlOK.SetConditional(decimal.NewFromInt(47)))
+	require.NotNil(t, stlOK.StopPrice)
+	assert.True(t, stlOK.StopPrice.Equal(decimal.NewFromInt(47)))
+}

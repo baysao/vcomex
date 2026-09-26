@@ -41,23 +41,24 @@ const (
 
 // Order đại diện cho thực thể Lệnh giao dịch phái sinh
 type Order struct {
-	OrderID           int64           `db:"order_id" json:"order_id"`
-	ClientOrderID     string          `db:"client_order_id" json:"client_order_id"`
-	MXVOrderID        *string         `db:"mxv_order_id" json:"mxv_order_id,omitempty"`
-	SubAccountNo      string          `db:"sub_account_no" json:"sub_account_no"`
-	ContractCode      string          `db:"contract_code" json:"contract_code"`
-	Side              OrderSide       `db:"side" json:"side"`
-	OrderType         OrderType       `db:"order_type" json:"order_type"`
-	Price             decimal.Decimal `db:"price" json:"price"`
+	OrderID           int64            `db:"order_id" json:"order_id"`
+	ClientOrderID     string           `db:"client_order_id" json:"client_order_id"`
+	MXVOrderID        *string          `db:"mxv_order_id" json:"mxv_order_id,omitempty"`
+	SubAccountNo      string           `db:"sub_account_no" json:"sub_account_no"`
+	ContractCode      string           `db:"contract_code" json:"contract_code"`
+	Side              OrderSide        `db:"side" json:"side"`
+	OrderType         OrderType        `db:"order_type" json:"order_type"`
+	Price             decimal.Decimal  `db:"price" json:"price"`
 	StopPrice         *decimal.Decimal `db:"stop_price" json:"stop_price,omitempty"`
-	Quantity          int64           `db:"quantity" json:"quantity"`
-	FilledQuantity    int64           `db:"filled_quantity" json:"filled_quantity"`
-	RemainingQuantity int64           `db:"remaining_quantity" json:"remaining_quantity"`
-	AverageFillPrice  decimal.Decimal `db:"avg_fill_price" json:"avg_fill_price"`
-	Status            OrderStatus     `db:"status" json:"status"`
-	RejectReason      *string         `db:"reject_reason" json:"reject_reason,omitempty"`
-	CreatedAt         time.Time       `db:"created_at" json:"created_at"`
-	UpdatedAt         time.Time       `db:"updated_at" json:"updated_at"`
+	Quantity          int64            `db:"quantity" json:"quantity"`
+	FilledQuantity    int64            `db:"filled_quantity" json:"filled_quantity"`
+	RemainingQuantity int64            `db:"remaining_quantity" json:"remaining_quantity"`
+	AverageFillPrice  decimal.Decimal  `db:"avg_fill_price" json:"avg_fill_price"`
+	Status            OrderStatus      `db:"status" json:"status"`
+	RejectReason      *string          `db:"reject_reason" json:"reject_reason,omitempty"`
+	TriggeredAt       *time.Time       `db:"triggered_at" json:"triggered_at,omitempty"`
+	CreatedAt         time.Time        `db:"created_at" json:"created_at"`
+	UpdatedAt         time.Time        `db:"updated_at" json:"updated_at"`
 }
 
 // NewOrder khởi tạo lệnh mới ở trạng thái PENDING_SEND với xác thực invariant ban đầu
@@ -101,6 +102,34 @@ func NewOrder(
 		CreatedAt:         now,
 		UpdatedAt:         now,
 	}, nil
+}
+
+// SetConditional gán giá dừng (stop_price) cho lệnh điều kiện STP/STL với validate invariant tĩnh
+// theo ma trận kích hoạt (fcom-database-schema-v2.md §4):
+//   - STP/STL: stop_price phải > 0
+//   - STL: Mua → price >= stop_price; Bán → price <= stop_price
+//
+// Quan hệ động với Giá thị trường hiện tại (STP Mua: stop > Giá TT; STP Bán: stop < Giá TT)
+// do TriggerEngine.ArmOrder kiểm tra tại thời điểm nạp lệnh.
+func (o *Order) SetConditional(stopPrice decimal.Decimal) error {
+	switch o.OrderType {
+	case OrderTypeSTP, OrderTypeSTL:
+	default:
+		return fmt.Errorf("%w: order type %s does not support a stop price", ErrInvalidOrderStateTransition, o.OrderType)
+	}
+	if !stopPrice.IsPositive() {
+		return fmt.Errorf("%w: stop price must be positive, got %s", ErrInvalidStopPrice, stopPrice)
+	}
+	if o.OrderType == OrderTypeSTL {
+		if o.Side == SideBuy && o.Price.LessThan(stopPrice) {
+			return fmt.Errorf("%w: buy STL price %s must be >= stop %s", ErrInvalidStopPrice, o.Price, stopPrice)
+		}
+		if o.Side == SideSell && o.Price.GreaterThan(stopPrice) {
+			return fmt.Errorf("%w: sell STL price %s must be <= stop %s", ErrInvalidStopPrice, o.Price, stopPrice)
+		}
+	}
+	o.StopPrice = &stopPrice
+	return nil
 }
 
 // MarkSent chuyển trạng thái sang SENT khi điện FIX 35=D đã gửi thành công sang Sở MXV

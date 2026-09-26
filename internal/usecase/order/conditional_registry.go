@@ -1,0 +1,109 @@
+package order
+
+import (
+	"fmt"
+	"sync"
+
+	"fcom-trading-platform/internal/domain/entity"
+)
+
+// ConditionalState là trạng thái vòng đời của lệnh điều kiện trong TriggerEngine (in-memory,
+// KHÔNG phải order_status_enum DB — DB enum không đổi, theo chủ trương ROADMAP "quản lý trạng thái lệnh bộ nhớ").
+type ConditionalState string
+
+const (
+	// ConditionalArmed lệnh điều kiện đã nạp, chờ tick đánh giá kích hoạt.
+	ConditionalArmed ConditionalState = "ARMED"
+	// ConditionalTriggered lệnh đã chạm điều kiện và được tiêu thụ (đã gửi/hoặc reject tại activation).
+	ConditionalTriggered ConditionalState = "TRIGGERED"
+	// ConditionalCanceled lệnh bị hủy trước khi kích hoạt (ví dụ chân còn lại của OCO — 12-02).
+	ConditionalCanceled ConditionalState = "CANCELED"
+)
+
+// ConditionalRegistry quản lý lệnh điều kiện in-memory: singleton-writer per order, thread-safe.
+// Registry chỉ theo dõi vòng đời điều kiện; trạng thái tài chính của lệnh vẫn do Order entity đảm nhiệm.
+type ConditionalRegistry struct {
+	mu     sync.RWMutex
+	orders map[int64]*entity.Order // orderID -> lệnh đang được engine theo dõi
+	state  map[int64]ConditionalState
+}
+
+// NewConditionalRegistry khởi tạo registry rỗng.
+func NewConditionalRegistry() *ConditionalRegistry {
+	return &ConditionalRegistry{
+		orders: make(map[int64]*entity.Order),
+		state:  make(map[int64]ConditionalState),
+	}
+}
+
+// Arm đăng ký một lệnh điều kiện vào trạng thái ARMED. Lỗi nếu orderID đã tồn tại (tránh trùng lập).
+func (r *ConditionalRegistry) Arm(order *entity.Order) error {
+	if order == nil || order.OrderID == 0 {
+		return fmt.Errorf("conditional order requires valid order id")
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, exists := r.orders[order.OrderID]; exists {
+		return fmt.Errorf("conditional order %d already registered", order.OrderID)
+	}
+	r.orders[order.OrderID] = order
+	r.state[order.OrderID] = ConditionalArmed
+	return nil
+}
+
+// ArmedByContract trả về bản sao các lệnh ARMED của hợp đồng (snapshot — mutate không ảnh hưởng registry).
+func (r *ConditionalRegistry) ArmedByContract(contractCode string) []*entity.Order {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	out := make([]*entity.Order, 0)
+	for id, st := range r.state {
+		if st != ConditionalArmed {
+			continue
+		}
+		ord := r.orders[id]
+		if ord == nil || ord.ContractCode != contractCode {
+			continue
+		}
+		copy := *ord
+		out = append(out, &copy)
+	}
+	return out
+}
+
+// MarkTriggered tiêu thụ lệnh ARMED → TRIGGERED. Trả về lệnh gốc đang được registry theo dõi và true
+// khi chuyển đổi thành công; false nếu lệnh không còn ARMED (đã trigger/cancel) — cơ chế exactly-once.
+func (r *ConditionalRegistry) MarkTriggered(orderID int64) (*entity.Order, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.state[orderID] != ConditionalArmed {
+		return nil, false
+	}
+	r.state[orderID] = ConditionalTriggered
+	return r.orders[orderID], true
+}
+
+// MarkCanceled hủy lệnh ARMED → CANCELED. Trả false nếu lệnh không còn ARMED.
+func (r *ConditionalRegistry) MarkCanceled(orderID int64) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.state[orderID] != ConditionalArmed {
+		return false
+	}
+	r.state[orderID] = ConditionalCanceled
+	return true
+}
+
+// State trả về trạng thái điều kiện hiện tại của lệnh.
+func (r *ConditionalRegistry) State(orderID int64) (ConditionalState, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	st, ok := r.state[orderID]
+	return st, ok
+}
+
+// Len tổng số lệnh điều kiện đang được registry theo dõi.
+func (r *ConditionalRegistry) Len() int {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return len(r.orders)
+}

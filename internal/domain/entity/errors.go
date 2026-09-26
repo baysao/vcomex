@@ -25,6 +25,10 @@ var (
 	// ErrInvalidOrderPrice phát sinh khi giá lệnh không hợp lệ (<= 0 hoặc sai bước giá)
 	ErrInvalidOrderPrice = errors.New("invalid order price: must be strictly positive and align with tick size")
 
+	// ErrInvalidStopPrice phát sinh khi giá dừng (stop_price) không hợp lệ: <= 0, sai quan hệ với
+	// giá đặt (STL: Mua price>=stop / Bán price<=stop) hoặc ngược biên độ Giá TT (kiểm tra tại ArmOrder)
+	ErrInvalidStopPrice = errors.New("invalid stop price: must be strictly positive and correctly related to order price")
+
 	// ErrInvalidOrderQuantity phát sinh khi khối lượng đặt lệnh <= 0 hoặc vượt trần
 	ErrInvalidOrderQuantity = errors.New("invalid order quantity: must be at least 1 lot")
 
