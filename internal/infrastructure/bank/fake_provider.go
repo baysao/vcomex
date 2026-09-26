@@ -33,7 +33,10 @@ func NewFakeProvider(bankCode entity.BankCode) *FakeProvider {
 	}
 }
 
-// IssueInstruction trả ref deterministic "FAKE-{IdempotencyKey}"; gọi lại cùng key → cùng ref.
+// IssueInstruction trả ref deterministic "FAKE-{IdempotencyKey}"; cùng IdempotencyKey → cùng ref
+// (idempotent, không nhân bản chỉ lệnh). Mỗi lần issue — kể cả re-issue cùng key sau FAILED/retry —
+// là một lần "nộp chỉ lệnh" mới: outcome được dựng lại; failNext mô phỏng lỗi mạng tạm thời khi nộp
+// (retry lần sau nhận outcome mới → có thể phục hồi, đừng nhân bản chỉ lệnh).
 func (p *FakeProvider) IssueInstruction(ctx context.Context, instruction *entity.BankInstruction) (string, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -41,12 +44,12 @@ func (p *FakeProvider) IssueInstruction(ctx context.Context, instruction *entity
 	if instruction.BankCode != p.bankCode {
 		return "", fmt.Errorf("fake provider bank code %s does not match instruction bank code %s", p.bankCode, instruction.BankCode)
 	}
-	if ref, exists := p.refByKey[instruction.IdempotencyKey]; exists {
-		return ref, nil
-	}
 
-	ref := "FAKE-" + instruction.IdempotencyKey
-	p.refByKey[instruction.IdempotencyKey] = ref
+	ref, exists := p.refByKey[instruction.IdempotencyKey]
+	if !exists {
+		ref = "FAKE-" + instruction.IdempotencyKey
+		p.refByKey[instruction.IdempotencyKey] = ref
+	}
 
 	outcome := &fakeOutcome{status: entity.BankTxSettled, bankRefNo: "BANKREF-" + ref}
 	if p.failNext > 0 {
