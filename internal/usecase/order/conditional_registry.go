@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"sync"
 
+	"github.com/shopspring/decimal"
+
 	"fcom-trading-platform/internal/domain/entity"
 )
 
@@ -108,6 +110,23 @@ func (r *ConditionalRegistry) MarkCanceledByOCO(orderID int64) bool {
 		return true
 	}
 	return false
+}
+
+// UpdateTrailingStop cập nhật CurrentStopPx của lệnh trailing đang ARMED (12-03). Trail là
+// engine state in-memory — KHÔNG gửi 35=G, không đụng DB (CurrentStopPx db:"-"). Trả false nếu
+// lệnh không còn ARMED (đã kích hoạt/hủy) — mutex registry là single-writer per order.
+func (r *ConditionalRegistry) UpdateTrailingStop(orderID int64, newStop decimal.Decimal) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.state[orderID] != ConditionalArmed {
+		return false
+	}
+	ord := r.orders[orderID]
+	if ord == nil {
+		return false
+	}
+	ord.CurrentStopPx = &newStop
+	return true
 }
 
 // State trả về trạng thái điều kiện hiện tại của lệnh.

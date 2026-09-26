@@ -23,6 +23,8 @@ type PlaceOrderInput struct {
 	Price         decimal.Decimal
 	StopPrice     *decimal.Decimal // STP/STL/OCO: giá dừng điều kiện (12-02)
 	OcoGroupID    string           // OCO: mã nhóm nếu client cung cấp (sinh tự động khi rỗng)
+	TrailOffset   *decimal.Decimal // Trailing Stop: biên độ trượt (12-03)
+	RefPrice      *decimal.Decimal // Trailing Stop: giá tham chiếu để khởi tạo stop (refPrice ∓ offset)
 	Quantity      int64
 }
 
@@ -39,16 +41,18 @@ type PlaceOrderUseCase struct {
 	riskValidator  port.PreTradeRiskValidator
 	fixGateway     port.FIXGatewayPort
 	eventPublisher port.OrderEventPublisher
-	spamGuard      *OrderSpamGuard // FRD-03: nil → bỏ qua (backward-compat)
-	ocon           *OcoManager     // 12-02 OCO: nil → OrderTypeOCO bị từ chối tường minh (backward-compat)
+	spamGuard      *OrderSpamGuard      // FRD-03: nil → bỏ qua (backward-compat)
+	ocon           *OcoManager          // 12-02 OCO: nil → OrderTypeOCO bị từ chối tường minh (backward-compat)
+	trail          *TrailingStopManager // 12-03 trailing: nil → OrderTypeTrailingStop bị từ chối tường minh
 }
 
 // placeOrderOption là tùy chọn khởi tạo PlaceOrderUseCase. Go chỉ cho phép 1 tham số variadic —
 // gộp các optional dep vào một giao diện marker để vừa giữ kiểu an toàn, vừa không phá consumer cũ.
 type placeOrderOption interface{ placeOrderOption() }
 
-func (*OrderSpamGuard) placeOrderOption() {}
-func (*OcoManager) placeOrderOption()     {}
+func (*OrderSpamGuard) placeOrderOption()      {}
+func (*OcoManager) placeOrderOption()          {}
+func (*TrailingStopManager) placeOrderOption() {}
 
 // NewPlaceOrderUseCase khởi tạo Use Case với các Ports được tiêm phụ thuộc (Dependency Injection).
 // spamGuard/ocon là các optional dep — gọi với 6 tham số vẫn hợp lệ (backward-compatible).
@@ -75,6 +79,8 @@ func NewPlaceOrderUseCase(
 			uc.spamGuard = v
 		case *OcoManager:
 			uc.ocon = v
+		case *TrailingStopManager:
+			uc.trail = v
 		}
 	}
 	return uc
@@ -112,6 +118,19 @@ func (uc *PlaceOrderUseCase) Execute(ctx context.Context, input PlaceOrderInput)
 			return nil, fmt.Errorf("OCO order type requires OcoManager support")
 		}
 		return uc.ocon.PlaceOco(ctx, input)
+	}
+
+	// 2c. Trailing Stop — delegate sang TrailingStopManager (hold-then-send 12-01: stop giữ
+	// in-memory, risk tại KÍCH HOẠT như STP/STL). Không đi qua flow lệnh đơn (chưa gửi 35=D).
+	if input.OrderType == entity.OrderTypeTrailingStop {
+		if uc.trail == nil {
+			return nil, fmt.Errorf("trailing stop order type requires TrailingStopManager support")
+		}
+		ord, err := uc.trail.PlaceTrailingStop(ctx, input)
+		if err != nil {
+			return nil, err
+		}
+		return &PlaceOrderOutput{Order: ord}, nil
 	}
 
 	// 3. Khởi tạo Entity Order ở trạng thái PENDING_SEND

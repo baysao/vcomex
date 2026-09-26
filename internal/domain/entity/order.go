@@ -73,8 +73,18 @@ type Order struct {
 	// ánh xạ sang SQL repo.
 	OcoGroupID *string     `db:"-" json:"oco_group_id,omitempty"`
 	OcoLeg     OrderOcoLeg `db:"-" json:"oco_leg,omitempty"`
-	CreatedAt  time.Time   `db:"created_at" json:"created_at"`
-	UpdatedAt  time.Time   `db:"updated_at" json:"updated_at"`
+	// TrailOffset là biên độ trượt cấu hình của lệnh Trailing Stop (12-03). Engine state
+	// in-memory — schema v2 chưa có cột, tag db:"-" (theo chủ trương ROADMAP, cùng nhóm
+	// OcoGroupID/OcoLeg).
+	TrailOffset *decimal.Decimal `db:"-" json:"trail_offset,omitempty"`
+	// CurrentStopPx là giá dừng ĐANG TRƯỢT (theo tick, một chiều). Khác StopPrice (giá dừng
+	// khởi tạo refPrice ∓ offset — giữ nguyên làm vết kiểm toán). Registry giữ bản sống;
+	// repo copy giữ giá trị lúc nạp (không có cột DB, restart khởi tạo lại từ refPrice).
+	CurrentStopPx *decimal.Decimal `db:"-" json:"current_stop_px,omitempty"`
+	// TriggerPriceSource nguồn giá đánh giá kích hoạt (mặc định "LTP" — tick thị trường).
+	TriggerPriceSource string    `db:"-" json:"trigger_price_source,omitempty"`
+	CreatedAt          time.Time `db:"created_at" json:"created_at"`
+	UpdatedAt          time.Time `db:"updated_at" json:"updated_at"`
 }
 
 // NewOrder khởi tạo lệnh mới ở trạng thái PENDING_SEND với xác thực invariant ban đầu
@@ -159,6 +169,26 @@ func (o *Order) SetOco(groupID string, leg OrderOcoLeg) error {
 	}
 	o.OcoGroupID = &groupID
 	o.OcoLeg = leg
+	return nil
+}
+
+// SetTrailing gán cấu hình trailing cho lệnh OrderTypeTrailingStop (12-03): biên độ offset và
+// giá dừng khởi tạo currentStop (= refPrice ∓ offset — do TrailingStopManager tính). Đồng thời
+// gán StopPrice = currentStop (vết khởi tạo) và TriggerPriceSource = "LTP".
+func (o *Order) SetTrailing(offset, currentStop decimal.Decimal) error {
+	if o.OrderType != OrderTypeTrailingStop {
+		return fmt.Errorf("%w: order type %s does not support trailing stop", ErrInvalidOrderStateTransition, o.OrderType)
+	}
+	if !offset.IsPositive() {
+		return fmt.Errorf("%w: trail offset must be positive, got %s", ErrInvalidStopPrice, offset)
+	}
+	if !currentStop.IsPositive() {
+		return fmt.Errorf("%w: trailing stop price must be positive, got %s", ErrInvalidStopPrice, currentStop)
+	}
+	o.TrailOffset = &offset
+	o.CurrentStopPx = &currentStop
+	o.StopPrice = &currentStop
+	o.TriggerPriceSource = "LTP"
 	return nil
 }
 
