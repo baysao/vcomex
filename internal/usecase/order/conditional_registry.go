@@ -18,6 +18,9 @@ const (
 	ConditionalTriggered ConditionalState = "TRIGGERED"
 	// ConditionalCanceled lệnh bị hủy trước khi kích hoạt (ví dụ chân còn lại của OCO — 12-02).
 	ConditionalCanceled ConditionalState = "CANCELED"
+	// ConditionalCanceledByOCO lệnh bị hủy do chân còn lại của cặp OCO đã tiêu thụ contingency
+	// (fill HOẶC kích hoạt) — engine state in-memory, KHÔNG phải order_status_enum DB.
+	ConditionalCanceledByOCO ConditionalState = "CANCELED_BY_OCO"
 )
 
 // ConditionalRegistry quản lý lệnh điều kiện in-memory: singleton-writer per order, thread-safe.
@@ -91,6 +94,20 @@ func (r *ConditionalRegistry) MarkCanceled(orderID int64) bool {
 	}
 	r.state[orderID] = ConditionalCanceled
 	return true
+}
+
+// MarkCanceledByOCO hủy lệnh ARMED (hoặc đang kích hoạt TRIGGERED khi chân còn lại tiêu thụ
+// trước khi lệnh kịp gửi đi) → CANCELED_BY_OCO. Trả false nếu lệnh đã ở trạng thái terminal
+// (CANCELED/CANCELED_BY_OCO) — cơ chế exactly-once.
+func (r *ConditionalRegistry) MarkCanceledByOCO(orderID int64) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	switch r.state[orderID] {
+	case ConditionalArmed, ConditionalTriggered:
+		r.state[orderID] = ConditionalCanceledByOCO
+		return true
+	}
+	return false
 }
 
 // State trả về trạng thái điều kiện hiện tại của lệnh.

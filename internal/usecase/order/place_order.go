@@ -21,6 +21,8 @@ type PlaceOrderInput struct {
 	Side          entity.OrderSide
 	OrderType     entity.OrderType
 	Price         decimal.Decimal
+	StopPrice     *decimal.Decimal // STP/STL/OCO: giá dừng điều kiện (12-02)
+	OcoGroupID    string           // OCO: mã nhóm nếu client cung cấp (sinh tự động khi rỗng)
 	Quantity      int64
 }
 
@@ -38,10 +40,18 @@ type PlaceOrderUseCase struct {
 	fixGateway     port.FIXGatewayPort
 	eventPublisher port.OrderEventPublisher
 	spamGuard      *OrderSpamGuard // FRD-03: nil → bỏ qua (backward-compat)
+	ocon           *OcoManager     // 12-02 OCO: nil → OrderTypeOCO bị từ chối tường minh (backward-compat)
 }
 
+// placeOrderOption là tùy chọn khởi tạo PlaceOrderUseCase. Go chỉ cho phép 1 tham số variadic —
+// gộp các optional dep vào một giao diện marker để vừa giữ kiểu an toàn, vừa không phá consumer cũ.
+type placeOrderOption interface{ placeOrderOption() }
+
+func (*OrderSpamGuard) placeOrderOption() {}
+func (*OcoManager) placeOrderOption()     {}
+
 // NewPlaceOrderUseCase khởi tạo Use Case với các Ports được tiêm phụ thuộc (Dependency Injection).
-// spamGuard là tham số variadic để không phá các consumer cũ (gọi với 6 tham số vẫn hợp lệ).
+// spamGuard/ocon là các optional dep — gọi với 6 tham số vẫn hợp lệ (backward-compatible).
 func NewPlaceOrderUseCase(
 	subAccountRepo port.SubAccountRepository,
 	contractRepo port.ContractRepository,
@@ -49,7 +59,7 @@ func NewPlaceOrderUseCase(
 	riskValidator port.PreTradeRiskValidator,
 	fixGateway port.FIXGatewayPort,
 	eventPublisher port.OrderEventPublisher,
-	spamGuard ...*OrderSpamGuard,
+	optionals ...placeOrderOption,
 ) *PlaceOrderUseCase {
 	uc := &PlaceOrderUseCase{
 		subAccountRepo: subAccountRepo,
@@ -59,8 +69,13 @@ func NewPlaceOrderUseCase(
 		fixGateway:     fixGateway,
 		eventPublisher: eventPublisher,
 	}
-	if len(spamGuard) > 0 {
-		uc.spamGuard = spamGuard[0]
+	for _, opt := range optionals {
+		switch v := opt.(type) {
+		case *OrderSpamGuard:
+			uc.spamGuard = v
+		case *OcoManager:
+			uc.ocon = v
+		}
 	}
 	return uc
 }
@@ -89,6 +104,14 @@ func (uc *PlaceOrderUseCase) Execute(ctx context.Context, input PlaceOrderInput)
 	contract, err := uc.contractRepo.FindByCode(ctx, input.ContractCode)
 	if err != nil {
 		return nil, fmt.Errorf("lookup contract %s: %w", input.ContractCode, err)
+	}
+
+	// 2b. OCO là lệnh ghép (2 chân TP + SL) — delegate sang OcoManager, không đi qua flow lệnh đơn.
+	if input.OrderType == entity.OrderTypeOCO {
+		if uc.ocon == nil {
+			return nil, fmt.Errorf("OCO order type requires OcoManager support")
+		}
+		return uc.ocon.PlaceOco(ctx, input)
 	}
 
 	// 3. Khởi tạo Entity Order ở trạng thái PENDING_SEND

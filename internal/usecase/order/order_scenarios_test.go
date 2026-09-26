@@ -12,6 +12,7 @@ import (
 	"fcom-trading-platform/internal/adapter/repository/inmemory"
 	"fcom-trading-platform/internal/domain/entity"
 	"fcom-trading-platform/internal/infrastructure/fix"
+	"fcom-trading-platform/internal/infrastructure/pricefeed"
 	"fcom-trading-platform/internal/infrastructure/risk"
 	"fcom-trading-platform/internal/usecase/margin"
 	"fcom-trading-platform/internal/usecase/order"
@@ -295,4 +296,85 @@ func TestTC_ORD_007_CancelPendingOrder_Success(t *testing.T) {
 	finalOrd, err := orderRepo.FindByClientOrderID(ctx, input.ClientOrderID)
 	require.NoError(t, err)
 	assert.Equal(t, entity.OrderStatusCanceled, finalOrd.Status)
+}
+
+// TC-ORD-OCO-01 (P0): Đặt Lệnh OCO end-to-end — cặp TP LO 48.00 + SL STP 43.00 cho vị thế
+// Long ZLEK25. TP LO có điện 35=D (OrdType 2 Limit) vào sổ MXV; SL giữ ARMED in-memory
+// (không có điện FIX). Khi TP khớp (35=8 Filled) → SL tự động HỦY (CANCELED_BY_OCO).
+func TestTC_ORD_OCO_01_EndToEnd(t *testing.T) {
+	ctx := context.Background()
+	subRepo, ctrRepo, orderRepo := setupTestEnvironment(t)
+	posRepo := inmemory.NewInMemoryPositionRepository()
+	commRepo := &mockCommodityRepoForOrder{commodities: map[string]*entity.Commodity{}}
+	risk := &MockRiskValidator{}
+	fixGW := fix.NewQuickFIXGatewayAdapter("FCOM_TV045", "MXV_GW")
+	events := &MockEventPublisher{}
+	feed := pricefeed.NewInMemoryPriceFeed()
+	require.NoError(t, feed.SetPrice(ctx, "ZLEK25", decimal.RequireFromString("45.0000")))
+
+	registry := order.NewConditionalRegistry()
+	engine := order.NewTriggerEngine(orderRepo, subRepo, ctrRepo, risk, fixGW, events, registry)
+	ocon := order.NewOcoManager(orderRepo, subRepo, ctrRepo, risk, fixGW, events, engine, feed, registry)
+	engine.AddObserver(ocon)
+
+	placeUC := order.NewPlaceOrderUseCase(subRepo, ctrRepo, orderRepo, risk, fixGW, events, ocon)
+	reportHandler := order.NewExecutionReportHandler(orderRepo, posRepo, subRepo, ctrRepo, commRepo, events, ocon)
+
+	input := order.PlaceOrderInput{
+		OrderID:       9701,
+		ClientOrderID: "ORD_OCO_TC001",
+		SubAccountNo:  "045C000123-1",
+		ContractCode:  "ZLEK25",
+		Side:          entity.SideSell,
+		OrderType:     entity.OrderTypeOCO,
+		Price:         decimal.RequireFromString("48.0000"),
+		StopPrice:     decPtr("43.0000"),
+		Quantity:      2,
+	}
+
+	// 1. Đặt cặp OCO — TP SENT trên sàn, SL ARMED in-memory.
+	out, err := placeUC.Execute(ctx, input)
+	require.NoError(t, err)
+	require.NotNil(t, out)
+	tp := out.Order
+	assert.Equal(t, entity.OrderStatusSent, tp.Status)
+	assert.Equal(t, entity.OcoLegTakeProfit, tp.OcoLeg)
+
+	// 2. Điện FIX 35=D chỉ cho chân TP (LO SELL 48); chân SL không gửi lên sàn.
+	rawTP := fixGW.GetSentRawMessage("ORD_OCO_TC001-TP")
+	require.NotEmpty(t, rawTP)
+	assert.Contains(t, rawTP, "35=D|")
+	assert.Contains(t, rawTP, "40=2|") // Limit
+	assert.Contains(t, rawTP, "55=ZLEK25|")
+	assert.Contains(t, rawTP, "54=2|") // Sell
+	assert.Contains(t, rawTP, "44=48|")
+	assert.Empty(t, fixGW.GetSentRawMessage("ORD_OCO_TC001-SL"))
+
+	slSaved, err := orderRepo.FindByClientOrderID(ctx, "ORD_OCO_TC001-SL")
+	require.NoError(t, err)
+	assert.Equal(t, entity.OrderStatusPendingSend, slSaved.Status)
+	assert.Equal(t, order.ConditionalArmed, mustCondState(t, registry, slSaved.OrderID))
+
+	// 3. MXV khớp chân TP: 35=8 Filled.
+	require.NoError(t, reportHandler.HandleExecutionReport(ctx, &fix.ExecutionReportDTO{
+		ClOrdID:   "ORD_OCO_TC001-TP",
+		OrderID:   "MXV_OCO_TC001",
+		OrdStatus: "2",
+		Symbol:    "ZLEK25",
+		Side:      entity.SideSell,
+		LastQty:   2,
+		LastPx:    decimal.RequireFromString("48.0000"),
+		CumQty:    2,
+		AvgPx:     decimal.RequireFromString("48.0000"),
+	}))
+
+	// 4. SL tự động HỦY, cặp kết thúc (DONE).
+	slFinal, err := orderRepo.FindByClientOrderID(ctx, "ORD_OCO_TC001-SL")
+	require.NoError(t, err)
+	assert.Equal(t, entity.OrderStatusCanceled, slFinal.Status)
+	assert.Equal(t, order.ConditionalCanceledByOCO, mustCondState(t, registry, slFinal.OrderID))
+
+	status, ok := ocon.GroupStatus(ctx, *tp.OcoGroupID)
+	require.True(t, ok)
+	assert.Equal(t, order.OcoGroupDone, status)
 }

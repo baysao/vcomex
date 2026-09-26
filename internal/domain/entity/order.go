@@ -27,6 +27,17 @@ const (
 	OrderTypeTrailingStop OrderType = "TRAILING_STOP" // Lệnh dừng trượt
 )
 
+// OrderOcoLeg định danh chân lệnh trong cặp OCO (One-Cancels-the-Other — Phase 12) :
+// TakeProfit (TP) là chân chốt lời (Limit đã gửi sàn), StopLoss (SL) là chân cắt lỗ
+// (Stop giữ in-memory, chưa gửi). Gắn lệnh vào cặp qua Order.SetOco.
+type OrderOcoLeg string
+
+const (
+	OcoLegNone       OrderOcoLeg = ""
+	OcoLegTakeProfit OrderOcoLeg = "TP"
+	OcoLegStopLoss   OrderOcoLeg = "SL"
+)
+
 // OrderStatus biểu diễn vòng đời trạng thái lệnh tài chính
 type OrderStatus string
 
@@ -57,8 +68,13 @@ type Order struct {
 	Status            OrderStatus      `db:"status" json:"status"`
 	RejectReason      *string          `db:"reject_reason" json:"reject_reason,omitempty"`
 	TriggeredAt       *time.Time       `db:"triggered_at" json:"triggered_at,omitempty"`
-	CreatedAt         time.Time        `db:"created_at" json:"created_at"`
-	UpdatedAt         time.Time        `db:"updated_at" json:"updated_at"`
+	// OcoGroupID là mã nhóm của cặp OCO (12-02). Engine state in-memory — schema v2 chưa có cột
+	// (CONTEXT.md: trạng thái lệnh điều kiện quản lý bộ nhớ theo ROADMAP), tag db:"-" để không
+	// ánh xạ sang SQL repo.
+	OcoGroupID *string     `db:"-" json:"oco_group_id,omitempty"`
+	OcoLeg     OrderOcoLeg `db:"-" json:"oco_leg,omitempty"`
+	CreatedAt  time.Time   `db:"created_at" json:"created_at"`
+	UpdatedAt  time.Time   `db:"updated_at" json:"updated_at"`
 }
 
 // NewOrder khởi tạo lệnh mới ở trạng thái PENDING_SEND với xác thực invariant ban đầu
@@ -129,6 +145,20 @@ func (o *Order) SetConditional(stopPrice decimal.Decimal) error {
 		}
 	}
 	o.StopPrice = &stopPrice
+	return nil
+}
+
+// SetOco gắn lệnh vào cặp OCO (nhóm + chân TP/SL). Field optional — NewOrder giữ nguyên;
+// OcoManager gọi khi lắp cặp (Phase 12). groupID không được rỗng, leg phải là TP hoặc SL.
+func (o *Order) SetOco(groupID string, leg OrderOcoLeg) error {
+	if groupID == "" {
+		return fmt.Errorf("%w: oco group id required", ErrInvalidOrderStateTransition)
+	}
+	if leg != OcoLegTakeProfit && leg != OcoLegStopLoss {
+		return fmt.Errorf("%w: invalid oco leg %q", ErrInvalidOrderStateTransition, leg)
+	}
+	o.OcoGroupID = &groupID
+	o.OcoLeg = leg
 	return nil
 }
 

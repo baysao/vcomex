@@ -20,6 +20,7 @@ type ExecutionReportHandler struct {
 	contractRepo   port.ContractRepository
 	commodityRepo  port.CommodityRepository
 	eventPublisher port.OrderEventPublisher
+	ocon           *OcoManager // 12-02: optional — nil → OCO hook bị bỏ qua (backward-compat)
 }
 
 // NewExecutionReportHandler khởi tạo handler
@@ -30,7 +31,12 @@ func NewExecutionReportHandler(
 	contractRepo port.ContractRepository,
 	commodityRepo port.CommodityRepository,
 	eventPublisher port.OrderEventPublisher,
+	ocon ...*OcoManager,
 ) *ExecutionReportHandler {
+	var o *OcoManager
+	if len(ocon) > 0 {
+		o = ocon[0]
+	}
 	return &ExecutionReportHandler{
 		orderRepo:      orderRepo,
 		positionRepo:   positionRepo,
@@ -38,6 +44,7 @@ func NewExecutionReportHandler(
 		contractRepo:   contractRepo,
 		commodityRepo:  commodityRepo,
 		eventPublisher: eventPublisher,
+		ocon:           o,
 	}
 }
 
@@ -84,6 +91,12 @@ func (h *ExecutionReportHandler) HandleExecutionReport(ctx context.Context, repo
 
 		if h.eventPublisher != nil {
 			_ = h.eventPublisher.PublishOrderExecution(ctx, ord)
+		}
+
+		// 12-02: nếu lệnh khớp là chân của cặp OCO → hủy đồng bộ chân còn lại trong cùng call
+		// (hook tối thiểu — không đổi logic fill/position phía trên).
+		if h.ocon != nil {
+			_ = h.ocon.OnLegConsumed(ctx, ord.OrderID)
 		}
 
 	case "4": // Canceled (Đã hủy thành công)

@@ -2,6 +2,7 @@ package order
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -10,6 +11,14 @@ import (
 	"fcom-trading-platform/internal/domain/entity"
 	"fcom-trading-platform/internal/domain/port"
 )
+
+// ConditionalActivationObserver nhận claim của lệnh điều kiện ngay khi nó chuẩn bị kích hoạt
+// (đã qua re-check risk, CHƯA gửi 35=D). OcoManager dùng để hủy đồng bộ chân còn lại của cặp
+// OCO trong cùng call kích hoạt (Phase 12 — không async queue). Return ErrOcoSiblingConsumed
+// → engine DỪNG gửi lệnh (chân còn lại đã tiêu thụ trước).
+type ConditionalActivationObserver interface {
+	OnConditionalActivated(ctx context.Context, ord *entity.Order) error
+}
 
 // TriggerEngine là bộ não kích hoạt lệnh điều kiện (STP/STL) theo tick giá.
 // Mô hình hold-then-send: lệnh dừng được giữ in-memory (ARMED) trong ConditionalRegistry,
@@ -23,9 +32,11 @@ type TriggerEngine struct {
 	fixGateway     port.FIXGatewayPort
 	eventPublisher port.OrderEventPublisher
 	registry       *ConditionalRegistry
+	observers      []ConditionalActivationObserver // 12-02: gắn sau khởi tạo (wiring-time)
 }
 
 // NewTriggerEngine khởi tạo engine. registry bắt buộc (engine duy nhất sở hữu vòng đời điều kiện).
+// observers là tham số variadic để không phá các consumer cũ (gọi với 7 tham số vẫn hợp lệ).
 func NewTriggerEngine(
 	orderRepo port.OrderRepository,
 	subAccountRepo port.SubAccountRepository,
@@ -34,6 +45,7 @@ func NewTriggerEngine(
 	fixGateway port.FIXGatewayPort,
 	eventPublisher port.OrderEventPublisher,
 	registry *ConditionalRegistry,
+	observers ...ConditionalActivationObserver,
 ) *TriggerEngine {
 	return &TriggerEngine{
 		orderRepo:      orderRepo,
@@ -43,6 +55,15 @@ func NewTriggerEngine(
 		fixGateway:     fixGateway,
 		eventPublisher: eventPublisher,
 		registry:       registry,
+		observers:      observers,
+	}
+}
+
+// AddObserver đăng ký thêm observer sau khởi tạo — OcoManager phụ thuộc engine nên gắn sau.
+// Phải gọi trước khi engine nhận tick (wiring-time, không lock — OnTick đọc slice không đổi).
+func (e *TriggerEngine) AddObserver(obs ConditionalActivationObserver) {
+	if obs != nil {
+		e.observers = append(e.observers, obs)
 	}
 }
 
@@ -129,6 +150,22 @@ func (e *TriggerEngine) OnTick(ctx context.Context, tick port.PriceTick) error {
 		}
 		if err := e.riskValidator.ValidatePreTradeRisk(ctx, act, sub, ctr); err != nil {
 			e.rejectActivated(ctx, act, err.Error())
+			continue
+		}
+
+		// 12-02: claim OCO TRƯỚC khi gửi lệnh kích hoạt — OcoManager hủy chân còn lại (TP) qua
+		// 35=F ngay trong cùng call. Nếu chân TP đã tiêu thụ trước (fill) → ErrOcoSiblingConsumed
+		// → DỪNG GỬI (chân SL đã bị hủy in-memory; gửi đi lúc này sẽ mở vị thế không được bảo hiểm).
+		skipActivation := false
+		for _, obs := range e.observers {
+			if obs == nil {
+				continue
+			}
+			if err := obs.OnConditionalActivated(ctx, act); errors.Is(err, ErrOcoSiblingConsumed) {
+				skipActivation = true
+			}
+		}
+		if skipActivation {
 			continue
 		}
 
