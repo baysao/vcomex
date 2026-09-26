@@ -39,16 +39,19 @@ type RejectWithdrawBankInput struct {
 type WithdrawBankUseCase struct {
 	subAccountRepo port.SubAccountRepository
 	cashTxRepo     port.CashTransactionRepository
+	bankGateway    *BankGatewayService
 }
 
-// NewWithdrawBankUseCase khởi tạo WithdrawBankUseCase
+// NewWithdrawBankUseCase khởi tạo WithdrawBankUseCase (bankGateway: tự động gạch nợ DT62 khi settle — EPC-08)
 func NewWithdrawBankUseCase(
 	subAccountRepo port.SubAccountRepository,
 	cashTxRepo port.CashTransactionRepository,
+	bankGateway *BankGatewayService,
 ) *WithdrawBankUseCase {
 	return &WithdrawBankUseCase{
 		subAccountRepo: subAccountRepo,
 		cashTxRepo:     cashTxRepo,
+		bankGateway:    bankGateway,
 	}
 }
 
@@ -117,25 +120,9 @@ func (uc *WithdrawBankUseCase) ApproveWithdraw(ctx context.Context, input Approv
 		return nil, entity.ErrUnauthorizedChecker
 	}
 
-	subAccount, err := uc.subAccountRepo.FindBySubAccountNo(ctx, tx.SubAccountNo)
-	if err != nil {
-		return nil, fmt.Errorf("lookup sub-account %s: %w", tx.SubAccountNo, err)
-	}
-
-	expectedVersion := subAccount.VersionID
-
-	// Hoàn tất chuyển khoản: trừ dứt điểm PendingWithdrawBank
-	if err := subAccount.ConfirmWithdrawBank(tx.Amount); err != nil {
-		return nil, fmt.Errorf("confirm withdraw bank on entity: %w", err)
-	}
-
-	if err := uc.subAccountRepo.UpdateBalanceWithVersion(ctx, subAccount, expectedVersion); err != nil {
-		return nil, fmt.Errorf("optimistic lock update failed: %w", err)
-	}
-
+	// Phê duyệt chỉ set APPROVED + checker — gạch nợ PendingWithdrawBank/DT62 do gateway thực hiện khi settle (EPC-08)
 	now := time.Now()
-	tx.TransCode = entity.TransCodeDT62
-	tx.Status = entity.TransStatusCompleted
+	tx.Status = entity.TransStatusApproved
 	tx.CheckerID = &input.CheckerID
 	tx.ApprovedAt = &now
 
@@ -143,7 +130,11 @@ func (uc *WithdrawBankUseCase) ApproveWithdraw(ctx context.Context, input Approv
 		return nil, fmt.Errorf("update cash transaction: %w", err)
 	}
 
-	return tx, nil
+	if uc.bankGateway == nil {
+		return nil, fmt.Errorf("bank gateway is required for DT60 approval")
+	}
+
+	return uc.bankGateway.ExecuteAfterApproval(ctx, tx)
 }
 
 // RejectWithdraw cán bộ Backoffice Checker từ chối rút tiền, hoàn trả tiền về số dư TVKD (DT61)

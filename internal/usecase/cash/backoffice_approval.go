@@ -41,21 +41,24 @@ type PendingFilter struct {
 
 // CashApprovalUseCase quản lý hàng đợi duyệt giao dịch tiền Maker-Checker
 type CashApprovalUseCase struct {
-	txnRepo    CashTransactionRepository
-	acctRepo   SubAccountRepository
-	rbacGuard  *security.RBACGuard
+	txnRepo     CashTransactionRepository
+	acctRepo    SubAccountRepository
+	rbacGuard   *security.RBACGuard
+	bankGateway *BankGatewayService
 }
 
-// NewCashApprovalUseCase khởi tạo use case duyệt tiền Backoffice
+// NewCashApprovalUseCase khởi tạo use case duyệt tiền Backoffice (bankGateway: tự động thực thi DT60 khi approve — EPC-08)
 func NewCashApprovalUseCase(
 	txnRepo CashTransactionRepository,
 	acctRepo SubAccountRepository,
 	rbacGuard *security.RBACGuard,
+	bankGateway *BankGatewayService,
 ) *CashApprovalUseCase {
 	return &CashApprovalUseCase{
-		txnRepo:   txnRepo,
-		acctRepo:  acctRepo,
-		rbacGuard: rbacGuard,
+		txnRepo:     txnRepo,
+		acctRepo:    acctRepo,
+		rbacGuard:   rbacGuard,
+		bankGateway: bankGateway,
 	}
 }
 
@@ -94,7 +97,8 @@ func (uc *CashApprovalUseCase) ApproveTransaction(
 	}
 	expectedVersion := account.VersionID
 
-	// 5. Cập nhật số dư theo mã giao dịch sử dụng domain methods chuẩn
+	// 5. Cập nhật số dư theo mã giao dịch sử dụng domain methods chuẩn (DT60: dời gạch nợ về gateway)
+	needsBalanceUpdate := true
 	switch trans.TransCode {
 	case entity.TransCodeDT01:
 		// DT01 -> DT02: Duyệt nộp tiền ký quỹ MXV (pending -> confirmed)
@@ -111,19 +115,18 @@ func (uc *CashApprovalUseCase) ApproveTransaction(
 		trans.TransCode = entity.TransCodeDT33
 
 	case entity.TransCodeDT60:
-		// DT60 -> DT62: Duyệt rút tiền TVKD ra Ngân hàng (pending bank -> confirmed)
-		if err := account.ConfirmWithdrawBank(trans.Amount); err != nil {
-			return fmt.Errorf("confirm withdraw bank: %w", err)
-		}
-		trans.TransCode = entity.TransCodeDT62
+		// DT60: approve chỉ phê duyệt — gạch nợ PendingWithdrawBank + DT62 do BankGatewayService thực hiện khi settle (EPC-08)
+		needsBalanceUpdate = false
 
 	default:
 		return fmt.Errorf("unsupported transaction code for approval: %s", trans.TransCode)
 	}
 
-	// 6. Lưu số dư với Optimistic Locking
-	if err := uc.acctRepo.UpdateWithVersionCheck(ctx, account, expectedVersion); err != nil {
-		return fmt.Errorf("optimistic lock failed: %w", err)
+	// 6. Lưu số dư với Optimistic Locking (DT60 không đổi số dư tại approve — gateway gạch nợ khi settle)
+	if needsBalanceUpdate {
+		if err := uc.acctRepo.UpdateWithVersionCheck(ctx, account, expectedVersion); err != nil {
+			return fmt.Errorf("optimistic lock failed: %w", err)
+		}
 	}
 
 	// 7. Cập nhật trạng thái giao dịch
@@ -138,6 +141,17 @@ func (uc *CashApprovalUseCase) ApproveTransaction(
 
 	if err := uc.txnRepo.UpdateStatus(ctx, trans); err != nil {
 		return fmt.Errorf("update transaction status: %w", err)
+	}
+
+	// 8. DT60: tự động phát chỉ lệnh ngân hàng + poll tới terminal (post DT62 khi settle — AC-1/AC-2)
+	if trans.TransCode == entity.TransCodeDT60 {
+		if uc.bankGateway == nil {
+			return fmt.Errorf("bank gateway is required for DT60 approval")
+		}
+		if _, err := uc.bankGateway.ExecuteAfterApproval(ctx, trans); err != nil {
+			// Park: instruction FAILED/in-flight — tx giữ APPROVED, không đảo sổ (AC-3)
+			return fmt.Errorf("bank gateway execute after approval: %w", err)
+		}
 	}
 
 	return nil

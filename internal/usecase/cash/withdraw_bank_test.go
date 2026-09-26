@@ -11,8 +11,16 @@ import (
 
 	"fcom-trading-platform/internal/adapter/repository/inmemory"
 	"fcom-trading-platform/internal/domain/entity"
+	"fcom-trading-platform/internal/infrastructure/bank"
 	"fcom-trading-platform/internal/usecase/cash"
 )
+
+// newTestGateway dựng WithdrawBankUseCase với gateway fake-provider VCB (auto-settle) + instr repo in-memory.
+func newTestGateway(subRepo *inmemory.InMemorySubAccountRepository, cashRepo *inmemory.InMemoryCashTransactionRepository, provider *bank.FakeProvider) (*cash.WithdrawBankUseCase, *inmemory.InMemoryBankInstructionRepository) {
+	instrRepo := inmemory.NewInMemoryBankInstructionRepository()
+	gw := cash.NewBankGatewayService(provider, instrRepo, subRepo, cashRepo, cash.DefaultGatewayConfig(entity.BankCodeVCB))
+	return cash.NewWithdrawBankUseCase(subRepo, cashRepo, gw), instrRepo
+}
 
 func TestWithdrawBankUseCase_SuccessLifecycle_DT60_DT62(t *testing.T) {
 	ctx := context.Background()
@@ -30,7 +38,7 @@ func TestWithdrawBankUseCase_SuccessLifecycle_DT60_DT62(t *testing.T) {
 	}
 	require.NoError(t, subRepo.Save(ctx, subAcc))
 
-	uc := cash.NewWithdrawBankUseCase(subRepo, cashRepo)
+	uc, _ := newTestGateway(subRepo, cashRepo, bank.NewFakeProvider(entity.BankCodeVCB))
 
 	// Bước 1: Lập YC rút 25,000,000 VND ra tài khoản ngân hàng thụ hưởng (DT60)
 	withdrawAmt := decimal.NewFromInt(25_000_000)
@@ -69,6 +77,8 @@ func TestWithdrawBankUseCase_SuccessLifecycle_DT60_DT62(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, entity.TransCodeDT62, approvedTx.TransCode)
 	assert.Equal(t, entity.TransStatusCompleted, approvedTx.Status)
+	require.NotNil(t, approvedTx.BankRefNo, "DT62 phải ghi BankRefNo từ gateway")
+	assert.NotEmpty(t, *approvedTx.BankRefNo)
 
 	// Kiểm tra số dư hoàn tất: PendingWithdrawBank về 0, TVKD = 25M, VersionID = 3
 	finalSub, err := subRepo.FindBySubAccountNo(ctx, subAcc.SubAccountNo)
@@ -91,7 +101,7 @@ func TestWithdrawBankUseCase_Reject_DT61(t *testing.T) {
 	}
 	require.NoError(t, subRepo.Save(ctx, subAcc))
 
-	uc := cash.NewWithdrawBankUseCase(subRepo, cashRepo)
+	uc := cash.NewWithdrawBankUseCase(subRepo, cashRepo, nil)
 
 	tx, err := uc.InitiateWithdraw(ctx, cash.InitiateWithdrawBankInput{
 		TransID:       4002,
@@ -133,7 +143,7 @@ func TestWithdrawBankUseCase_ErrorCases(t *testing.T) {
 	}
 	require.NoError(t, subRepo.Save(ctx, subAcc))
 
-	uc := cash.NewWithdrawBankUseCase(subRepo, cashRepo)
+	uc, _ := newTestGateway(subRepo, cashRepo, bank.NewFakeProvider(entity.BankCodeVCB))
 
 	// 1. Invalid Amount (<= 0)
 	_, err := uc.InitiateWithdraw(ctx, cash.InitiateWithdrawBankInput{
@@ -212,4 +222,61 @@ func TestWithdrawBankUseCase_ErrorCases(t *testing.T) {
 		CheckerID: "CHECKER_DIFF_2",
 	})
 	assert.Error(t, err)
+}
+
+// AC-3 (đường WithdrawBankUseCase): ngân hàng báo FAILED → approve trả error, tx giữ APPROVED,
+// tiền park ở PendingWithdrawBank (không auto-reversal), instruction FAILED + LastError.
+func TestWithdrawBankUseCase_ApproveWithdraw_FailNextParks(t *testing.T) {
+	ctx := context.Background()
+	subRepo := inmemory.NewInMemorySubAccountRepository()
+	cashRepo := inmemory.NewInMemoryCashTransactionRepository()
+
+	subAcc := &entity.SubAccount{
+		SubAccountNo:    "045C-BANK-FAIL",
+		CashBalanceTVKD: decimal.NewFromInt(50_000_000),
+		VersionID:       1,
+		Status:          "ACTIVE",
+	}
+	require.NoError(t, subRepo.Save(ctx, subAcc))
+
+	provider := bank.NewFakeProvider(entity.BankCodeVCB)
+	provider.FailNext(1)
+	uc, instrRepo := newTestGateway(subRepo, cashRepo, provider)
+
+	tx, err := uc.InitiateWithdraw(ctx, cash.InitiateWithdrawBankInput{
+		TransID:       4101,
+		SubAccountNo:  subAcc.SubAccountNo,
+		Amount:        decimal.NewFromInt(20_000_000),
+		BankAccountNo: "19034567890012",
+		BankName:      "Techcombank",
+		MakerID:       "MAKER_03",
+	})
+	require.NoError(t, err)
+
+	// Checker duyệt → gateway poll thấy FAILED → park, approve trả error mô tả
+	_, err = uc.ApproveWithdraw(ctx, cash.ApproveWithdrawBankInput{
+		TransID:   tx.TransID,
+		CheckerID: "CHECKER_03",
+	})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "FAILED")
+
+	// tx vẫn APPROVED (chỉ duyệt — chưa post DT62)
+	stored, err := cashRepo.FindByID(ctx, tx.TransID)
+	require.NoError(t, err)
+	assert.Equal(t, entity.TransStatusApproved, stored.Status)
+	assert.Equal(t, entity.TransCodeDT60, stored.TransCode)
+
+	// Số dư park: PendingWithdrawBank giữ 20M, TVKD giữ 30M (không đảo sổ)
+	sub, err := subRepo.FindBySubAccountNo(ctx, subAcc.SubAccountNo)
+	require.NoError(t, err)
+	assert.True(t, sub.PendingWithdrawBank.Equal(decimal.NewFromInt(20_000_000)))
+	assert.True(t, sub.CashBalanceTVKD.Equal(decimal.NewFromInt(30_000_000)))
+	assert.Equal(t, int64(2), sub.VersionID)
+
+	// instruction FAILED + LastError rõ ràng cho can thiệp thủ công
+	instr, err := instrRepo.FindByIdempotencyKey(ctx, "DT60-4101")
+	require.NoError(t, err)
+	assert.Equal(t, entity.BankTxFailed, instr.Status)
+	assert.NotEmpty(t, instr.LastError)
 }

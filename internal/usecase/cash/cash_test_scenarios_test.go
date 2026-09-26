@@ -11,6 +11,7 @@ import (
 
 	"fcom-trading-platform/internal/adapter/repository/inmemory"
 	"fcom-trading-platform/internal/domain/entity"
+	"fcom-trading-platform/internal/infrastructure/bank"
 	"fcom-trading-platform/internal/usecase/cash"
 	"fcom-trading-platform/internal/usecase/margin"
 )
@@ -208,7 +209,11 @@ func TestTC_CASH_004_WithdrawToBank(t *testing.T) {
 	}
 	require.NoError(t, subRepo.Save(ctx, subAcc))
 
-	withdrawBankUC := cash.NewWithdrawBankUseCase(subRepo, cashRepo)
+	// Wire Bank Gateway (fake-provider VCB, outbound polling): approve tự động execute instruction tới terminal
+	provider := bank.NewFakeProvider(entity.BankCodeVCB)
+	instrRepo := inmemory.NewInMemoryBankInstructionRepository()
+	gw := cash.NewBankGatewayService(provider, instrRepo, subRepo, cashRepo, cash.DefaultGatewayConfig(entity.BankCodeVCB))
+	withdrawBankUC := cash.NewWithdrawBankUseCase(subRepo, cashRepo, gw)
 
 	// 1. Nhập số tiền rút = 40,000,000 VND ra Techcombank (DT60)
 	withdrawAmt := decimal.NewFromInt(40_000_000)
@@ -225,14 +230,18 @@ func TestTC_CASH_004_WithdrawToBank(t *testing.T) {
 	assert.Equal(t, entity.TransCodeDT60, tx.TransCode)
 	assert.Equal(t, entity.TransStatusPendingApproval, tx.Status)
 
-	// 2. Cán bộ BO duyệt hoàn tất (DT62)
+	// 2. Cán bộ BO duyệt → gateway tự động execute: settle → DT62 hoàn tất
+	start := time.Now()
 	approvedTx, err := withdrawBankUC.ApproveWithdraw(ctx, cash.ApproveWithdrawBankInput{
 		TransID:   tx.TransID,
 		CheckerID: "BO_SUPERVISOR",
 	})
 	require.NoError(t, err)
+	assert.Less(t, time.Since(start), 45*time.Second, "DT60 approve -> DT62 phải < 1 phút (exit criteria TC_CASH_004)")
 	assert.Equal(t, entity.TransCodeDT62, approvedTx.TransCode)
 	assert.Equal(t, entity.TransStatusCompleted, approvedTx.Status)
+	require.NotNil(t, approvedTx.BankRefNo, "DT62 phải ghi BankRefNo từ gateway")
+	assert.NotEmpty(t, *approvedTx.BankRefNo)
 
 	// 3. Số dư TVKD giảm từ 70M xuống 30M, tiền Pending về 0
 	finalAcc, err := subRepo.FindBySubAccountNo(ctx, subAcc.SubAccountNo)
