@@ -37,9 +37,11 @@ type PlaceOrderUseCase struct {
 	riskValidator  port.PreTradeRiskValidator
 	fixGateway     port.FIXGatewayPort
 	eventPublisher port.OrderEventPublisher
+	spamGuard      *OrderSpamGuard // FRD-03: nil → bỏ qua (backward-compat)
 }
 
-// NewPlaceOrderUseCase khởi tạo Use Case với các Ports được tiêm phụ thuộc (Dependency Injection)
+// NewPlaceOrderUseCase khởi tạo Use Case với các Ports được tiêm phụ thuộc (Dependency Injection).
+// spamGuard là tham số variadic để không phá các consumer cũ (gọi với 6 tham số vẫn hợp lệ).
 func NewPlaceOrderUseCase(
 	subAccountRepo port.SubAccountRepository,
 	contractRepo port.ContractRepository,
@@ -47,8 +49,9 @@ func NewPlaceOrderUseCase(
 	riskValidator port.PreTradeRiskValidator,
 	fixGateway port.FIXGatewayPort,
 	eventPublisher port.OrderEventPublisher,
+	spamGuard ...*OrderSpamGuard,
 ) *PlaceOrderUseCase {
-	return &PlaceOrderUseCase{
+	uc := &PlaceOrderUseCase{
 		subAccountRepo: subAccountRepo,
 		contractRepo:   contractRepo,
 		orderRepo:      orderRepo,
@@ -56,10 +59,23 @@ func NewPlaceOrderUseCase(
 		fixGateway:     fixGateway,
 		eventPublisher: eventPublisher,
 	}
+	if len(spamGuard) > 0 {
+		uc.spamGuard = spamGuard[0]
+	}
+	return uc
 }
 
 // Execute thực thi 10 bước kiểm tra và định tuyến lệnh
 func (uc *PlaceOrderUseCase) Execute(ctx context.Context, input PlaceOrderInput) (*PlaceOrderOutput, error) {
+	// 0. FRD-03 OrderSpamGuard — kiểm soát spam ngay từ đầu flow (trước cả lookup),
+	//    đếm mọi attempt đặt/hủy trong cửa sổ 5s per sub_account (không đổi logic tài chính).
+	if uc.spamGuard != nil {
+		if err := uc.spamGuard.CheckAllowed(input.SubAccountNo); err != nil {
+			return nil, err
+		}
+		uc.spamGuard.Record(input.SubAccountNo)
+	}
+
 	// 1. Kiểm tra tồn tại và tính hợp lệ của tiểu khoản
 	subAccount, err := uc.subAccountRepo.FindBySubAccountNo(ctx, input.SubAccountNo)
 	if err != nil {

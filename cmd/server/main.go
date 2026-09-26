@@ -74,7 +74,9 @@ const (
 
 func seedSubs(subRepo *inmemory.InMemorySubAccountRepository) (subs []string) {
 	ctx := context.Background()
-	for i := 1; i <= 20; i++ {
+	// 1,000 subs (dev) — đủ để spike 5,000 req/s dàn đều không chạm ngưỡng FRD-03
+	// (50 lệnh/5s per sub ≈ 10 req/s; 1000 subs cho thừa biên).
+	for i := 1; i <= 1000; i++ {
 		no := fmt.Sprintf("%s%d-1", devSubPrefix, i)
 		sub := &entity.SubAccount{
 			SubAccountNo:    no,
@@ -154,6 +156,11 @@ func (h *orderHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	out, err := h.uc.Execute(r.Context(), input)
 	if err != nil {
+		if errors.Is(err, order.ErrOrderSpam) {
+			// FRD-03: >50 đặt/hủy trong 5s từ 1 tiểu khoản → tạm khóa 15 phút.
+			writeErr(w, http.StatusTooManyRequests, err.Error())
+			return
+		}
 		writeErr(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
@@ -189,7 +196,11 @@ func main() {
 	subs := seedSubs(subRepo)
 	seedContract(contractRepo)
 
-	// Order usecase (dev adapters)
+	// Order usecase (dev adapters) — có FRD-03 OrderSpamGuard (nil-safe variadic, giữ
+	// backward-compat với các consumer 6 tham số trong test infra/fix).
+	spamGuard := order.NewOrderSpamGuard(order.WithAlert(func(sub string, count int) {
+		log.Printf("RISK ALERT [FRD-03] sub_account=%s orders_in_5s=%d — placement suspended 15m", sub, count)
+	}))
 	orderUC := order.NewPlaceOrderUseCase(
 		subRepo,
 		contractRepo,
@@ -197,6 +208,7 @@ func main() {
 		devRiskValidator{},
 		&devFIXClient{},
 		devEventPublisher{},
+		spamGuard,
 	)
 
 	// Customer handler san (wire minh hoa AC-1)
@@ -223,6 +235,7 @@ func main() {
 	addr := ":" + port
 	log.Printf("FCOM dev/load-test server listening on %s (ws://localhost%s/ws?sub=...&symbol=ZLEK25, POST %s/orders)", addr, addr, addr)
 	log.Printf("WS: max_connections=%d stream_interval=%dms throttle=>10 reconnect/s -> 429 (TC-WS-THR-01)", wsMaxConns, streamIntervalMS)
+	log.Printf("FRD-03: %d subs seeded; order spam guard 50/5s -> 429 + Risk alert (15m ban)", len(subs))
 
 	if err := http.ListenAndServe(addr, mux); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatalf("server error: %v", err)
