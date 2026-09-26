@@ -1,0 +1,246 @@
+// Command server: may chu DEV/LOAD-TEST toi thieu cho Phase 10 (EPC-16).
+//
+// Day KHONG phai production wiring: dung in-memory repos (khong DB/Kafka/Redis),
+// khong TLS/K8s, risk validator va FIX gateway la dev-stub. Muc dich duy nhat la
+// co mot binary chay duoc de chay load test (k6 / Go load runner) cho:
+//   - WS Gateway  /ws            (price stream + reconnect throttle TC-WS-THR-01)
+//   - Order        POST /orders  (place_order usecase end-to-end de do latency)
+//   - Customer     POST /api/v1/backoffice/customers (handler co san, wire minh hoa)
+//
+// Production wiring duoc ghi nhan cho 10-05 / UNIFY.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"net/http"
+	"os"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"github.com/shopspring/decimal"
+
+	"fcom-trading-platform/internal/adapter/repository/inmemory"
+	deliveryhttp "fcom-trading-platform/internal/delivery/http"
+	"fcom-trading-platform/internal/delivery/ws"
+	"fcom-trading-platform/internal/domain/entity"
+	"fcom-trading-platform/internal/infrastructure/security"
+	"fcom-trading-platform/internal/usecase/customer"
+	"fcom-trading-platform/internal/usecase/order"
+)
+
+// ---------- Dev-only adapters (khong phai production) ----------
+
+// devRiskValidator bỏ qua risk de load test (not production).
+type devRiskValidator struct{}
+
+func (devRiskValidator) ValidatePreTradeRisk(context.Context, *entity.Order, *entity.SubAccount, *entity.Contract) error {
+	return nil
+}
+
+// devFIXClient mo phong dien FIX 35=D (khong dinh ket that).
+type devFIXClient struct{ seq atomic.Int64 }
+
+func (c *devFIXClient) SendNewOrderSingle(_ context.Context, _ *entity.Order) (string, error) {
+	return fmt.Sprintf("MXV-DEV-%06d", c.seq.Add(1)), nil
+}
+
+func (c *devFIXClient) SendOrderCancelRequest(context.Context, *entity.Order) error { return nil }
+
+// devEventPublisher no-op publisher (khong Kafka trong repo nay).
+type devEventPublisher struct{}
+
+func (devEventPublisher) PublishOrderPlaced(context.Context, *entity.Order) error { return nil }
+func (devEventPublisher) PublishOrderRejected(context.Context, *entity.Order, string) error {
+	return nil
+}
+func (devEventPublisher) PublishExecutionReport(context.Context, *entity.Order) error { return nil }
+func (devEventPublisher) PublishOrderExecution(context.Context, *entity.Order) error  { return nil }
+func (devEventPublisher) PublishOrderCanceled(context.Context, *entity.Order) error   { return nil }
+
+// ---------- Seed in-memory ----------
+
+const (
+	devSubPrefix = "045C10000"
+	devContract  = "ZLEK25"
+)
+
+// seedSubs seeds subs
+
+func seedSubs(subRepo *inmemory.InMemorySubAccountRepository) (subs []string) {
+	ctx := context.Background()
+	for i := 1; i <= 20; i++ {
+		no := fmt.Sprintf("%s%d-1", devSubPrefix, i)
+		sub := &entity.SubAccount{
+			SubAccountNo:    no,
+			AccountNumber:   "045C100001",
+			SubAccountType:  entity.SubAccountStandard,
+			CashBalanceTVKD: decimal.RequireFromString("5000000000.0000"),
+			CashBalanceMXV:  decimal.RequireFromString("3000000000.0000"),
+			VersionID:       1,
+			Status:          "ACTIVE",
+			CreatedAt:       time.Now(),
+			UpdatedAt:       time.Now(),
+		}
+		_ = subRepo.Save(ctx, sub)
+		subs = append(subs, no)
+	}
+	return subs
+}
+
+func seedContract(contractRepo *inmemory.InMemoryContractRepository) {
+	_ = contractRepo.Save(context.Background(), &entity.Contract{
+		ContractCode:    devContract,
+		CommodityCode:   "ZLE",
+		ContractName:    "Dau dau tuong ky han (dev load-test)",
+		ExpiryMonth:     5,
+		ExpiryYear:      2026,
+		LastTradingDate: time.Now().AddDate(0, 2, 0),
+		RefPrice:        decimal.RequireFromString("1040.5000"),
+		CeilingPrice:    decimal.RequireFromString("1450.0000"),
+		FloorPrice:      decimal.RequireFromString("650.0000"),
+		SettlementPrice: decimal.RequireFromString("1040.5000"),
+		Status:          "ACTIVE",
+		CreatedAt:       time.Now(),
+	})
+}
+
+// ---------- Order HTTP handler ----------
+
+type placeOrderRequest struct {
+	ClientOrderID string `json:"client_order_id"`
+	SubAccountNo  string `json:"sub_account_no"`
+	ContractCode  string `json:"contract_code"`
+	Side          string `json:"side"`
+	OrderType     string `json:"order_type"`
+	Price         string `json:"price"` // decimal string — money khong bao gio float
+	Quantity      int64  `json:"quantity"`
+}
+
+type orderHandler struct{ uc *order.PlaceOrderUseCase }
+
+func (h *orderHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	var req placeOrderRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "invalid json body", http.StatusBadRequest)
+		return
+	}
+
+	price, err := decimal.NewFromString(req.Price)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "price phai la decimal string")
+		return
+	}
+
+	input := order.PlaceOrderInput{
+		ClientOrderID: req.ClientOrderID,
+		SubAccountNo:  strings.TrimSpace(req.SubAccountNo),
+		ContractCode:  strings.TrimSpace(req.ContractCode),
+		Side:          entity.OrderSide(strings.ToUpper(req.Side)),
+		OrderType:     entity.OrderType(strings.ToUpper(req.OrderType)),
+		Price:         price,
+		Quantity:      req.Quantity,
+	}
+
+	out, err := h.uc.Execute(r.Context(), input)
+	if err != nil {
+		writeErr(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusCreated)
+	_ = json.NewEncoder(w).Encode(map[string]interface{}{
+		"success": true,
+		"data":    out.Order,
+	})
+}
+
+func writeErr(w http.ResponseWriter, code int, msg string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(map[string]interface{}{
+		"success": false,
+		"error":   msg,
+	})
+}
+
+// ---------- main ----------
+
+func main() {
+	port := envOr("FCOM_PORT", "8080")
+	wsMaxConns := envIntOr("WS_MAX_CONNS", 60000)
+	streamIntervalMS := envIntOr("WS_STREAM_INTERVAL_MS", 100)
+
+	// Deps in-memory
+	subRepo := inmemory.NewInMemorySubAccountRepository()
+	contractRepo := inmemory.NewInMemoryContractRepository()
+	orderRepo := inmemory.NewInMemoryOrderRepository()
+	subs := seedSubs(subRepo)
+	seedContract(contractRepo)
+
+	// Order usecase (dev adapters)
+	orderUC := order.NewPlaceOrderUseCase(
+		subRepo,
+		contractRepo,
+		orderRepo,
+		devRiskValidator{},
+		&devFIXClient{},
+		devEventPublisher{},
+	)
+
+	// Customer handler san (wire minh hoa AC-1)
+	custRepo := inmemory.NewInMemoryCustomerRepository()
+	custService := customer.NewCustomerService(
+		custRepo,
+		subRepo,
+		security.NewRBACGuard(nil),
+		&customer.MockEventPublisher{},
+		&customer.MockMXVClient{},
+	)
+	custHandler := deliveryhttp.NewCustomerHandler(custService)
+
+	// WS Gateway
+	throttle := ws.NewReconnectThrottle()
+	wsGateway := ws.NewGateway(wsMaxConns, throttle, subs)
+	wsGateway.SetStreamInterval(time.Duration(streamIntervalMS) * time.Millisecond)
+
+	mux := http.NewServeMux()
+	mux.Handle("/ws", wsGateway)
+	mux.Handle("/orders", &orderHandler{uc: orderUC})
+	mux.Handle("/api/v1/backoffice/customers", http.HandlerFunc(custHandler.CreateCustomer))
+
+	addr := ":" + port
+	log.Printf("FCOM dev/load-test server listening on %s (ws://localhost%s/ws?sub=...&symbol=ZLEK25, POST %s/orders)", addr, addr, addr)
+	log.Printf("WS: max_connections=%d stream_interval=%dms throttle=>10 reconnect/s -> 429 (TC-WS-THR-01)", wsMaxConns, streamIntervalMS)
+
+	if err := http.ListenAndServe(addr, mux); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		log.Fatalf("server error: %v", err)
+	}
+}
+
+func envOr(key, def string) string {
+	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+		return v
+	}
+	return def
+}
+
+func envIntOr(key string, def int) int {
+	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			return n
+		}
+	}
+	return def
+}
