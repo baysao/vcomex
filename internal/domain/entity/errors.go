@@ -61,4 +61,32 @@ var (
 
 	// ErrOptimisticLocking bí danh cho ErrOptimisticLockConflict
 	ErrOptimisticLocking = ErrOptimisticLockConflict
+
+	// ── Phase 14: Margin Lending (Vay Ký quỹ, EPC-10) ─────────────────────────
+
+	// ErrLoanProductNotFound phát sinh khi không tìm thấy sản phẩm vay
+	ErrLoanProductNotFound = errors.New("loan product not found")
+
+	// ErrLoanFacilityNotFound phát sinh khi không tìm thấy hồ sơ/hạn mức vay
+	ErrLoanFacilityNotFound = errors.New("loan facility not found")
+
+	// ErrLoanTransactionNotFound phát sinh khi không tìm thấy giao dịch tín dụng
+	ErrLoanTransactionNotFound = errors.New("loan transaction not found")
+
+	// ErrLoanAccrualNotFound phát sinh khi không tìm thấy bản ghi lãi tích lũy theo ngày
+	ErrLoanAccrualNotFound = errors.New("loan interest accrual not found for facility and trade date")
+
+	// ErrLoanAccrualExists phát sinh khi lưu trùng (facility_id, trade_date) — idempotent,
+	// KHÔNG ghi đè. Đây là bảo đảm idempotency ở tầng ứng dụng, bổ sung cho ràng buộc
+	// UNIQUE ở tầng schema (uq_loan_accrual_facility_date).
+	ErrLoanAccrualExists = errors.New("loan interest accrual already exists for facility and trade date")
+
+	// ErrInvalidLoanStateTransition phát sinh khi chuyển trạng thái hồ sơ vay không hợp lệ
+	ErrInvalidLoanStateTransition = errors.New("invalid loan facility state transition")
+
+	// ErrInvalidDayCountBasis phát sinh khi cơ số ngày không thuộc 30/360 hoặc ACT/365
+	ErrInvalidDayCountBasis = errors.New("invalid loan day count basis: must be 30/360 or ACT/365")
+
+	// ErrInvalidRepaymentMethod phát sinh khi phương thức trả nợ không hợp lệ
+	ErrInvalidRepaymentMethod = errors.New("invalid loan repayment method: must be BULLET or AMORTIZING")
 )
