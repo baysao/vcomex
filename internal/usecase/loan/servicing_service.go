@@ -716,6 +716,9 @@ func (s *ServicingService) buildCashTx(subAccountNo string, code entity.TransCod
 // thời gian thì hợp đồng đến hạn lúc 10:00 mà đo lúc 09:00 hôm sau sẽ ra 0 ngày
 // trễ. Ta chuẩn hóa CẢ HAI về 00:00:00 UTC rồi mới lấy hiệu, nên "đúng hạn" luôn
 // là 0 ngày trễ và 14-05 nhận được DPD ổn định bất kể giờ giao dịch.
+//
+// `utcMidnight` là ĐỊNH NGHĨA DÙNG CHUNG với `InterestEngine.DayCount` của 14-04
+// (xem `interest_engine.go`) — cùng một quy tắc chuẩn hóa cho lãi lẫn ngày trễ.
 func daysPastDue(facility *entity.LoanFacility, asOf time.Time) int {
 	if facility.DueDate == nil {
 		// Chưa duyệt thì chưa có kỳ hạn — không thể trễ hạn.
@@ -724,10 +727,6 @@ func daysPastDue(facility *entity.LoanFacility, asOf time.Time) int {
 	if facility.Status.IsTerminal() {
 		// Đã tất toán / từ chối: không còn dư nợ thì không có "ngày trễ".
 		return 0
-	}
-	utcMidnight := func(t time.Time) time.Time {
-		u := t.UTC()
-		return time.Date(u.Year(), u.Month(), u.Day(), 0, 0, 0, 0, time.UTC)
 	}
 	due := utcMidnight(*facility.DueDate)
 	asOfDay := utcMidnight(asOf)

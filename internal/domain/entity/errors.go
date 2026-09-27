@@ -107,4 +107,22 @@ var (
 	// interest_part > accrued_interest. Từ chối TRƯỚC khi ghi bất kỳ thay đổi nào
 	// nên không thể vô tình xoá sạch nợ.
 	ErrLoanRepaymentExceedsOutstanding = errors.New("loan repayment exceeds outstanding principal or accrued interest")
+
+	// ── 14-04: engine lãi & tích lũy ─────────────────────────────────────────
+
+	// ErrInvalidDaysCounted phát sinh khi engine lãi nhận days_counted <= 0.
+	// Ngày tính lãi phải là số ngày NGUYÊN DƯƠNG; 0 hoặc âm là lỗi dữ liệu.
+	ErrInvalidDaysCounted = errors.New("loan interest: days counted must be strictly positive")
+
+	// ErrInvalidDayCountRange phát sinh khi ngày cuối TRƯỚC ngày đầu — tức
+	// chạy tích lũy theo chiều ngược thời gian. Phải chặn ở biên engine để
+	// không bao giờ sinh ra số ngày âm.
+	ErrInvalidDayCountRange = errors.New("invalid loan day count range: end date is before start date")
+
+	// ErrLoanContractTermsNotSnapshotted phát sinh khi hồ sơ ACTIVE thiếu điều khoản
+	// hợp đồng đã chốt (rate_snapshot / day_count_snapshot / origination_date).
+	// Job lãi KHÔNG tự đọc lại sản phẩm: nếu sản phẩm đổi lãi suất sau ngày duyệt
+	// thì khoản vay cũ phải giữ lãi suất cũ. Thiếu snapshot là hỏng dữ liệu, ta
+	// báo lỗi chứ không đoán — đoán ở đây là bịa số tiền.
+	ErrLoanContractTermsNotSnapshotted = errors.New("loan facility is missing the contract terms frozen at approval")
 )
