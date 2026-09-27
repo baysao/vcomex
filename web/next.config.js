@@ -1,7 +1,32 @@
 /** @type {import('next').NextConfig} */
+
+// `FCOM_API_ORIGIN` tro toi may chay Go (xem `cmd/server/main.go`). Mac dinh
+// khop voi port cua `FCOM_PORT` o do.
+const apiOrigin = process.env.FCOM_API_ORIGIN || 'http://localhost:8080';
+
 const nextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
+
+  // Proxy `/api/v1/backoffice/loans*` sang may Go thay vi goi thang tu browser.
+  //
+  // LY DO: goi thang `http://localhost:8080` tu trang `http://localhost:3000`
+  // la CROSS-ORIGIN, trinh duyet se chan bang CORS. Server Go hien tai KHONG
+  // set header CORS (khong phai production wiring), va them CORS middleware vao
+  // mot binary DEV/load-test de phuc vu mot trang demo la sai ty le.
+  // Rewrite giu request o cung origin => khong can CORS, va la duong dan
+  // dung khi len production (API o duoi cung domain).
+  //
+  // Chay ca nhanh co va co duong: `:path*` khop ca rong, nen `/loans` va
+  // `/loans/{id}/repay` deu qua day.
+  async rewrites() {
+    return [
+      {
+        source: '/api/v1/backoffice/loans/:path*',
+        destination: `${apiOrigin}/api/v1/backoffice/loans/:path*`,
+      },
+    ];
+  },
 };
 
 module.exports = nextConfig;

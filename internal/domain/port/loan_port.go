@@ -33,6 +33,15 @@ type LoanFacilityRepository interface {
 	ListByStatus(ctx context.Context, status entity.LoanStatus) ([]*entity.LoanFacility, error)
 	Save(ctx context.Context, facility *entity.LoanFacility) error
 
+	// ListAll trả MỌI hồ sơ bất kể trạng thái, sắp theo FacilityID.
+	//
+	// Thêm ở 14-06: màn hình Backoffice cần danh sách phân trang xuyên trạng
+	// thái, mà `ListByStatus` chỉ nhận MỘT trạng thái. Cố gom bằng cách liệt kê
+	// 7 trạng thái ở tầng delivery sẽ khiến trạng thái mới thêm vào mà danh
+	// sách im lặng bỏ sót — lỗi kiểu "không thấy vì không hỏi" rất khó phát
+	// hiện. Khai báo ở port thì thêm trạng thái mới sẽ phải sửa chỗ liệt kê.
+	ListAll(ctx context.Context) ([]*entity.LoanFacility, error)
+
 	// UpdateFacilityWithVersion ghi có kiểm tra version. Trả
 	// entity.ErrOptimisticLockConflict (bọc %w) khi lệch, và KHÔNG ghi đè bản ghi.
 	UpdateFacilityWithVersion(ctx context.Context, facility *entity.LoanFacility, expectedVersion int64) error

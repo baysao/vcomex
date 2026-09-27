@@ -6,6 +6,7 @@
 //   - WS Gateway  /ws            (price stream + reconnect throttle TC-WS-THR-01)
 //   - Order        POST /orders  (place_order usecase end-to-end de do latency)
 //   - Customer     POST /api/v1/backoffice/customers (handler co san, wire minh hoa)
+//   - Loan         /api/v1/backoffice/loans (Phase 14 / EPC-10, 14-06: REST + envelope §1.3)
 //
 // Production wiring duoc ghi nhan cho 10-05 / UNIFY.
 package main
@@ -32,6 +33,7 @@ import (
 	"fcom-trading-platform/internal/infrastructure/security"
 	appsec "fcom-trading-platform/internal/security"
 	"fcom-trading-platform/internal/usecase/customer"
+	"fcom-trading-platform/internal/usecase/loan"
 	"fcom-trading-platform/internal/usecase/order"
 )
 
@@ -110,6 +112,30 @@ func seedContract(contractRepo *inmemory.InMemoryContractRepository) {
 		SettlementPrice: decimal.RequireFromString("1040.5000"),
 		Status:          "ACTIVE",
 		CreatedAt:       time.Now(),
+	})
+}
+
+// seedLoanProduct nap cau hinh san pham vay ky quy cho moi truong DEV.
+//
+// Day KHONG phai du lieu san xuat: mau so san pham, lai suat va ky han la thong
+// so cua HDTD va phai duoc phe duyet, khong duoc hardcode vao binary. O day chi
+// can MOT ban ghi de Backoffice co gi de hien thi; DB that la noi luu ban ghi
+// chinh thuc (migration 000010).
+func seedLoanProduct(productRepo *inmemory.InMemoryLoanProductRepository) {
+	_ = productRepo.Save(context.Background(), &entity.LoanProduct{
+		ProductCode:     "VAY_KQ01",
+		ProductName:     "Vay ky quy tieu chuan (dev)",
+		AnnualRate:      decimal.RequireFromString("0.120000"),
+		MinAmount:       decimal.RequireFromString("1000000.0000"),
+		MaxAmount:       decimal.RequireFromString("1000000000.0000"),
+		TenorDays:       90,
+		DayCountBasis:   entity.DayCountBasisACT365,
+		RepaymentMethod: entity.RepaymentMethodBullet,
+		Status:          "ACTIVE",
+		MakerID:         "DEV-MAKER-01",
+		VersionID:       1,
+		CreatedAt:       time.Now(),
+		UpdatedAt:       time.Now(),
 	})
 }
 
@@ -237,6 +263,21 @@ func main() {
 	)
 	custHandler := deliveryhttp.NewCustomerHandler(custService)
 
+	// Loan (Phase 14 / EPC-10) — 3 use case dung chung mot bo repo in-memory.
+	// `cashTxRepo` tach rieng khoi `subRepo` vi so phai tach hai loai giao dich
+	// (giao dich TIEN MAT cua TVKD vs. dong so phai sinh) trong mot bang duy nhat.
+	loanProductRepo := inmemory.NewInMemoryLoanProductRepository()
+	loanFacilityRepo := inmemory.NewInMemoryLoanFacilityRepository()
+	loanTxRepo := inmemory.NewInMemoryLoanTransactionRepository()
+	cashTxRepo := inmemory.NewInMemoryCashTransactionRepository()
+	seedLoanProduct(loanProductRepo)
+	loanGuard := security.NewRBACGuard(nil)
+	loanHandler := deliveryhttp.NewLoanHandler(
+		loan.NewOriginationService(loanProductRepo, loanFacilityRepo, loanTxRepo, subRepo, cashTxRepo, loanGuard),
+		loan.NewServicingService(loanFacilityRepo, loanTxRepo, subRepo, cashTxRepo, loanGuard),
+		loan.NewCreditRiskService(loanFacilityRepo, loanTxRepo),
+	)
+
 	// WS Gateway
 	throttle := ws.NewReconnectThrottle()
 	wsGateway := ws.NewGateway(wsMaxConns, throttle, subs)
@@ -246,11 +287,15 @@ func main() {
 	mux.Handle("/ws", wsGateway)
 	mux.Handle("/orders", &orderHandler{uc: orderUC})
 	mux.Handle("/api/v1/backoffice/customers", http.HandlerFunc(custHandler.CreateCustomer))
+	// Loan dung envelope chuan cua fcom-api-endpoints-v2.md §1.3 — KHAC voi
+	// `orderHandler`/`writeErr` o tren van dung `{success, data}`.
+	loanHandler.Register(mux)
 
 	addr := ":" + port
 	log.Printf("FCOM dev/load-test server listening on %s (ws://localhost%s/ws?sub=...&symbol=ZLEK25, POST %s/orders)", addr, addr, addr)
 	log.Printf("WS: max_connections=%d stream_interval=%dms throttle=>10 reconnect/s -> 429 (TC-WS-THR-01)", wsMaxConns, streamIntervalMS)
 	log.Printf("FRD-03: %d subs seeded; order spam guard 50/5s -> 429 + Risk alert (15m ban)", len(subs))
+	log.Printf("Loan: POST/GET %s/api/v1/backoffice/loans[/{id}[/approve|/reject|/disburse|/repay|/settle-early]] | GET .../loans/risk/{exposure|portfolio}", addr)
 
 	if err := http.ListenAndServe(addr, appsec.SecurityHeadersMiddleware(mux)); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatalf("server error: %v", err)

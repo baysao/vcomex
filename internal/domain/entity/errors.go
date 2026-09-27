@@ -70,6 +70,13 @@ var (
 	// ErrLoanFacilityNotFound phát sinh khi không tìm thấy hồ sơ/hạn mức vay
 	ErrLoanFacilityNotFound = errors.New("loan facility not found")
 
+	// ErrLoanFacilityExists phát sinh khi tạo hồ sơ vay với `facility_id` đã
+	// có sẵn. KHÔNG ghi đè — `LoanFacilityRepository.Save` ghi đè bản ghi đang
+	// có, nên tạo trùng sẽ xoá sạch trạng thái giải ngân của một khoản vay đang
+	// chạy. 14-06 phát hiện lỗ hổng này khi smoke test HTTP thật; nó chưa từng
+	// thấy được trước đó vì chưa tồn tại đường ghi nào nhận `facility_id`.
+	ErrLoanFacilityExists = errors.New("loan facility id already exists")
+
 	// ErrLoanTransactionNotFound phát sinh khi không tìm thấy giao dịch tín dụng
 	ErrLoanTransactionNotFound = errors.New("loan transaction not found")
 

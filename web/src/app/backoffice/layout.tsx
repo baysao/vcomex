@@ -34,7 +34,11 @@ const NAV_ITEMS = [
   { href: '/backoffice/params/margin-baskets', label: 'Rổ Hệ Số Ký Quỹ (2.2.9)', icon: '📊' },
   { href: '/backoffice/params/limit-baskets', label: 'Rổ Hạn Mức Vị Thế (2.2.10)', icon: '🎯' },
   { href: '/backoffice/params/fees', label: 'Biểu Phí & Lãi Suất (2.2.11)', icon: '💳' },
+  { href: '/backoffice/params/loan-products', label: 'Sản Phẩm Vay Ký Quỹ (EPC-10)', icon: '🏦' },
   { href: '/backoffice/params/account-types', label: 'Loại Hình Tài Khoản (2.2.12)', icon: '📋' },
+  { href: '/backoffice/loans/applications', label: 'Hồ Sơ Vay Ký Quỹ Chờ Duyệt', icon: '📝' },
+  { href: '/backoffice/loans/active', label: 'Khoản Vay Đang Chạy', icon: '💳' },
+  { href: '/backoffice/loans/risk', label: 'Rủi Ro Tín Dụng Vay Ký Quỹ', icon: '📉' },
   { href: '/backoffice/security', label: 'RBAC & Audit Trail', icon: '🛡️' },
 ];
 

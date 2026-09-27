@@ -219,6 +219,25 @@ func (s *OriginationService) CreateFacility(ctx context.Context, in CreateFacili
 	}
 	facility.Status = entity.LoanStatusPendingApproval
 
+	// Chặn tạo trùng `facility_id` TRƯỚC khi `Save`.
+	//
+	// `facility_id` là khóa tự nhiên do CALLER cấp (`loan_facilities.facility_id
+	// VARCHAR(64) PRIMARY KEY`, migration 000010 — không có sequence, không có
+	// default). `Save` thì GHI ĐÈ bản ghi đang có. Hai điều đó cộng lại: POST
+	// trùng `facility_id` sẽ thay thế âm thầm một hồ sơ `ACTIVE` bằng hồ sơ
+	// `PENDING_APPROVAL` mới, xoá sạch `disbursed_amount` và dư nợ gốc — mất
+	// tiền thật mà không có dấu vết. 14-06 gặp lỗi này khi smoke test HTTP thật
+	// (`POST` trùng trả 201 và âm thầm ghi đè), không phải khi đọc test.
+	//
+	// `GetByID` trả về sentinel thuần khi không có; lỗi KHÁC (hỏng repo) phải
+	// nổi lên chứ không được nuốt thành "không trùng".
+	switch _, err := s.facilityRepo.GetByID(ctx, in.FacilityID); {
+	case err == nil:
+		return nil, fmt.Errorf("%w: %s", entity.ErrLoanFacilityExists, in.FacilityID)
+	case !errors.Is(err, entity.ErrLoanFacilityNotFound):
+		return nil, fmt.Errorf("lookup loan facility %s: %w", in.FacilityID, err)
+	}
+
 	if err := s.facilityRepo.Save(ctx, facility); err != nil {
 		return nil, fmt.Errorf("save loan facility: %w", err)
 	}
@@ -468,4 +487,45 @@ func (s *OriginationService) ListFacilitiesBySubAccount(ctx context.Context, sub
 		return nil, fmt.Errorf("list facilities of sub-account %s: %w", subAccountNo, err)
 	}
 	return facilities, nil
+}
+
+// ListFacilities trả MỌI hồ sơ vay bất kể trạng thái (thêm ở 14-06 cho màn
+// hình Backoffice).
+//
+// Cố ý KHÔNG nhận `page`/`limit`: phân trang là khái niệm vận chuyển (`meta` của
+// envelope §1.3), còn tầng use case chỉ nên lo "danh sách có thứ tự ổn định".
+// `InMemoryLoanFacilityRepository.ListAll` đã sắp theo FacilityID nên trang 2
+// không trùng/mất dòng so với trang 1.
+func (s *OriginationService) ListFacilities(ctx context.Context) ([]*entity.LoanFacility, error) {
+	facilities, err := s.facilityRepo.ListAll(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list all loan facilities: %w", err)
+	}
+	return facilities, nil
+}
+
+// ListFacilitiesByStatus lọc theo trạng thái (thêm ở 14-06 cho màn hình
+// "Hồ sơ chờ duyệt" / "Khoản vay đang chạy").
+//
+// VÌ SAO KHÔNG LỌC Ở TẦNG DELIVERY: `meta` của envelope là phân trang PHÍA
+// SERVER. Nếu handler lấy trang 2 của danh sách ĐÃ PHÂN TRANG rồi mới lọc
+// `PENDING_APPROVAL`, thì trang 2 gần như chắc chắn không còn hồ sơ chờ duyệt
+// nào — người dùng thấy danh sách rỗng và tưởng hệ thống hỏng. Lọc phải xảy
+// ra TRƯỚC khi cắt trang.
+func (s *OriginationService) ListFacilitiesByStatus(ctx context.Context, status entity.LoanStatus) ([]*entity.LoanFacility, error) {
+	facilities, err := s.facilityRepo.ListByStatus(ctx, status)
+	if err != nil {
+		return nil, fmt.Errorf("list loan facilities with status %s: %w", status, err)
+	}
+	return facilities, nil
+}
+
+// ListProducts trả cấu hình tất cả sản phẩm vay (thêm ở 14-06 cho màn hình
+// tham số). CHỈ ĐỌC — xem ghi chú về việc thiếu đường ghi ở `loan_handler.go`.
+func (s *OriginationService) ListProducts(ctx context.Context) ([]*entity.LoanProduct, error) {
+	products, err := s.productRepo.List(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list loan products: %w", err)
+	}
+	return products, nil
 }

@@ -7,7 +7,12 @@ node_modules/
 dist/
 build/
 out/
-lib/
+# `/` trước `lib/` là BẮT BUỘC. Pattern không có `/` ở đầu sẽ khớp mọi thư mục
+# tên `lib` ở bất kỳ cấp nào — kể cả `web/src/lib/`, nơi 14-06 đặt `loanApi.ts`
+# mà cả 4 màn hình đều import. Không neo lại thì file đó biến mất khỏi commit và
+# build hỏng trên máy clone mới, trong khi build cục bộ vẫn xanh (file vẫn còn
+# trên đĩa).
+/lib/
 *.tsbuildinfo
 
 # Environment variables

@@ -147,6 +147,22 @@ func (r *InMemoryLoanFacilityRepository) ListByStatus(ctx context.Context, statu
 	return result, nil
 }
 
+// ListAll trả mọi hồ sơ bất kể trạng thái, sắp theo FacilityID (thêm ở 14-06).
+// Thứ tự ổn định là BẮT BUỘC: màn hình Backoffice phân trang theo chỉ số, nếu
+// thứ tự đổi giữa hai lần gọi thì trang 2 sẽ lặp/mất dòng so với trang 1.
+func (r *InMemoryLoanFacilityRepository) ListAll(ctx context.Context) ([]*entity.LoanFacility, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	result := make([]*entity.LoanFacility, 0, len(r.facilities))
+	for _, facility := range r.facilities {
+		copied := *facility
+		result = append(result, &copied)
+	}
+	sort.Slice(result, func(i, j int) bool { return result[i].FacilityID < result[j].FacilityID })
+	return result, nil
+}
+
 // Save tạo hồ sơ mới (hoặc ghi đè khi đã tồn tại) KHÔNG kiểm tra version.
 // Mọi cập nhật số dư hạn mức PHẢI đi qua UpdateFacilityWithVersion (Rule #3).
 func (r *InMemoryLoanFacilityRepository) Save(ctx context.Context, facility *entity.LoanFacility) error {
