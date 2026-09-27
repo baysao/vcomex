@@ -2,20 +2,119 @@
 # ==============================================================================
 # FCom Trading Platform - Full Datacenter Failover Automation Script
 # Spec Reference: fcom-disaster-recovery-drp.md (Scenario 1 - Full Datacenter Outage)
-# Target RTO: < 15 minutes | Target RPO: = 0 (Zero financial/order loss)
-# Usage: ./switch_dc.sh --from [DC-1-HN] --to [DC-2-HCM] [--force]
+# Target RTO: < 15 minutes (900s) | Target RPO: = 0 (Zero financial/order loss)
+#
+# Usage:
+#   ./switch_dc.sh --from DC-1-HN --to DC-2-HCM [--force]
+#   ./switch_dc.sh DC-1-HN DC-2-HCM [force]      (legacy positional form)
+#
+# Environment:
+#   DRILL_MODE=staging|production   (default: staging)
+#     - production: RPO verification failure ABORTS the drill with a non-zero exit
+#       code, and an RTO breach is reported as exit 3. Never reports success on
+#       evidence that was not collected.
+#   PATRONI_CLUSTER / PATRONI_CANDIDATE  (Patroni failover target)
+#   DB_HOST                          (DR database host used for RPO verification)
+#
+# Exit codes: 0 = OK | 1 = step failure | 2 = bad input | 3 = RTO SLA breached
+# Note: --force is accepted for backward compatibility and is currently a no-op.
 # ==============================================================================
 
 set -euo pipefail
 
-FROM_DC="${1:-DC-1-HN}"
-TO_DC="${2:-DC-2-HCM}"
-FORCE="${3:-false}"
+DRILL_MODE="${DRILL_MODE:-staging}"
+KNOWN_DCS="DC-1-HN DC-2-HCM"
+PATRONI_CLUSTER="${PATRONI_CLUSTER:-fcom-db-cluster}"
+PATRONI_CANDIDATE="${PATRONI_CANDIDATE:-db-dr-01}"
+
+usage() {
+    echo "Usage: $0 [--from <DC>] [--to <DC>] [--force]"
+    echo "   or: $0 <FROM_DC> <TO_DC> [force]"
+    echo "Known DCs: ${KNOWN_DCS}"
+}
+
+is_known_dc() {
+    case " ${KNOWN_DCS} " in
+        *" $1 "*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+FROM_DC=""
+TO_DC=""
+FORCE="false"
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --from)
+            FROM_DC="${2:-}"
+            shift 2
+            ;;
+        --from=*)
+            FROM_DC="${1#*=}"
+            shift
+            ;;
+        --to)
+            TO_DC="${2:-}"
+            shift 2
+            ;;
+        --to=*)
+            TO_DC="${1#*=}"
+            shift
+            ;;
+        --force)
+            FORCE="true"
+            shift
+            ;;
+        -h | --help)
+            usage
+            exit 0
+            ;;
+        -*)
+            echo "[ERROR] Unknown option: $1"
+            usage
+            exit 2
+            ;;
+        *)
+            if [ -z "${FROM_DC}" ]; then
+                FROM_DC="$1"
+            elif [ -z "${TO_DC}" ]; then
+                TO_DC="$1"
+            else
+                echo "[ERROR] Unexpected extra argument: $1"
+                usage
+                exit 2
+            fi
+            shift
+            ;;
+    esac
+done
+
+FROM_DC="${FROM_DC:-DC-1-HN}"
+TO_DC="${TO_DC:-DC-2-HCM}"
+
+if [ "${DRILL_MODE}" != "staging" ] && [ "${DRILL_MODE}" != "production" ]; then
+    echo "[ERROR] Invalid DRILL_MODE: '${DRILL_MODE}' (allowed: staging | production)"
+    exit 2
+fi
+if ! is_known_dc "${FROM_DC}"; then
+    echo "[ERROR] Unknown source DC: '${FROM_DC}' (known: ${KNOWN_DCS})"
+    exit 2
+fi
+if ! is_known_dc "${TO_DC}"; then
+    echo "[ERROR] Unknown target DC: '${TO_DC}' (known: ${KNOWN_DCS})"
+    exit 2
+fi
+if [ "${FROM_DC}" = "${TO_DC}" ]; then
+    echo "[ERROR] Source and target DC are identical: '${FROM_DC}'"
+    exit 2
+fi
 
 START_TIME=$(date +%s)
 
 echo "=============================================================================="
 echo " [ALERT] INITIATING FULL DATACENTER SWITCHOVER"
+echo " Drill Mode: ${DRILL_MODE}"
 echo " Source DC: ${FROM_DC} (OUTAGE/MAINTENANCE)"
 echo " Target DR: ${TO_DC} (PROMOTION TARGET)"
 echo " Start Timestamp: $(date -u +"%Y-%m-%dT%H:%M:%SZ")"
@@ -43,7 +142,7 @@ case "${TO_DC}" in
         ;;
     *)
         echo "[ERROR] Unknown target DC: ${TO_DC}"
-        exit 1
+        exit 2
         ;;
 esac
 echo "  -> Updating Cloudflare / Global DNS records -> VIP ${DR_INGRESS_VIP}"
@@ -53,8 +152,8 @@ echo "[SUCCESS] Network traffic re-routed."
 # Bước 3: Promote Patroni PostgreSQL Cluster tại DR Site lên Read-Write Leader
 echo "[STEP 3/6] Promoting PostgreSQL cluster in ${TO_DC} to Leader..."
 if command -v patronictl &> /dev/null; then
-    echo "  -> Triggering patronictl failover to DR node..."
-    patronictl -c /etc/patroni/patroni.yml failover --candidate "${TO_DC}-node-01" --force
+    echo "  -> Triggering patronictl failover (cluster=${PATRONI_CLUSTER}, candidate=${PATRONI_CANDIDATE})..."
+    patronictl -c /etc/patroni/patroni.yml failover "${PATRONI_CLUSTER}" --candidate "${PATRONI_CANDIDATE}" --force
 else
     echo "  -> [STAGING/MOCK] Simulating Patroni leader promotion at ${DR_DB_HOST}:5432..."
     sleep 1
@@ -76,12 +175,32 @@ fi
 echo "[SUCCESS] Trading engines active at ${TO_DC}."
 
 # Bước 5: Kiểm tra tính toàn vẹn chuỗi số thứ tự lệnh (RPO = 0 Verification)
+# Ở chế độ production: thất bại ở bước này DỪNG drill (exit khác 0) — không được tuyên bố RPO = 0.
 echo "[STEP 5/6] Verifying zero order loss (RPO = 0) and sequence integrity..."
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+VERIFY_RC=0
 if [ -f "${SCRIPT_DIR}/verify_order_sequence.sh" ]; then
-    DB_HOST="${DR_DB_HOST}" "${SCRIPT_DIR}/verify_order_sequence.sh" || true
+    set +e
+    DRILL_MODE="${DRILL_MODE}" DB_HOST="${DR_DB_HOST}" "${SCRIPT_DIR}/verify_order_sequence.sh"
+    VERIFY_RC=$?
+    set -e
+    if [ "${VERIFY_RC}" -ne 0 ]; then
+        if [ "${DRILL_MODE}" = "production" ]; then
+            echo "[ABORT] RPO verification failed (exit=${VERIFY_RC}). Drill STOPPED - RPO = 0 is NOT confirmed."
+            echo "[ABORT] Follow the failback procedure in production_dr_runbook.md before retrying."
+            exit "${VERIFY_RC}"
+        fi
+        echo "[WARN] RPO verification returned ${VERIFY_RC} (staging mode - continuing)."
+    else
+        echo "[SUCCESS] Order sequence verified. Zero lost transactions."
+    fi
+else
+    if [ "${DRILL_MODE}" = "production" ]; then
+        echo "[ABORT] verify_order_sequence.sh not found - RPO = 0 CANNOT be verified on Production."
+        exit 2
+    fi
+    echo "[WARN] verify_order_sequence.sh not found - skipping RPO check (staging mode)."
 fi
-echo "[SUCCESS] Order sequence verified. Zero lost transactions."
 
 # Bước 6: Hoàn tất chuyển vùng & Tổng kết chỉ số RTO
 END_TIME=$(date +%s)
@@ -96,5 +215,9 @@ if [ "${ELAPSED}" -le 900 ]; then
     echo " SLA Status: MET (RTO Compliant)"
 else
     echo " SLA Status: BREACHED (Exceeded 15 mins)"
+    if [ "${DRILL_MODE}" = "production" ]; then
+        echo "[ALERT] RTO SLA breached in production mode (${ELAPSED}s > 900s)."
+        exit 3
+    fi
 fi
 echo "=============================================================================="

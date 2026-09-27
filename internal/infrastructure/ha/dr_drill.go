@@ -26,6 +26,13 @@ type DrillReport struct {
 	RPOCompliant            bool          `json:"rpo_compliant"` // RPO = 0 (Preserved == Sent)
 	OrderSequenceValid      bool          `json:"order_sequence_valid"`
 	SequenceDiscrepancies   []string      `json:"sequence_discrepancies"`
+	// DrillMode: chế độ diễn tập đã chạy (staging/production) — bằng chứng audit.
+	DrillMode DrillMode `json:"drill_mode"`
+	// PreconditionSnapshot: ảnh chụp điều kiện tiên quyết tại thời điểm chạy
+	// (nil ở chế độ staging, không áp cổng điều kiện).
+	PreconditionSnapshot *DrillPrecondition `json:"precondition_snapshot,omitempty"`
+	// StepLatencies: độ trễ đo được của từng bước chuyển vùng.
+	StepLatencies map[string]time.Duration `json:"step_latencies,omitempty"`
 }
 
 // VerifyOrderSequence kiểm tra tính toàn vẹn và không đứt gãy chuỗi số thứ tự lệnh
@@ -137,16 +144,26 @@ func RunScenario2Drill(
 	return report, nil
 }
 
-// RunScenario1Drill thực thi bài diễn tập phục hồi sự cố mất toàn bộ Datacenter
+// RunScenario1Drill thực thi bài diễn tập phục hồi sự cố mất toàn bộ Datacenter.
+// Ở chế độ Production, điều kiện tiên quyết được kiểm tra TRƯỚC bước mô phỏng sự cố
+// DC chính — tức trước mọi thay đổi trạng thái của cụm HA.
 func RunScenario1Drill(
 	ctx context.Context,
 	ctrl *DCFailoverController,
 	targetDC string,
 	activeOrders []*entity.Order,
 	stepLatencies map[string]time.Duration,
+	opts ...FailoverOption,
 ) (*DrillReport, error) {
 	if ctrl == nil {
 		return nil, fmt.Errorf("dc failover controller is nil")
+	}
+
+	cfg := newFailoverConfig(opts...)
+
+	// Cổng điều kiện tiên quyết: chặn trước cả side-effect mô phỏng sự cố.
+	if err := ValidatePreconditions(cfg.mode, cfg.precondition); err != nil {
+		return nil, err
 	}
 
 	primaryID := ctrl.GetActivePrimary()
@@ -160,7 +177,7 @@ func RunScenario1Drill(
 	}
 
 	// 2. Chạy quá trình chuyển vùng sang target DC
-	report, err := ctrl.ExecuteFailover(ctx, targetDC, activeOrders, stepLatencies)
+	report, err := ctrl.ExecuteFailover(ctx, targetDC, activeOrders, stepLatencies, opts...)
 	if err != nil {
 		return nil, fmt.Errorf("execute dc failover: %w", err)
 	}
