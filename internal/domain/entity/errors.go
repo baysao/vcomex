@@ -89,4 +89,16 @@ var (
 
 	// ErrInvalidRepaymentMethod phát sinh khi phương thức trả nợ không hợp lệ
 	ErrInvalidRepaymentMethod = errors.New("invalid loan repayment method: must be BULLET or AMORTIZING")
+
+	// ErrLoanProductNotActive phát sinh khi sản phẩm vay không ở trạng thái ACTIVE
+	ErrLoanProductNotActive = errors.New("loan product is not active")
+
+	// ErrLoanAmountOutOfRange phát sinh khi số tiền vay nằm ngoài [min_amount, max_amount]
+	// của sản phẩm vay tương ứng
+	ErrLoanAmountOutOfRange = errors.New("loan amount outside product min/max range")
+
+	// ErrLoanLimitExceeded phát sinh khi giải ngân vượt hạn mức được duyệt của hồ sơ
+	// (disbursed_amount + amount > approved_amount). CHƯA có trần TỔNG HỢP theo
+	// khách hàng — xem backlog 14-02.
+	ErrLoanLimitExceeded = errors.New("loan disbursement exceeds approved facility limit")
 )

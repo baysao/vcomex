@@ -31,6 +31,14 @@ const (
 	// Giao dịch điều chỉnh thủ công
 	TransCodeDC04 TransCode = "DC04" // Điều chỉnh Số dư Tài sản
 	TransCodeDC05 TransCode = "DC05" // Cập nhật Giá vốn Vị thế
+
+	// ── Phase 14: Vay Ký quỹ tại TVKD (mảng DT7x, chưa dùng trước đây) ──────────
+	// Cố ý KHÔNG thêm các mã này vào IsDeposit()/IsWithdrawal(): đó là tiền HỆ
+	// THỐNG đưa vào (nộp ký quỹ/rút về), không phải tiền khách hàng nộp — trộn
+	// vào sẽ làm sai số liệu báo cáo DT.
+	TransCodeDT70 TransCode = "DT70" // Giải ngân vay ký quỹ (CỘNG CashBalanceTVKD)
+	TransCodeDT71 TransCode = "DT71" // Trả nợ vay ký quỹ — gốc (TRỪ CashBalanceTVKD)
+	TransCodeDT72 TransCode = "DT72" // Trả lãi vay ký quỹ (TRỪ CashBalanceTVKD)
 )
 
 // TransStatus định danh trạng thái quy trình phê duyệt Maker-Checker
