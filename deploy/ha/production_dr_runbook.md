@@ -63,6 +63,14 @@ Mỗi bước ghi lại **mốc thời gian** để tính RTO. Tổng RTO = th�
 
 > Script `switch_dc.sh` tự dừng ở **bước 5** nếu xác minh RPO thất bại (`DRILL_MODE=production`, exit ≠ 0) và báo cáo `RTO` vượt ngưỡng với **exit 3**. Không có "bỏ qua" thủ công.
 
+> **Mã hoá trong code (`internal/infrastructure/ha/production_drill.go`):** runner Production đánh giá
+> lại các tiêu chí trên và ghi kết quả vào `ProductionDrillReport.Aborted` / `AbortStep` / `AbortReason`:
+> mục **1** (RPO & gap chuỗi) · mục **2** (ngân sách RTO 900s) · mục **3** (split-brain) · cộng **SLA từng
+> phần** của §3. Thứ tự ưu tiên báo cáo: mất dữ liệu → split-brain → SLA bước cụ thể → tổng RTO.
+> Mục **4** (promote DB) đã trả `error` từ `ExecuteFailover`; mục **5** (FIX/MXV) và **6** (thu bằng chứng)
+> thuộc phạm vi vận hành — `switch_dc.sh` xử lý mục 6 bằng cách trả `exit 2` thay vì báo thành công.
+> Vòng chạy vi phạm tiêu chí DỪNG vẫn **trả về báo cáo** (kèm lý do) để lưu bằng chứng phân tích.
+
 ---
 
 ## 5. Kế hoạch Failback (trả site chính)
@@ -101,6 +109,39 @@ DRILL_MODE=staging ./deploy/ha/switch_dc.sh --from DC-1-HN --to DC-2-HCM
 # Luyện cổng điều kiện (kỹ thuật): gọi trực tiếp runner ở chế độ Production
 # mà không truyền precondition -> phải bị từ chối với danh sách điều kiện thiếu
 go test -run TestRunScenario1Drill_ProductionGateRejectsMissingPrecondition ./internal/infrastructure/ha/... -v
+
+# Luyện đủ cổng + 6 bước + tiêu chí DỪNG (8 test)
+go test -run TestRunProductionScenario1Drill ./internal/infrastructure/ha/... -v
 ```
 
 **Mã thoát của script** (để CI/ops giám sát): `0` thành công · `1` lỗi bước · `2` input sai / không xác minh được · `3` vi phạm SLA RTO.
+
+> ⚠️ **`exit 0` ở chế độ `staging` KHÔNG đồng nghĩa RPO = 0.** Khi `psql` có mặt nhưng DB không reachable,
+> `verify_order_sequence.sh` trả `exit 1` (WARN) và `switch_dc.sh` vẫn kết luận thành công. Muốn kết
+> luận RPO = 0 phải chạy `DRILL_MODE=production` với DB thật — nếu không, script dừng ở bước 5 với `exit 2`.
+
+---
+
+## 8. Điểm vào chương trình & kết quả vòng chạy gần nhất
+
+**Điểm vào duy nhất cho diễn tập Production:** `ha.RunProductionScenario1Drill(ctx, ctrl, opts)`
+(`internal/infrastructure/ha/production_drill.go`). Hàm bọc `RunScenario1Drill` (không nhân bản logic
+chuyển vùng), ép chế độ `production`, áp cổng 6 điều kiện, tách độ trễ thành **6 bước** kèm SLA từng
+phần + mốc thời gian tích luỹ, rồi đánh giá tiêu chí DỪNG. Báo cáo trả về là `ProductionDrillReport`
+(nhúng `DrillReport` chung nên JSON được phẳng hoá).
+
+```go
+report, err := ha.RunProductionScenario1Drill(ctx, ctrl, ha.ProductionDrillOptions{
+    TargetDC:      "DC-2-HCM",
+    ActiveOrders:  activeOrders,
+    Precondition:  pre,                   // đủ 6 điều kiện, nếu không sẽ bị từ chối
+    StepLatencies: measuredStepLatencies, // đo thật; nil = dùng mặc định của ExecuteFailover
+    StepSLAs:      nil,                   // nil = SLA mặc định §3; có thể siết lại theo tên bước
+    RTOBudget:     ha.DefaultProductionRTOBudget, // 15 phút
+})
+```
+
+**Kết quả vòng chạy 2026-09-27 (modeled, production-profile):** RTO **90s** (< 900s) · RPO **10/10, 0 gap** ·
+6/6 bước trong SLA · `split_brain_detected=false` · `aborted=false` · 3/3 exit criteria Phase 13 đạt
+(trong phạm vi modeled). Bảng chi tiết từng bước, log 3 lần chạy harness, phân tích ngân sách lỗi uptime
+và danh sách hạng mục **chưa kiểm chứng trên hạ tầng thật**: `docs/dr-scenario1-production-drill-report-13-03.md`.
