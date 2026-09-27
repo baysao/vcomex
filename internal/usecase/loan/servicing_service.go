@@ -724,8 +724,13 @@ func daysPastDue(facility *entity.LoanFacility, asOf time.Time) int {
 		// Chưa duyệt thì chưa có kỳ hạn — không thể trễ hạn.
 		return 0
 	}
-	if facility.Status.IsTerminal() {
-		// Đã tất toán / từ chối: không còn dư nợ thì không có "ngày trễ".
+	// CHỈ coi `SETTLED`/`REJECTED` là "không còn dư nợ" — KHÔNG dùng
+	// `IsTerminal()`, vì `IsTerminal()` còn gồm `DEFAULTED` (xem `loan.go:73`).
+	// Một khoản vay `DEFAULTED` vẫn CÒN dư nợ và vẫn quá hạn: nếu kẹp ở đây,
+	// báo cáo nợ xấu của 14-05 sẽ báo 0 ngày trễ cho đúng những hồ sơ tệ nhất —
+	// tệ nhất lại nhìn như tốt nhất. `SETTLED`/`REJECTED` mới thật sự không
+	// còn dư nợ nên không có "ngày trễ".
+	if facility.Status == entity.LoanStatusSettled || facility.Status == entity.LoanStatusRejected {
 		return 0
 	}
 	due := utcMidnight(*facility.DueDate)

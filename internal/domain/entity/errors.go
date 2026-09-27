@@ -125,4 +125,18 @@ var (
 	// thì khoản vay cũ phải giữ lãi suất cũ. Thiếu snapshot là hỏng dữ liệu, ta
 	// báo lỗi chứ không đoán — đoán ở đây là bịa số tiền.
 	ErrLoanContractTermsNotSnapshotted = errors.New("loan facility is missing the contract terms frozen at approval")
+
+	// ── 14-05: quản trị rủi ro tín dụng ───────────────────────────────────────
+
+	// ErrInvalidDaysPastDue phát sinh khi xếp bậc quá hạn mà nhận số ngày trễ
+	// ÂM — tức đo trước hạn, là lỗi dữ liệu chứ không phải "đúng hạn". Ta báo
+	// lỗi thay vì kẹp về 0, vì "0 ngày trễ" là một khẳng định đúng-sai rõ
+	// ràng: kẹp về 0 sẽ giấu hồ sơ hỏng khỏi báo cáo nợ xấu.
+	ErrInvalidDaysPastDue = errors.New("days past due must not be negative")
+
+	// ErrLoanDPDBucketUnknown phát sinh khi `DPDBucketOf` trả về một mã bậc
+	// không có trong bảng `dpdBucketRanges` (14-05). Chỉ xảy ra nếu ai đó thêm
+	// nhánh mới vào hàm mà quên cập nhật bảng — bắt ở đây để lỗi lộ ra ngay
+	// thay vì hồ sơ bị gán nhãn rỗng trên màn hình Backoffice.
+	ErrLoanDPDBucketUnknown = errors.New("unknown loan dpd bucket")
 )
