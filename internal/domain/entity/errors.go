@@ -101,4 +101,10 @@ var (
 	// (disbursed_amount + amount > approved_amount). CHƯA có trần TỔNG HỢP theo
 	// khách hàng — xem backlog 14-02.
 	ErrLoanLimitExceeded = errors.New("loan disbursement exceeds approved facility limit")
+
+	// ErrLoanRepaymentExceedsOutstanding phát sinh khi khách trả nhiều hơn phần
+	// còn lại: principal_part > outstanding_principal, hoặc
+	// interest_part > accrued_interest. Từ chối TRƯỚC khi ghi bất kỳ thay đổi nào
+	// nên không thể vô tình xoá sạch nợ.
+	ErrLoanRepaymentExceedsOutstanding = errors.New("loan repayment exceeds outstanding principal or accrued interest")
 )
