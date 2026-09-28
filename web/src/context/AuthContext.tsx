@@ -35,10 +35,12 @@ const mockUser: UserProfile = {
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [user, setUser] = useState<UserProfile | null>(mockUser);
+  // 07-02-FIX UAT-001: khởi đầu CHƯA đăng nhập để `/` hiện landing page.
+  // Demo đăng nhập qua login form (mockUser bên dưới) như trước.
+  const [user, setUser] = useState<UserProfile | null>(null);
   const [subAccounts, setSubAccounts] = useState<SubAccountInfo[]>(initialSubAccounts);
   const [activeSubAccount, setActiveSubAccount] = useState<SubAccountInfo | null>(initialSubAccounts[0]);
-  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(true);
+  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
   const [isFirstLogin, setIsFirstLogin] = useState<boolean>(false);
 
   const login = async (username: string, pass: string, opts?: { forceChange?: boolean }): Promise<boolean> => {

@@ -4,13 +4,20 @@ import React from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { TrendingUp, BarChart2, DollarSign, UserCheck, Wrench, HelpCircle, Settings } from 'lucide-react';
+import { useAuth } from '@/context/AuthContext';
 
 export default function QuickNavigationMenu() {
   const pathname = usePathname();
+  const { isAuthenticated } = useAuth();
 
-  // Dock chỉ phục vụ investor workspace. Backoffice có sidebar riêng —
+  // Dock chỉ phục vụ vùng authenticated. Backoffice có sidebar riêng —
   // render dock ở /backoffice/* sẽ nổi đè nội dung tác nghiệp (UAT Phase 9).
   if (pathname === null || pathname.startsWith('/backoffice')) {
+    return null;
+  }
+
+  // Trang công khai (landing, login, forgot, open-account) không có dock (UAT-002).
+  if (!isAuthenticated) {
     return null;
   }
 

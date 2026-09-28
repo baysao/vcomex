@@ -45,89 +45,89 @@ export default function CustomerDetailPage({ params }: { params: { id: string } 
   ];
 
   return (
-    <div className="space-y-6 max-w-5xl mx-auto">
+    <div className="bo-page bo-page-xl">
       {/* Top Header */}
-      <div className="flex items-center justify-between border-b border-slate-800 pb-4">
+      <div className="bo-header-row bordered">
         <div>
-          <div className="flex items-center gap-2 text-xs text-slate-400 mb-1">
-            <Link href="/backoffice/customers" className="hover:text-slate-200">
+          <div className="bo-crumb">
+            <Link href="/backoffice/customers">
               Quản lý Khách hàng
             </Link>
             <span>/</span>
-            <span className="text-yellow-500 font-medium">Hồ sơ #{customer.customer_code}</span>
+            <span className="bo-cur">Hồ sơ #{customer.customer_code}</span>
           </div>
-          <h1 className="text-2xl font-bold text-slate-100">{customer.full_name}</h1>
+          <h1 className="bo-h1">{customer.full_name}</h1>
         </div>
         <Link
           href="/backoffice/customers"
-          className="px-4 py-2 text-sm font-semibold bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg border border-slate-700"
+          className="bo-btn is-ghost"
         >
           Quay lại danh sách
         </Link>
       </div>
 
       {/* Main Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+      <div className="bo-detail-grid">
         {/* Left 2 Cols: Details */}
-        <div className="lg:col-span-2 space-y-6">
+        <div className="bo-detail-main">
           {/* Status Banner */}
-          <div className="p-4 bg-slate-900 border border-slate-800 rounded-xl flex items-center justify-between">
+          <div className="bo-card bo-between">
             <div>
-              <span className="text-xs text-slate-400 block">Trạng thái Hồ sơ</span>
-              <span className="text-sm font-bold text-emerald-400">ĐÃ KÍCH HOẠT (ACTIVE)</span>
+              <span className="bo-label">Trạng thái Hồ sơ</span>
+              <span className="bo-ok-text">ĐÃ KÍCH HOẠT (ACTIVE)</span>
             </div>
-            <div className="text-right">
-              <span className="text-xs text-slate-400 block">Mã Lưu Ký TVKD</span>
-              <span className="text-sm font-mono font-bold text-yellow-500">{customer.customer_code}</span>
+            <div className="bo-right">
+              <span className="bo-label">Mã Lưu Ký TVKD</span>
+              <span className="bo-code-primary">{customer.customer_code}</span>
             </div>
           </div>
 
           {/* Info Card */}
-          <div className="p-6 bg-slate-900 border border-slate-800 rounded-xl space-y-4">
-            <h3 className="text-sm font-bold text-slate-200 border-b border-slate-800 pb-2">Thông Tin Định Danh Khách Hàng</h3>
-            <div className="grid grid-cols-2 gap-4 text-xs">
+          <div className="bo-card bo-stack-sm">
+            <h3 className="bo-card-title">Thông Tin Định Danh Khách Hàng</h3>
+            <div className="bo-grid2">
               <div>
-                <span className="text-slate-400 block">Họ và tên:</span>
-                <span className="font-semibold text-slate-100">{customer.full_name}</span>
+                <span className="bo-label">Họ và tên:</span>
+                <span className="bo-strong">{customer.full_name}</span>
               </div>
               <div>
-                <span className="text-slate-400 block">Loại khách hàng:</span>
-                <span className="font-semibold text-slate-100">{customer.customer_type}</span>
+                <span className="bo-label">Loại khách hàng:</span>
+                <span className="bo-strong">{customer.customer_type}</span>
               </div>
               <div>
-                <span className="text-slate-400 block">Số CCCD/CMND:</span>
-                <span className="font-mono font-semibold text-slate-100">{customer.id_number}</span>
+                <span className="bo-label">Số CCCD/CMND:</span>
+                <span className="bo-mono-strong">{customer.id_number}</span>
               </div>
               <div>
-                <span className="text-slate-400 block">Ngày cấp / Nơi cấp:</span>
-                <span className="text-slate-200">{customer.id_issue_date} - {customer.id_issue_place}</span>
+                <span className="bo-label">Ngày cấp / Nơi cấp:</span>
+                <span className="bo-body">{customer.id_issue_date} - {customer.id_issue_place}</span>
               </div>
               <div>
-                <span className="text-slate-400 block">Email:</span>
-                <span className="text-slate-200">{customer.email}</span>
+                <span className="bo-label">Email:</span>
+                <span className="bo-body">{customer.email}</span>
               </div>
               <div>
-                <span className="text-slate-400 block">Số điện thoại:</span>
-                <span className="text-slate-200">{customer.phone_number}</span>
+                <span className="bo-label">Số điện thoại:</span>
+                <span className="bo-body">{customer.phone_number}</span>
               </div>
-              <div className="col-span-2">
-                <span className="text-slate-400 block">Địa chỉ đăng ký:</span>
-                <span className="text-slate-200">{customer.address}</span>
+              <div className="span-all">
+                <span className="bo-label">Địa chỉ đăng ký:</span>
+                <span className="bo-body">{customer.address}</span>
               </div>
             </div>
           </div>
 
           {/* KYC Documents */}
-          <div className="p-6 bg-slate-900 border border-slate-800 rounded-xl space-y-4">
-            <h3 className="text-sm font-bold text-slate-200 border-b border-slate-800 pb-2">Giấy Tờ Định Danh (KYC Documents)</h3>
-            <div className="space-y-3">
+          <div className="bo-card bo-stack-sm">
+            <h3 className="bo-card-title">Giấy Tờ Định Danh (KYC Documents)</h3>
+            <div className="bo-stack-xs">
               {documents.map((d, idx) => (
-                <div key={idx} className="p-3 bg-slate-950 border border-slate-800 rounded-lg flex items-center justify-between text-xs">
+                <div key={idx} className="bo-well bo-between">
                   <div>
-                    <div className="font-semibold text-slate-200">{d.doc_type}</div>
-                    <div className="text-slate-400 font-mono">Số: {d.doc_number}</div>
+                    <div className="bo-strong">{d.doc_type}</div>
+                    <div className="bo-mono-muted">Số: {d.doc_number}</div>
                   </div>
-                  <span className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-400 font-semibold border border-emerald-500/30">
+                  <span className="bo-pill is-ok">
                     Đã xác minh (KYC Passed)
                   </span>
                 </div>
@@ -136,17 +136,17 @@ export default function CustomerDetailPage({ params }: { params: { id: string } 
           </div>
 
           {/* Bank Accounts */}
-          <div className="p-6 bg-slate-900 border border-slate-800 rounded-xl space-y-4">
-            <h3 className="text-sm font-bold text-slate-200 border-b border-slate-800 pb-2">Tài Khoản Ngân Hàng Thụ Hưởng</h3>
-            <div className="space-y-3">
+          <div className="bo-card bo-stack-sm">
+            <h3 className="bo-card-title">Tài Khoản Ngân Hàng Thụ Hưởng</h3>
+            <div className="bo-stack-xs">
               {bankAccounts.map((b, idx) => (
-                <div key={idx} className="p-3 bg-slate-950 border border-slate-800 rounded-lg flex items-center justify-between text-xs">
+                <div key={idx} className="bo-well bo-between">
                   <div>
-                    <div className="font-semibold text-slate-200">{b.bank_name} ({b.bank_code})</div>
-                    <div className="text-slate-400 font-mono">STK: {b.account_number} - Chủ TK: {b.account_holder}</div>
+                    <div className="bo-strong">{b.bank_name} ({b.bank_code})</div>
+                    <div className="bo-mono-muted">STK: {b.account_number} - Chủ TK: {b.account_holder}</div>
                   </div>
                   {b.is_default && (
-                    <span className="px-2 py-0.5 rounded bg-yellow-500/20 text-yellow-400 font-semibold border border-yellow-500/30">
+                    <span className="bo-pill is-warn">
                       Mặc định
                     </span>
                   )}
@@ -157,29 +157,29 @@ export default function CustomerDetailPage({ params }: { params: { id: string } 
         </div>
 
         {/* Right 1 Col: Audit Log & Maker-Checker Timeline */}
-        <div className="space-y-6">
-          <div className="p-6 bg-slate-900 border border-slate-800 rounded-xl space-y-4">
-            <h3 className="text-sm font-bold text-slate-200 border-b border-slate-800 pb-2">Lịch Sử Duyệt (Maker-Checker Audit)</h3>
-            <div className="space-y-4 text-xs">
-              <div className="relative pl-6 border-l-2 border-slate-700 space-y-1">
-                <div className="absolute -left-[9px] top-0 w-4 h-4 rounded-full bg-emerald-500 border-2 border-slate-900" />
-                <div className="font-bold text-slate-100">Đã Phê Duyệt Hồ Sơ</div>
-                <div className="text-slate-400">Checker ID: #{customer.checker_id}</div>
-                <div className="text-slate-500">{customer.approved_at}</div>
+        <div className="bo-detail-side">
+          <div className="bo-card bo-stack-sm">
+            <h3 className="bo-card-title">Lịch Sử Duyệt (Maker-Checker Audit)</h3>
+            <div className="bo-stack-xs bo-xs">
+              <div className="bo-timeline">
+                <div className="bo-timeline-dot is-ok" />
+                <div className="bo-strong">Đã Phê Duyệt Hồ Sơ</div>
+                <div className="bo-sub-sm">Checker ID: #{customer.checker_id}</div>
+                <div className="bo-sub-sm">{customer.approved_at}</div>
               </div>
 
-              <div className="relative pl-6 border-l-2 border-slate-700 space-y-1">
-                <div className="absolute -left-[9px] top-0 w-4 h-4 rounded-full bg-yellow-500 border-2 border-slate-900" />
-                <div className="font-bold text-slate-100">Tạo Mới Hồ Sơ</div>
-                <div className="text-slate-400">Maker ID: #{customer.maker_id}</div>
-                <div className="text-slate-500">{customer.created_at}</div>
+              <div className="bo-timeline">
+                <div className="bo-timeline-dot is-warn" />
+                <div className="bo-strong">Tạo Mới Hồ Sơ</div>
+                <div className="bo-sub-sm">Maker ID: #{customer.maker_id}</div>
+                <div className="bo-sub-sm">{customer.created_at}</div>
               </div>
             </div>
           </div>
 
-          <div className="p-6 bg-slate-900 border border-slate-800 rounded-xl space-y-3 text-xs">
-            <h3 className="text-sm font-bold text-slate-200 border-b border-slate-800 pb-2">Kiểm Soát An Toàn (SoD Guard)</h3>
-            <p className="text-slate-400 leading-relaxed">
+          <div className="bo-card bo-stack-xs bo-xs">
+            <h3 className="bo-card-title">Kiểm Soát An Toàn (SoD Guard)</h3>
+            <p className="bo-sub-sm">
               Hệ thống áp dụng WORM Audit Trail & Nguyên tắc Bất kiêm nhiệm. Người tạo hồ sơ (Maker) bị cấm tự phê duyệt (Checker) trên cùng một tài khoản.
             </p>
           </div>

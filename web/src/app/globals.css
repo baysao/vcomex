@@ -431,6 +431,24 @@ select:focus {
    Quy ước: .bo-* dùng var() + fallback nên ăn theo switch Sáng/Tối.
    Không dùng class này ngoài backoffice. */
 .bo-page { display: flex; flex-direction: column; gap: 24px; }
+.bo-page-xl { max-width: 1024px; margin: 0 auto; width: 100%; }
+.bo-card-title { font-size: 14px; font-weight: 700; color: var(--text-body, #eaecef); border-bottom: 1px solid var(--hairline-on-dark, #2b3139); padding-bottom: 8px; }
+.bo-strong { font-weight: 600; color: var(--text-on-dark, #ffffff); }
+.bo-body { color: var(--text-body, #eaecef); }
+.bo-mono-muted { font-family: var(--font-mono); color: var(--text-muted, #707a8a); }
+.bo-xs { font-size: 12px; }
+.bo-cur { color: var(--primary, #fcd535); font-weight: 500; }
+.bo-right { text-align: right; }
+.bo-detail-grid { display: grid; grid-template-columns: 2fr 1fr; gap: 24px; align-items: start; }
+.bo-detail-main { display: flex; flex-direction: column; gap: 24px; min-width: 0; }
+.bo-detail-side { display: flex; flex-direction: column; gap: 24px; min-width: 0; }
+.bo-timeline { position: relative; padding-left: 24px; border-left: 2px solid var(--hairline-on-dark, #2b3139); display: flex; flex-direction: column; gap: 4px; }
+.bo-timeline-dot { position: absolute; left: -9px; top: 0; width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--surface-card-dark, #1e2329); }
+.bo-timeline-dot.is-ok { background: var(--trading-up, #0ecb81); }
+.bo-timeline-dot.is-warn { background: var(--primary, #fcd535); }
+@media (max-width: 900px) {
+  .bo-detail-grid { grid-template-columns: 1fr; }
+}
 .bo-h1 { font-size: 24px; font-weight: 700; color: var(--text-on-dark, #ffffff); letter-spacing: -0.3px; }
 .bo-title { font-size: 20px; font-weight: 700; color: var(--text-on-dark, #ffffff); letter-spacing: -0.3px; }
 .bo-h4 { font-size: 18px; font-weight: 700; color: var(--text-on-dark, #ffffff); }
@@ -623,3 +641,7 @@ select:focus {
 .bo-crumb .cur { color: var(--primary, #fcd535); font-weight: 500; }
 .bo-center-text { text-align: center; }
 .bo-table .nowrap { white-space: nowrap; }
+
+.bo-ok-text { font-size: 14px; font-weight: 700; color: var(--trading-up, #0ecb81); }
+.bo-code-primary { font-size: 14px; font-family: var(--font-mono); font-weight: 700; color: var(--primary, #fcd535); }
+.span-all { grid-column: 1 / -1; }

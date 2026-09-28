@@ -10,6 +10,11 @@ import { applyTheme, getStoredTheme, type AppTheme } from '@/lib/theme';
 const NAV_ITEMS = [
   { href: '/backoffice', label: 'Dashboard', icon: '📊' },
   { href: '/backoffice/cash', label: 'Duyệt Tiền Maker-Checker', icon: '💰' },
+  { href: '/backoffice/customers', label: 'Quản lý khách hàng', icon: '👥' },
+  { href: '/backoffice/customers/mxv-submit', label: 'Gửi thông tin mở TKGD lên MXV', icon: '📤' },
+  { href: '/backoffice/customers/mxv-complete', label: 'Hoàn tất/Từ chối mở tài khoản', icon: '✅' },
+  { href: '/backoffice/customers/summary', label: 'Tổng hợp tài khoản', icon: '📊' },
+  { href: '/backoffice/customers/auto-process', label: 'Tự động đóng xử lý', icon: '⚙️' },
   { href: '/backoffice/orders/place', label: 'Đặt Lệnh Môi Giới', icon: '✍️' },
   { href: '/backoffice/orders/cancel-modify', label: 'Sổ Lệnh & Duyệt Lệnh', icon: '📑' },
   { href: '/backoffice/orders/matching', label: 'Luồng Khớp Lệnh', icon: '⚡' },
@@ -44,6 +49,57 @@ const NAV_ITEMS = [
   { href: '/backoffice/security', label: 'RBAC & Audit Trail', icon: '🛡️' },
 ];
 
+const NAV_LABEL: Record<string, { label: string; icon: string }> = Object.fromEntries(
+  NAV_ITEMS.map((i) => [i.href, { label: i.label, icon: i.icon }])
+);
+
+interface NavGroup {
+  label: string;
+  icon: string;
+  hrefs: string[];
+}
+
+// 09-01-FIX UAT-002: tree menu — groups existing routes only, no routes added/removed.
+const NAV_GROUPS: NavGroup[] = [
+  { label: 'Tham số hệ thống', icon: '⚙️', hrefs: [
+    '/backoffice/params/system', '/backoffice/params/currency', '/backoffice/params/members',
+    '/backoffice/params/commodities', '/backoffice/params/margin-baskets', '/backoffice/params/limit-baskets',
+    '/backoffice/params/fees', '/backoffice/params/loan-products', '/backoffice/params/account-types',
+  ] },
+  { label: 'Khách hàng', icon: '👥', hrefs: ['/backoffice/customers', '/backoffice/customers/mxv-submit', '/backoffice/customers/mxv-complete', '/backoffice/customers/summary', '/backoffice/customers/auto-process'] },
+  { label: 'Quản lý giao dịch tiền', icon: '💰', hrefs: ['/backoffice/cash'] },
+  { label: 'Lệnh', icon: '📑', hrefs: [
+    '/backoffice/orders/place', '/backoffice/orders/cancel-modify',
+    '/backoffice/orders/matching', '/backoffice/orders/book',
+  ] },
+  { label: 'Quản lý vận hành', icon: '🔄', hrefs: [
+    '/backoffice/operations/system-status', '/backoffice/operations/after-hours',
+    '/backoffice/operations/eod', '/backoffice/operations/mxv-query',
+    '/backoffice/operations/reconciliation', '/backoffice/operations/mxv-requests',
+  ] },
+  { label: 'Quản trị hệ thống', icon: '🏢', hrefs: [
+    '/backoffice/admin/branches', '/backoffice/admin/calendar', '/backoffice/admin/templates',
+    '/backoffice/security',
+  ] },
+  { label: 'Quản trị rủi ro', icon: '🚨', hrefs: [
+    '/backoffice/risk/account-status', '/backoffice/risk/margin-violations',
+  ] },
+  { label: 'Vay ký quỹ', icon: '🏦', hrefs: [
+    '/backoffice/loans/applications', '/backoffice/loans/active', '/backoffice/loans/risk',
+  ] },
+  { label: 'Phân quyền', icon: '🔑', hrefs: [
+    '/backoffice/permissions/functional-groups', '/backoffice/permissions/careby-groups',
+    '/backoffice/permissions/users', '/backoffice/permissions/matrix',
+  ] },
+];
+
+const HOME_HREF = '/backoffice';
+
+function groupContains(group: NavGroup, pathname: string | null): boolean {
+  if (!pathname) return false;
+  return group.hrefs.some((h) => pathname === h || pathname.startsWith(h + '/'));
+}
+
 const ROLES = ['ROLE_MAKER', 'ROLE_CHECKER', 'ROLE_ADMIN'] as const;
 
 const ROLE_LABELS: Record<string, string> = {
@@ -67,6 +123,30 @@ function BackofficeShell({ children }: { children: React.ReactNode }) {
     setTheme(next);
     applyTheme(next);
   };
+
+  // 09-01-FIX UAT-002: tree menu expanded state. Default: group containing
+  // current route open; user toggles preserved afterwards.
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  React.useEffect(() => {
+    const hit = NAV_GROUPS.find((g) => groupContains(g, pathname));
+    if (hit) {
+      setExpanded((prev) => (prev[hit.label] ? prev : { ...prev, [hit.label]: true }));
+    }
+  }, [pathname]);
+
+  const toggleGroup = (label: string) => {
+    setExpanded((prev) => ({ ...prev, [label]: !prev[label] }));
+  };
+
+  const itemStyle = (active: boolean): React.CSSProperties => ({
+    display: 'flex', alignItems: 'center', gap: 10,
+    padding: '10px 16px', margin: '2px 8px',
+    borderRadius: 'var(--radius-sm, 4px)',
+    color: active ? 'var(--primary, #fcd535)' : 'var(--text-secondary, #848e9c)',
+    background: active ? 'rgba(252,213,53,0.08)' : 'transparent',
+    textDecoration: 'none', fontSize: 13, fontWeight: active ? 600 : 400,
+    transition: 'all 0.15s ease',
+  });
 
   return (
     <div style={{
@@ -96,21 +176,69 @@ function BackofficeShell({ children }: { children: React.ReactNode }) {
         </div>
 
         <nav style={{ flex: 1, padding: '8px 0', overflowY: 'auto' }}>
-          {NAV_ITEMS.map((item) => {
-            const isActive = pathname === item.href;
+          <div style={{
+            padding: '8px 24px 4px', fontSize: 11, fontWeight: 700,
+            letterSpacing: '1px', color: 'var(--text-muted, #707a8a)',
+          }}>
+            MENU NHANH
+          </div>
+
+          {/* Trang chủ — direct link */}
+          <Link key={HOME_HREF} href={HOME_HREF} style={itemStyle(pathname === HOME_HREF)}>
+            <span style={{ fontSize: 16 }}>📊</span>
+            Trang chủ
+          </Link>
+
+          <div style={{
+            padding: '12px 24px 4px', fontSize: 11, fontWeight: 700,
+            letterSpacing: '1px', color: 'var(--text-muted, #707a8a)',
+          }}>
+            QUẢN LÝ
+          </div>
+
+          {NAV_GROUPS.map((group) => {
+            const isOpen = !!expanded[group.label];
+            const containsActive = groupContains(group, pathname);
             return (
-              <Link key={item.href} href={item.href} style={{
-                display: 'flex', alignItems: 'center', gap: 10,
-                padding: '10px 16px', margin: '2px 8px',
-                borderRadius: 'var(--radius-sm, 4px)',
-                color: isActive ? 'var(--primary, #fcd535)' : 'var(--text-secondary, #848e9c)',
-                background: isActive ? 'rgba(252,213,53,0.08)' : 'transparent',
-                textDecoration: 'none', fontSize: 13, fontWeight: isActive ? 600 : 400,
-                transition: 'all 0.15s ease',
-              }}>
-                <span style={{ fontSize: 16 }}>{item.icon}</span>
-                {item.label}
-              </Link>
+              <div key={group.label}>
+                <button
+                  type="button"
+                  onClick={() => toggleGroup(group.label)}
+                  aria-expanded={isOpen}
+                  style={{
+                    display: 'flex', alignItems: 'center', gap: 10,
+                    padding: '10px 16px', margin: '2px 8px',
+                    width: 'calc(100% - 16px)',
+                    borderRadius: 'var(--radius-sm, 4px)',
+                    background: containsActive ? 'rgba(252,213,53,0.08)' : 'transparent',
+                    color: containsActive ? 'var(--primary, #fcd535)' : 'var(--text-secondary, #848e9c)',
+                    fontSize: 13, fontWeight: containsActive ? 600 : 400,
+                    cursor: 'pointer', border: 'none', textAlign: 'left',
+                    transition: 'all 0.15s ease',
+                  }}
+                >
+                  <span style={{ fontSize: 16 }}>{group.icon}</span>
+                  <span style={{ flex: 1 }}>{group.label}</span>
+                  <span style={{ fontSize: 10 }}>{isOpen ? '▾' : '▸'}</span>
+                </button>
+                {isOpen && group.hrefs.map((href) => {
+                  const meta = NAV_LABEL[href];
+                  if (!meta) return null;
+                  const active = pathname === href;
+                  return (
+                    <Link
+                      key={href}
+                      href={href}
+                      style={{
+                        ...itemStyle(active),
+                        paddingLeft: 42,
+                      }}
+                    >
+                      {meta.label}
+                    </Link>
+                  );
+                })}
+              </div>
             );
           })}
         </nav>

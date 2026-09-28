@@ -8,6 +8,8 @@ import { MarketWatch } from '@/components/market/MarketWatch';
 import { TradingChart } from '@/components/chart/TradingChart';
 import { OrderBookDOM } from '@/components/dom/OrderBookDOM';
 import { OrderEntry } from '@/components/order/OrderEntry';
+import LandingPage from '@/components/landing/LandingPage';
+import { useAuth } from '@/context/AuthContext';
 import { PortfolioTabs } from '@/components/portfolio/PortfolioTabs';
 import { OrderSide } from '@/types/trading';
 import { Keyboard, X } from 'lucide-react';
@@ -40,6 +42,7 @@ export default function TradingPlatformPage() {
   const [activeSide, setActiveSide] = useState<OrderSide>('BUY');
   const [selectedDOMPrice, setSelectedDOMPrice] = useState<number | undefined>(undefined);
   const [showHotkeysModal, setShowHotkeysModal] = useState<boolean>(false);
+  const { isAuthenticated } = useAuth();
 
   // Keyboard shortcuts engine
   useKeyboardShortcuts({
@@ -52,6 +55,11 @@ export default function TradingPlatformPage() {
       setShowHotkeysModal(false);
     },
   });
+
+  // 07-02-FIX UAT-001: khách chưa đăng nhập thấy landing page, không vào thẳng cockpit.
+  if (!isAuthenticated) {
+    return <LandingPage />;
+  }
 
   return (
     <div className="workstation-container">
