@@ -194,31 +194,29 @@ export default function BackofficeCustomersPage() {
   const rejectedCount = customers.filter((c) => c.status === 'REJECTED' || c.status === 'CLOSED').length;
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
+    <div className="bo-page">
       {/* Header */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
-          <div>
-            <h1 style={{ fontSize: 24, fontWeight: 700, color: 'var(--text-on-dark, #ffffff)', letterSpacing: '-0.3px' }}>Quản lý Khách hàng & Hồ sơ KYC</h1>
-            <p style={{ fontSize: 14, color: 'var(--text-muted, #707a8a)' }}>
-              HDSD Mục 2.3 - Mở hồ sơ khách hàng, kiểm soát Maker-Checker, phân quyền SoD & đăng ký dịch vụ giao dịch MXV
-            </p>
+      <div className="bo-header-row bordered">
+        <div>
+          <div className="bo-crumb">
+            <span>Khách hàng</span>
+            <span>/</span>
+            <span className="bo-sub-sm">Quản lý khách hàng</span>
           </div>
-          <Link
-            href="/backoffice/customers/create"
-            style={{
-              display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 8,
-              padding: '10px 16px', background: 'var(--primary, #fcd535)',
-              color: 'var(--on-primary, #181a20)', fontWeight: 700, fontSize: 14,
-              borderRadius: 'var(--radius-lg, 8px)', textDecoration: 'none',
-            }}
-          >
-            <svg style={{ width: 20, height: 20 }} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
-            </svg>
-            Mở hồ sơ Khách hàng mới
-          </Link>
+          <h1 className="bo-title">Quản lý Khách hàng & Hồ sơ KYC</h1>
+          <p className="bo-micro">
+            HDSD Mục 2.3 - Mở hồ sơ khách hàng, kiểm soát Maker-Checker, phân quyền SoD & đăng ký dịch vụ giao dịch MXV
+          </p>
         </div>
+        <Link
+          href="/backoffice/customers/create"
+          className="bo-btn is-primary"
+        >
+          <svg style={{ width: 20, height: 20 }} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
+          </svg>
+          Mở hồ sơ Khách hàng mới
+        </Link>
       </div>
 
       {/* Summary Stats Cards */}

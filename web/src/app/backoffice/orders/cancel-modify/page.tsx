@@ -92,6 +92,11 @@ export default function CancelModifyOrdersPage() {
     <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
         <div>
+          <div className="bo-crumb">
+            <span>Lệnh</span>
+            <span>/</span>
+            <span className="bo-sub-sm">Đẩy Lệnh Hủy/Sửa</span>
+          </div>
           <h1 style={{ fontSize: 20, fontWeight: 700, color: 'var(--text-on-dark, #ffffff)', letterSpacing: '-0.3px' }}>Hủy / Sửa & Duyệt Lệnh (Cancel / Modify Orders)</h1>
           <p style={{ fontSize: 12, color: 'var(--text-muted, #707a8a)', marginTop: 4 }}>HDSD Section 2.5.2 - Duyệt lệnh SoD và Quản lý Lệnh Chờ Khớp</p>
         </div>

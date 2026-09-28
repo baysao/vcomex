@@ -36,6 +36,11 @@ export default function RealtimeMatchingPage() {
     <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
         <div>
+          <div className="bo-crumb">
+            <span>Lệnh</span>
+            <span>/</span>
+            <span className="bo-sub-sm">Khớp Lệnh</span>
+          </div>
           <h1 style={{ fontSize: 20, fontWeight: 700, color: 'var(--text-on-dark, #ffffff)', letterSpacing: '-0.3px' }}>Khớp Lệnh Real-time (Matching Stream)</h1>
           <p style={{ fontSize: 12, color: 'var(--text-muted, #707a8a)', marginTop: 4 }}>HDSD Section 2.5.5 - Theo dõi luồng khớp lệnh trực tiếp từ MXV Engine</p>
         </div>

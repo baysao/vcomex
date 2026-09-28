@@ -43,6 +43,11 @@ export default function SecurityPage() {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      <div className="bo-crumb">
+        <span>Quản trị hệ thống</span>
+        <span>/</span>
+        <span className="bo-sub-sm">RBAC & Audit Trail</span>
+      </div>
       {/* RBAC Test Panel */}
       <div style={{
         background: 'var(--surface-card-dark, #1e2329)',

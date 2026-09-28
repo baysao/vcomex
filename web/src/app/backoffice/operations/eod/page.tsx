@@ -62,6 +62,11 @@ export default function EODPage() {
   return (
     <div>
       <div style={{ marginBottom: 20 }}>
+        <div className="bo-crumb">
+          <span>Quản lý vận hành</span>
+          <span>/</span>
+          <span className="bo-sub-sm">Xử Lý Cuối Ngày</span>
+        </div>
         <h1 style={{ margin: 0, fontSize: 20, fontWeight: 700 }}>XỬ LÝ CUỐI NGÀY - EOD BATCH (HDSD 2.6.4)</h1>
         <p style={{ margin: '4px 0 0', fontSize: 13, color: 'var(--text-secondary, #848e9c)' }}>
           Hệ thống chạy tự động chuỗi tác vụ EOD trong &lt; 15 phút và phát sinh 13 danh mục báo cáo cuối ngày với Sở MXV

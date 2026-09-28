@@ -28,6 +28,11 @@ const CATALOG_STATUS = [
 export default function BackofficeDashboardPage() {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+      <div className="bo-crumb">
+        <span>Backoffice</span>
+        <span>/</span>
+        <span className="bo-sub-sm">Dashboard</span>
+      </div>
       {/* Stat Cards */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 12 }}>
         {STAT_CARDS.map((card) => (

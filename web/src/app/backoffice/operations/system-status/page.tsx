@@ -1,10 +1,12 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect, Suspense } from 'react';
+import { useSearchParams } from 'next/navigation';
+import { notifyNav } from '@/lib/navSync';
 import { useBackoffice } from '../../context';
 import { SystemStatusCard } from '@/components/backoffice/SystemStatusCard';
 
-export default function SystemStatusPage() {
+function SystemStatusContent() {
   const { currentRole, currentUserId } = useBackoffice();
   const [status, setStatus] = useState<'OPEN' | 'CLOSED'>('OPEN');
   const [eodStatus, setEodStatus] = useState<'PENDING' | 'RUNNING' | 'COMPLETED' | 'FAILED'>('COMPLETED');
@@ -14,6 +16,23 @@ export default function SystemStatusPage() {
   const [pendingStatus, setPendingStatus] = useState<'OPEN' | 'CLOSED'>('CLOSED');
   const [password, setPassword] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+
+  // Deep-link từ submenu ("Đóng/Mở Cửa Hệ Thống"): ?action=close|open mở sẵn
+  // modal xác nhận tương ứng. useSearchParams + dep params để sync cả khi
+  // điều hướng cùng route không remount (effect mount-only [] bỏ lỡ — UAT-005
+  // cùng họ). Không action → đóng modal (về route trần).
+  const searchParams = useSearchParams();
+  useEffect(() => {
+    const action = searchParams.get('action');
+    if (action === 'close' || action === 'open') {
+      setPendingStatus(action === 'close' ? 'CLOSED' : 'OPEN');
+      setIsModalOpen(true);
+      setErrorMsg('');
+    } else {
+      setIsModalOpen(false);
+    }
+    notifyNav();
+  }, [searchParams]);
 
   const handleToggleRequest = (newStatus: 'OPEN' | 'CLOSED') => {
     if (currentRole !== 'ROLE_ADMIN') {
@@ -46,6 +65,11 @@ export default function SystemStatusPage() {
   return (
     <div>
       <div style={{ marginBottom: 20 }}>
+        <div className="bo-crumb">
+          <span>Quản lý vận hành</span>
+          <span>/</span>
+          <span className="bo-sub-sm">Đóng/Mở Hệ Thống</span>
+        </div>
         <h1 style={{ margin: 0, fontSize: 20, fontWeight: 700 }}>ĐÓNG / MỞ CỬA HỆ THỐNG GIAO DỊCH (HDSD 2.6.1 & 2.6.2)</h1>
         <p style={{ margin: '4px 0 0', fontSize: 13, color: 'var(--text-secondary, #848e9c)' }}>
           Quản lý trạng thái mở/đóng cửa hệ thống SACT Backoffice và phiên giao dịch MXV
@@ -139,5 +163,14 @@ export default function SystemStatusPage() {
         </div>
       )}
     </div>
+  );
+}
+
+// useSearchParams bắt buộc Suspense boundary ở trang prerender static.
+export default function SystemStatusPage() {
+  return (
+    <Suspense fallback={null}>
+      <SystemStatusContent />
+    </Suspense>
   );
 }

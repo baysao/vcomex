@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
+import { subscribeNav } from '@/lib/navSync';
 import { Sun, Moon } from 'lucide-react';
 import { BackofficeProvider, useBackoffice } from './context';
 import { applyTheme, getStoredTheme, type AppTheme } from '@/lib/theme';
@@ -10,26 +11,37 @@ import { applyTheme, getStoredTheme, type AppTheme } from '@/lib/theme';
 const NAV_ITEMS = [
   { href: '/backoffice', label: 'Dashboard', icon: '📊' },
   { href: '/backoffice/cash', label: 'Duyệt Tiền Maker-Checker', icon: '💰' },
+  { href: '/backoffice/cash/management', label: 'Thông tin quản trị tiền', icon: '💰' },
+  { href: '/backoffice/cash/transfer-nh', label: 'Danh sách chuyển tiền NH', icon: '🏦' },
+  { href: '/backoffice/cash/deposit-list', label: 'Danh sách nộp MXV', icon: '📥' },
+  { href: '/backoffice/cash/withdraw-list', label: 'Danh sách rút MXV', icon: '📤' },
+  { href: '/backoffice/cash/adjust-balance', label: 'Thay đổi thông tin số dư tài sản', icon: '✏️' },
   { href: '/backoffice/customers', label: 'Quản lý khách hàng', icon: '👥' },
   { href: '/backoffice/customers/mxv-submit', label: 'Gửi thông tin mở TKGD lên MXV', icon: '📤' },
   { href: '/backoffice/customers/mxv-complete', label: 'Hoàn tất/Từ chối mở tài khoản', icon: '✅' },
   { href: '/backoffice/customers/summary', label: 'Tổng hợp tài khoản', icon: '📊' },
   { href: '/backoffice/customers/auto-process', label: 'Tự động đóng xử lý', icon: '⚙️' },
   { href: '/backoffice/orders/place', label: 'Đặt Lệnh Môi Giới', icon: '✍️' },
-  { href: '/backoffice/orders/cancel-modify', label: 'Sổ Lệnh & Duyệt Lệnh', icon: '📑' },
-  { href: '/backoffice/orders/matching', label: 'Luồng Khớp Lệnh', icon: '⚡' },
-  { href: '/backoffice/orders/book', label: 'Sổ Lệnh Độ Sâu DOM', icon: '📈' },
-  { href: '/backoffice/operations/system-status', label: 'Đóng/Mở Hệ Thống', icon: '⚙️' },
-  { href: '/backoffice/operations/after-hours', label: 'Lệnh Sau Giờ', icon: '🌙' },
-  { href: '/backoffice/operations/eod', label: 'Xử Lý Cuối Ngày EOD', icon: '🔄' },
-  { href: '/backoffice/operations/mxv-query', label: 'Truy Vấn MXV 13 DM', icon: '🔍' },
-  { href: '/backoffice/operations/reconciliation', label: 'Đối Chiếu 3-Tab EOD', icon: '⚖️' },
-  { href: '/backoffice/operations/mxv-requests', label: 'Tra Cứu Yêu Cầu MXV', icon: '📜' },
+  { href: '/backoffice/orders/cancel-modify', label: 'Đẩy Lệnh Hủy/Sửa', icon: '📑' },
+  { href: '/backoffice/orders/matching', label: 'Khớp Lệnh', icon: '⚡' },
+  { href: '/backoffice/orders/book', label: 'Sổ Lệnh', icon: '📈' },
+  { href: '/backoffice/orders/commission', label: 'Hoa Hồng Môi Giới', icon: '💰' },
+  { href: '/backoffice/operations/system-status?action=close', label: 'Đóng Cửa Hệ Thống', icon: '🔒' },
+  { href: '/backoffice/operations/system-status?action=open', label: 'Mở Cửa Hệ Thống', icon: '🔓' },
+  { href: '/backoffice/operations/after-hours', label: 'Xử Lý Lệnh Sau Giờ Giao Dịch', icon: '🌙' },
+  { href: '/backoffice/operations/eod', label: 'Xử Lý Cuối Ngày', icon: '🔄' },
+  { href: '/backoffice/operations/mxv-query', label: 'Truy Vấn Thông Tin MXV', icon: '🔍' },
+  { href: '/backoffice/operations/reconciliation', label: 'Đối Chiếu Số Dư Tiền, Vị Thế, Lệnh', icon: '⚖️' },
+  { href: '/backoffice/operations/mxv-requests', label: 'Tra Cứu Yêu Cầu Gửi MXV', icon: '📜' },
   { href: '/backoffice/admin/branches', label: 'Quản Lý Chi Nhánh', icon: '🏢' },
   { href: '/backoffice/admin/calendar', label: 'Lịch Làm Việc & Giờ GD', icon: '📅' },
   { href: '/backoffice/admin/templates', label: 'Mẫu SMS / Email', icon: '✉️' },
-  { href: '/backoffice/risk/account-status', label: 'Trạng Thái Rủi Ro TK', icon: '🚨' },
-  { href: '/backoffice/risk/margin-violations', label: 'Vi Phạm Ký Quỹ & Cưỡng Chế', icon: '⚠️' },
+  { href: '/backoffice/admin/sessions', label: 'Quản Lý Session Hệ Thống', icon: '💻' },
+  { href: '/backoffice/risk/account-status', label: 'Danh Sách Trạng Thái Tài Khoản', icon: '🚨' },
+  { href: '/backoffice/risk/margin-violations?tab=MXV_CALL_MARGIN', label: 'DS Vi Phạm Mức Hủy Lệnh Chờ (MXV)', icon: '⚠️' },
+  { href: '/backoffice/risk/margin-violations?tab=TVKD_CALL_MARGIN', label: 'DS Vi Phạm Mức Hủy Lệnh Chờ (TVKD)', icon: '⚠️' },
+  { href: '/backoffice/risk/margin-violations?tab=MXV_FORCE_CLOSE', label: 'DS Vi Phạm Mức Ép Đóng Vị Thế (MXV)', icon: '⚠️' },
+  { href: '/backoffice/risk/margin-violations?tab=TVKD_FORCE_CLOSE', label: 'DS Vi Phạm Mức Ép Đóng Vị Thế (TVKD)', icon: '⚠️' },
   { href: '/backoffice/permissions/functional-groups', label: 'Nhóm Quyền Chức Năng', icon: '🔑' },
   { href: '/backoffice/permissions/careby-groups', label: 'Nhóm Careby', icon: '👥' },
   { href: '/backoffice/permissions/users', label: 'Quản Lý Người Sử Dụng', icon: '👤' },
@@ -67,22 +79,29 @@ const NAV_GROUPS: NavGroup[] = [
     '/backoffice/params/fees', '/backoffice/params/loan-products', '/backoffice/params/account-types',
   ] },
   { label: 'Khách hàng', icon: '👥', hrefs: ['/backoffice/customers', '/backoffice/customers/mxv-submit', '/backoffice/customers/mxv-complete', '/backoffice/customers/summary', '/backoffice/customers/auto-process'] },
-  { label: 'Quản lý giao dịch tiền', icon: '💰', hrefs: ['/backoffice/cash'] },
+  { label: 'Quản trị giao dịch tiền', icon: '💰', hrefs: ['/backoffice/cash/management', '/backoffice/cash', '/backoffice/cash/transfer-nh', '/backoffice/cash/deposit-list', '/backoffice/cash/withdraw-list', '/backoffice/cash/adjust-balance'] },
   { label: 'Lệnh', icon: '📑', hrefs: [
     '/backoffice/orders/place', '/backoffice/orders/cancel-modify',
     '/backoffice/orders/matching', '/backoffice/orders/book',
+    '/backoffice/orders/commission',
   ] },
   { label: 'Quản lý vận hành', icon: '🔄', hrefs: [
-    '/backoffice/operations/system-status', '/backoffice/operations/after-hours',
+    '/backoffice/operations/system-status?action=close', '/backoffice/operations/system-status?action=open',
+    '/backoffice/operations/after-hours',
     '/backoffice/operations/eod', '/backoffice/operations/mxv-query',
     '/backoffice/operations/reconciliation', '/backoffice/operations/mxv-requests',
   ] },
   { label: 'Quản trị hệ thống', icon: '🏢', hrefs: [
     '/backoffice/admin/branches', '/backoffice/admin/calendar', '/backoffice/admin/templates',
+    '/backoffice/admin/sessions',
     '/backoffice/security',
   ] },
   { label: 'Quản trị rủi ro', icon: '🚨', hrefs: [
-    '/backoffice/risk/account-status', '/backoffice/risk/margin-violations',
+    '/backoffice/risk/account-status',
+    '/backoffice/risk/margin-violations?tab=MXV_CALL_MARGIN',
+    '/backoffice/risk/margin-violations?tab=TVKD_CALL_MARGIN',
+    '/backoffice/risk/margin-violations?tab=MXV_FORCE_CLOSE',
+    '/backoffice/risk/margin-violations?tab=TVKD_FORCE_CLOSE',
   ] },
   { label: 'Vay ký quỹ', icon: '🏦', hrefs: [
     '/backoffice/loans/applications', '/backoffice/loans/active', '/backoffice/loans/risk',
@@ -97,7 +116,40 @@ const HOME_HREF = '/backoffice';
 
 function groupContains(group: NavGroup, pathname: string | null): boolean {
   if (!pathname) return false;
-  return group.hrefs.some((h) => pathname === h || pathname.startsWith(h + '/'));
+  // Strip query (?action=...) so query nav items still match their route.
+  return group.hrefs.some((h) => {
+    const base = h.split('?')[0];
+    return pathname === base || pathname.startsWith(base + '/');
+  });
+}
+
+// Active-state query-aware (UAT-007): path phải khớp phần trước `?`, mọi
+// query param trong href phải khớp searchParams hiện tại. Href không query →
+// hành vi cũ (pathname === href).
+function isActiveLink(
+  pathname: string | null,
+  searchParams: { get: (k: string) => string | null },
+  href: string,
+): boolean {
+  if (!pathname) return false;
+  const qmark = href.indexOf('?');
+  if (qmark < 0) return pathname === href;
+  if (pathname !== href.slice(0, qmark)) return false;
+  const want = new URLSearchParams(href.slice(qmark + 1));
+  let match = true;
+  want.forEach((v, k) => {
+    if (searchParams.get(k) !== v) match = false;
+  });
+  return match;
+}
+
+// So khớp trên navKey đầy đủ (pathname + query) — dùng khi layout subtree
+// không re-render theo query (UAT-008).
+function isActiveKey(navKey: string, href: string): boolean {
+  const qmark = navKey.indexOf('?');
+  const path = qmark < 0 ? navKey : navKey.slice(0, qmark);
+  const params = new URLSearchParams(qmark < 0 ? '' : navKey.slice(qmark + 1));
+  return isActiveLink(path, params, href);
 }
 
 const ROLES = ['ROLE_MAKER', 'ROLE_CHECKER', 'ROLE_ADMIN'] as const;
@@ -107,6 +159,63 @@ const ROLE_LABELS: Record<string, string> = {
   ROLE_CHECKER: 'Checker (KSV)',
   ROLE_ADMIN: 'Admin',
 };
+
+// Pure style helper — module scope để ChildLinks dùng chung với shell.
+const itemStyle = (active: boolean): React.CSSProperties => ({
+  display: 'flex', alignItems: 'center', gap: 10,
+  padding: '10px 16px', margin: '2px 8px',
+  borderRadius: 'var(--radius-sm, 4px)',
+  color: active ? 'var(--primary, #fcd535)' : 'var(--text-secondary, #848e9c)',
+  background: active ? 'rgba(252,213,53,0.08)' : 'transparent',
+  textDecoration: 'none', fontSize: 13, fontWeight: active ? 600 : 400,
+  transition: 'all 0.15s ease',
+});
+
+// Links con tự sync active từ 3 nguồn độc lập (UAT-008) vì layout subtree
+// không re-render khi điều hướng cùng-pathname-khác-query:
+// (1) mount + pathname đổi → đọc window.location trong effect (không
+// hydration mismatch vì prerender giữ navKey=null = inactive);
+// (2) event notifyNav() do các trang query bắn ra; (3) popstate.
+// Không dùng useSearchParams → không cần Suspense, links prerender lại.
+function ChildLinks({ hrefs }: { hrefs: string[] }) {
+  const pathname = usePathname();
+  const [navKey, setNavKey] = useState<string | null>(null);
+
+  useEffect(() => {
+    const sync = () => {
+      setNavKey(window.location.pathname + window.location.search);
+    };
+    sync();
+    window.addEventListener('popstate', sync);
+    const off = subscribeNav(sync);
+    return () => {
+      window.removeEventListener('popstate', sync);
+      off();
+    };
+  }, [pathname]);
+
+  return (
+    <>
+      {hrefs.map((href) => {
+        const meta = NAV_LABEL[href];
+        if (!meta) return null;
+        const active = navKey !== null && isActiveKey(navKey, href);
+        return (
+          <Link
+            key={href}
+            href={href}
+            style={{
+              ...itemStyle(active),
+              paddingLeft: 42,
+            }}
+          >
+            {meta.label}
+          </Link>
+        );
+      })}
+    </>
+  );
+}
 
 function BackofficeShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -137,16 +246,6 @@ function BackofficeShell({ children }: { children: React.ReactNode }) {
   const toggleGroup = (label: string) => {
     setExpanded((prev) => ({ ...prev, [label]: !prev[label] }));
   };
-
-  const itemStyle = (active: boolean): React.CSSProperties => ({
-    display: 'flex', alignItems: 'center', gap: 10,
-    padding: '10px 16px', margin: '2px 8px',
-    borderRadius: 'var(--radius-sm, 4px)',
-    color: active ? 'var(--primary, #fcd535)' : 'var(--text-secondary, #848e9c)',
-    background: active ? 'rgba(252,213,53,0.08)' : 'transparent',
-    textDecoration: 'none', fontSize: 13, fontWeight: active ? 600 : 400,
-    transition: 'all 0.15s ease',
-  });
 
   return (
     <div style={{
@@ -221,23 +320,7 @@ function BackofficeShell({ children }: { children: React.ReactNode }) {
                   <span style={{ flex: 1 }}>{group.label}</span>
                   <span style={{ fontSize: 10 }}>{isOpen ? '▾' : '▸'}</span>
                 </button>
-                {isOpen && group.hrefs.map((href) => {
-                  const meta = NAV_LABEL[href];
-                  if (!meta) return null;
-                  const active = pathname === href;
-                  return (
-                    <Link
-                      key={href}
-                      href={href}
-                      style={{
-                        ...itemStyle(active),
-                        paddingLeft: 42,
-                      }}
-                    >
-                      {meta.label}
-                    </Link>
-                  );
-                })}
+                {isOpen && <ChildLinks hrefs={group.hrefs} />}
               </div>
             );
           })}
@@ -279,7 +362,7 @@ function BackofficeShell({ children }: { children: React.ReactNode }) {
           background: 'var(--surface-card-dark, #1e2329)',
         }}>
           <div style={{ fontSize: 14, fontWeight: 600 }}>
-            {NAV_ITEMS.find((n) => n.href === pathname)?.label || 'Backoffice'}
+            {NAV_ITEMS.find((n) => n.href.split('?')[0] === pathname)?.label || 'Backoffice'}
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12, fontSize: 12, color: 'var(--text-secondary, #848e9c)' }}>
             <button

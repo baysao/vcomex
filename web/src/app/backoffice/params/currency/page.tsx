@@ -66,7 +66,12 @@ export default function CurrencyFXPage() {
     <div style={{ padding: 24, background: '#0b0e11', color: '#eaecef', minHeight: '100vh', fontFamily: "'Inter', sans-serif" }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
         <div>
-          <h1 style={{ fontSize: 20, fontWeight: 700, color: '#fcd535', margin: 0 }}>🔱 HDSD 2.2.6 - Tỷ Giá Quy Đổi Nguyên Tệ</h1>
+          <div className="bo-crumb">
+            <span>Tham số hệ thống</span>
+            <span>/</span>
+            <span className="bo-sub-sm">Tỷ Giá Nguyên Tệ (2.2.6)</span>
+          </div>
+          <h1 style={{ fontSize: 20, fontWeight: 700, color: 'var(--text-on-dark, #ffffff)', margin: 0 }}>🔱 HDSD 2.2.6 - Tỷ Giá Quy Đổi Nguyên Tệ</h1>
           <p style={{ fontSize: 13, color: '#848e9c', margin: '4px 0 0' }}>Cấu hình tỷ giá hối đoái quy đổi tiền về VND cho việc tính toán Ký quỹ & PnL</p>
         </div>
         <div style={{ background: '#1e2329', padding: '6px 14px', borderRadius: 4, border: '1px solid #2b3139', fontSize: 12 }}>

@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import Link from 'next/link';
 import { useBackoffice } from '../context';
 
 type TransStatus = 'ALL' | 'PENDING' | 'APPROVED' | 'REJECTED';
@@ -29,6 +30,19 @@ const TRANS_CODE_LABEL: Record<string, string> = {
   DT33: 'Duyệt rút MXV', DT60: 'Rút tiền NH', DT62: 'Duyệt rút NH',
 };
 
+const FILTER_LABEL: Record<TransStatus, string> = {
+  ALL: 'Tất cả',
+  PENDING: 'Chờ duyệt',
+  APPROVED: 'Đã duyệt',
+  REJECTED: 'Đã từ chối',
+};
+
+const STATUS_PILL: Record<CashTxn['status'], { cls: string; label: string }> = {
+  PENDING: { cls: 'bo-pill is-warn', label: 'Chờ duyệt' },
+  APPROVED: { cls: 'bo-pill is-ok', label: 'Đã duyệt' },
+  REJECTED: { cls: 'bo-pill is-err', label: 'Từ chối' },
+};
+
 function formatVND(n: number) {
   return n.toLocaleString('vi-VN') + ' VND';
 }
@@ -40,6 +54,7 @@ export default function CashApprovalPage() {
   const [confirmModal, setConfirmModal] = useState<{ txn: CashTxn; action: 'approve' | 'reject' } | null>(null);
 
   const filtered = filter === 'ALL' ? txns : txns.filter((t) => t.status === filter);
+  const pendingCount = txns.filter((t) => t.status === 'PENDING').length;
 
   const handleAction = (txn: CashTxn, action: 'approve' | 'reject') => {
     setConfirmModal({ txn, action });
@@ -57,105 +72,87 @@ export default function CashApprovalPage() {
     setConfirmModal(null);
   };
 
-  const statusColors: Record<string, { bg: string; fg: string }> = {
-    PENDING: { bg: 'rgba(245,172,55,0.15)', fg: '#f5ac37' },
-    APPROVED: { bg: 'rgba(14,203,129,0.15)', fg: '#0ecb81' },
-    REJECTED: { bg: 'rgba(246,70,93,0.15)', fg: '#f6465d' },
-  };
-
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+    <div className="bo-page">
+      <div className="bo-header-row bordered">
+        <div>
+          <div className="bo-crumb">
+            <Link href="/backoffice/cash/management" className="bo-crumb">
+              Quản trị tiền
+            </Link>
+            <span>/</span>
+            <span className="bo-sub-sm">Duyệt Tiền</span>
+          </div>
+          <h1 className="bo-title">Duyệt Tiền Maker-Checker (SoD)</h1>
+          <p className="bo-micro">
+            Maker tạo lệnh, Checker phê duyệt — maker không được tự duyệt lệnh của mình (HDSD 2.4)
+          </p>
+        </div>
+        <div className="bo-row">
+          <span className="bo-pill is-warn">Chờ duyệt: {pendingCount}</span>
+        </div>
+      </div>
+
       {/* Filter Tabs */}
-      <div style={{ display: 'flex', gap: 8 }}>
+      <div className="bo-tabs">
         {(['ALL', 'PENDING', 'APPROVED', 'REJECTED'] as TransStatus[]).map((s) => (
-          <button key={s} onClick={() => setFilter(s)} style={{
-            padding: '6px 16px', fontSize: 12, fontWeight: 500,
-            border: filter === s ? '1px solid var(--primary, #fcd535)' : '1px solid var(--hairline-on-dark, #2b3139)',
-            borderRadius: 'var(--radius-sm, 4px)',
-            background: filter === s ? 'rgba(252,213,53,0.1)' : 'transparent',
-            color: filter === s ? 'var(--primary, #fcd535)' : 'var(--text-secondary, #848e9c)',
-            cursor: 'pointer',
-          }}>
-            {s === 'ALL' ? 'Tất cả' : s === 'PENDING' ? 'Chờ duyệt' : s === 'APPROVED' ? 'Đã duyệt' : 'Đã từ chối'}
+          <button
+            key={s}
+            onClick={() => setFilter(s)}
+            className={filter === s ? 'bo-tab active' : 'bo-tab'}
+          >
+            {FILTER_LABEL[s]}
           </button>
         ))}
       </div>
 
       {/* Table */}
-      <div style={{
-        background: 'var(--surface-card-dark, #1e2329)',
-        border: '1px solid var(--hairline-on-dark, #2b3139)',
-        borderRadius: 'var(--radius-lg, 8px)',
-        overflow: 'hidden',
-      }}>
-        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>
+      <div className="bo-table-wrap">
+        <table className="bo-table">
           <thead>
-            <tr style={{ borderBottom: '1px solid var(--hairline-on-dark, #2b3139)' }}>
+            <tr className="bo-table">
               {['Mã GD', 'Thời gian', 'Tiểu khoản', 'Loại GD', 'Số tiền (VND)', 'Maker', 'Checker', 'Trạng thái', 'Thao tác'].map((h) => (
-                <th key={h} style={{
-                  padding: '10px 12px', textAlign: 'left', fontWeight: 600,
-                  color: 'var(--text-tertiary, #5e6673)', fontSize: 11,
-                  textTransform: 'uppercase', letterSpacing: '0.5px',
-                }}>{h}</th>
+                <th key={h} className={h === 'Số tiền (VND)' ? 'py-3 px-4 text-right' : 'py-3 px-4'}>{h}</th>
               ))}
             </tr>
           </thead>
-          <tbody>
+          <tbody className="bo-tbody">
             {filtered.map((txn) => {
               const isMaker = txn.maker === currentUserId;
               const canAct = txn.status === 'PENDING' && !isMaker && (currentRole === 'ROLE_CHECKER' || currentRole === 'ROLE_ADMIN');
-              const sc = statusColors[txn.status];
+              const sc = STATUS_PILL[txn.status];
 
               return (
-                <tr key={txn.id} style={{ borderBottom: '1px solid var(--hairline-on-dark, #2b3139)' }}>
-                  <td style={{ padding: '10px 12px', color: 'var(--text-secondary, #848e9c)' }}>#{txn.id}</td>
-                  <td style={{ padding: '10px 12px', color: 'var(--text-secondary, #848e9c)' }}>{txn.time}</td>
-                  <td style={{ padding: '10px 12px', color: 'var(--text-primary, #eaecef)', fontWeight: 500 }}>{txn.subAccount}</td>
-                  <td style={{ padding: '10px 12px' }}>
-                    <span style={{
-                      padding: '2px 8px', borderRadius: 'var(--radius-xs, 2px)',
-                      fontSize: 11, fontWeight: 600,
-                      background: 'rgba(252,213,53,0.1)', color: 'var(--primary, #fcd535)',
-                    }}>{txn.transCode}</span>
-                    <span style={{ marginLeft: 6, color: 'var(--text-tertiary, #5e6673)', fontSize: 11 }}>
-                      {TRANS_CODE_LABEL[txn.transCode] || ''}
-                    </span>
+                <tr key={txn.id} className="">
+                  <td className="primary nowrap">#{txn.id}</td>
+                  <td className="py-3 px-4 muted nowrap">{txn.time}</td>
+                  <td className="py-3 px-4 font-mono">{txn.subAccount}</td>
+                  <td className="py-3 px-4">
+                    <span className="bo-pill is-info">{txn.transCode}</span>
+                    <span className="bo-micro"> {TRANS_CODE_LABEL[txn.transCode] || ''}</span>
                   </td>
-                  <td style={{ padding: '10px 12px', color: 'var(--text-primary, #eaecef)', fontWeight: 600, textAlign: 'right' }}>
+                  <td className="num primary">
                     {formatVND(txn.amount)}
                   </td>
-                  <td style={{ padding: '10px 12px', color: 'var(--text-secondary, #848e9c)' }}>{txn.maker}</td>
-                  <td style={{ padding: '10px 12px', color: 'var(--text-secondary, #848e9c)' }}>{txn.checker || '-'}</td>
-                  <td style={{ padding: '10px 12px' }}>
-                    <span style={{
-                      padding: '2px 10px', borderRadius: 'var(--radius-pill, 9999px)',
-                      fontSize: 11, fontWeight: 600, background: sc.bg, color: sc.fg,
-                    }}>{txn.status}</span>
+                  <td className="py-3 px-4 muted">{txn.maker}</td>
+                  <td className="py-3 px-4 muted">{txn.checker || '-'}</td>
+                  <td className="py-3 px-4 text-center">
+                    <span className={sc.cls}>{sc.label}</span>
                   </td>
-                  <td style={{ padding: '10px 12px' }}>
+                  <td className="py-3 px-4">
                     {txn.status === 'PENDING' && (
-                      <div style={{ display: 'flex', gap: 6 }}>
+                      <div className="bo-row">
                         <button
                           disabled={!canAct}
                           onClick={() => canAct && handleAction(txn, 'approve')}
-                          title={isMaker ? 'SoD: Ban la Maker tao lenh nay, khong duoc tu duyet!' : ''}
-                          style={{
-                            padding: '4px 12px', fontSize: 11, fontWeight: 700, border: 'none',
-                            borderRadius: 'var(--radius-sm, 4px)', cursor: canAct ? 'pointer' : 'not-allowed',
-                            background: canAct ? '#0ecb81' : 'var(--hairline-on-dark, #2b3139)',
-                            color: canAct ? '#fff' : 'var(--text-tertiary, #5e6673)',
-                            opacity: canAct ? 1 : 0.5,
-                          }}>Duyet</button>
+                          title={isMaker ? 'SoD: Bạn là Maker tạo lệnh này, không được tự duyệt!' : ''}
+                          className="bo-btn is-sm is-ok"
+                        >Duyệt</button>
                         <button
                           disabled={!canAct}
                           onClick={() => canAct && handleAction(txn, 'reject')}
-                          style={{
-                            padding: '4px 12px', fontSize: 11, fontWeight: 700, border: 'none',
-                            borderRadius: 'var(--radius-sm, 4px)', cursor: canAct ? 'pointer' : 'not-allowed',
-                            background: canAct ? '#f6465d' : 'var(--hairline-on-dark, #2b3139)',
-                            color: canAct ? '#fff' : 'var(--text-tertiary, #5e6673)',
-                            opacity: canAct ? 1 : 0.5,
-                          }}>Tu choi</button>
+                          className="bo-btn is-sm is-danger"
+                        >Từ chối</button>
                       </div>
                     )}
                   </td>
@@ -168,43 +165,31 @@ export default function CashApprovalPage() {
 
       {/* Confirm Modal */}
       {confirmModal && (
-        <div style={{
-          position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.7)',
-          display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000,
-        }}>
-          <div style={{
-            background: 'var(--surface-card-dark, #1e2329)',
-            border: '1px solid var(--hairline-on-dark, #2b3139)',
-            borderRadius: 'var(--radius-lg, 8px)',
-            padding: 24, width: 400,
-          }}>
-            <h3 style={{ margin: '0 0 16px', fontSize: 16, fontWeight: 600 }}>
-              {confirmModal.action === 'approve' ? 'Xac nhan Duyet' : 'Xac nhan Tu choi'}
+        <div className="modal-overlay" onClick={() => setConfirmModal(null)}>
+          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+            <h3 className="bo-title">
+              {confirmModal.action === 'approve' ? 'Xác nhận Duyệt' : 'Xác nhận Từ chối'}
             </h3>
-            <div style={{ fontSize: 13, color: 'var(--text-secondary, #848e9c)', marginBottom: 8 }}>
-              Ma GD: <strong style={{ color: 'var(--text-primary, #eaecef)' }}>#{confirmModal.txn.id}</strong>
+            <div className="bo-stack-2xs">
+              <div className="bo-micro">
+                Mã GD: <strong className="bo-strong">#{confirmModal.txn.id}</strong>
+              </div>
+              <div className="bo-micro">
+                Số tiền: <strong className="bo-strong tabular-nums">
+                  {formatVND(confirmModal.txn.amount)}
+                </strong>
+              </div>
+              <div className="bo-micro">
+                Tiểu khoản: <strong className="bo-strong">{confirmModal.txn.subAccount}</strong>
+              </div>
             </div>
-            <div style={{ fontSize: 13, color: 'var(--text-secondary, #848e9c)', marginBottom: 8 }}>
-              So tien: <strong style={{ color: 'var(--text-primary, #eaecef)', fontVariantNumeric: 'tabular-nums' }}>
-                {formatVND(confirmModal.txn.amount)}
-              </strong>
-            </div>
-            <div style={{ fontSize: 13, color: 'var(--text-secondary, #848e9c)', marginBottom: 20 }}>
-              Tieu khoan: <strong style={{ color: 'var(--text-primary, #eaecef)' }}>{confirmModal.txn.subAccount}</strong>
-            </div>
-            <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
-              <button onClick={() => setConfirmModal(null)} style={{
-                padding: '8px 20px', fontSize: 13, fontWeight: 600, border: '1px solid var(--hairline-on-dark, #2b3139)',
-                borderRadius: 'var(--radius-sm, 4px)', background: 'transparent',
-                color: 'var(--text-secondary, #848e9c)', cursor: 'pointer',
-              }}>Huy</button>
-              <button onClick={confirmAction} style={{
-                padding: '8px 20px', fontSize: 13, fontWeight: 700, border: 'none',
-                borderRadius: 'var(--radius-sm, 4px)', cursor: 'pointer',
-                background: confirmModal.action === 'approve' ? '#0ecb81' : '#f6465d',
-                color: '#fff',
-              }}>
-                {confirmModal.action === 'approve' ? 'Duyet' : 'Tu choi'}
+            <div className="bo-row">
+              <button onClick={() => setConfirmModal(null)} className="bo-btn is-sm is-ghost">Hủy</button>
+              <button
+                onClick={confirmAction}
+                className={confirmModal.action === 'approve' ? 'bo-btn is-sm is-ok' : 'bo-btn is-sm is-danger'}
+              >
+                {confirmModal.action === 'approve' ? 'Duyệt' : 'Từ chối'}
               </button>
             </div>
           </div>

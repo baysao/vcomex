@@ -71,6 +71,8 @@ export default function LoanProductsPage() {
     <LoanScreen
       title="🏦 Sản Phẩm Vay Ký Quỹ (EPC-10)"
       subtitle="Cấu hình lãi suất, hạn mức, kỳ hạn và cơ số ngày tính lãi — CHỈ ĐỌC, sửa qua maker-checker"
+      crumbParent="Tham số hệ thống"
+      crumbCurrent="Sản Phẩm Vay Ký Quỹ (EPC-10)"
       actions={
         <button onClick={() => void load()} style={{
           background: '#2b3139', color: '#eaecef', border: 'none', padding: '8px 16px',

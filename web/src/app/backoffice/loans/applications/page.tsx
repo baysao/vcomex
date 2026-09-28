@@ -81,6 +81,7 @@ export default function LoanApplicationsPage() {
     <LoanScreen
       title="📝 Hồ Sơ Vay Ký Quỹ Chờ Duyệt"
       subtitle={`Maker-checker theo quy định HDSD — người đang đăng nhập: ${currentUserId}`}
+      crumbCurrent="Hồ Sơ Vay Ký Quỹ Chờ Duyệt"
       actions={
         <button onClick={() => void load(page)} style={BTN.ghost}>⟳ Tải lại</button>
       }

@@ -86,6 +86,11 @@ export default function SessionsPage() {
   return (
     <div>
       <div style={{ marginBottom: 20 }}>
+        <div className="bo-crumb">
+          <span>Quản trị hệ thống</span>
+          <span>/</span>
+          <span className="bo-sub-sm">Quản Lý Session Hệ Thống</span>
+        </div>
         <h1 style={{ margin: 0, fontSize: 20, fontWeight: 700 }}>QUẢN LÝ SESSION & PHIÊN TRUY CẬP (HDSD 2.7.4)</h1>
         <p style={{ margin: '4px 0 0', fontSize: 13, color: 'var(--text-secondary, #848e9c)' }}>
           Theo dõi tất cả kết nối người dùng đang hoạt động thời gian thực và ngắt session khẩn cấp (Kill Session) khi phát hiện nghi vấn an ninh

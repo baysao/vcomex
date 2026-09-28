@@ -73,6 +73,11 @@ export default function CalendarPage() {
   return (
     <div>
       <div style={{ marginBottom: 20 }}>
+        <div className="bo-crumb">
+          <span>Quản trị hệ thống</span>
+          <span>/</span>
+          <span className="bo-sub-sm">Lịch Làm Việc & Giờ GD</span>
+        </div>
         <h1 style={{ margin: 0, fontSize: 20, fontWeight: 700 }}>CẤU HÌNH LỊCH LÀM VIỆC & GIỜ GIAO DỊCH (HDSD 2.7.2)</h1>
         <p style={{ margin: '4px 0 0', fontSize: 13, color: 'var(--text-secondary, #848e9c)' }}>
           Quản lý lịch ngày nghỉ lễ, ngày nghỉ giao dịch quốc tế và giờ mở/đóng cửa từng sàn (CBOT, CME, ICE, LME, SGX)

@@ -102,6 +102,11 @@ export default function BranchesPage() {
   return (
     <div>
       <div style={{ marginBottom: 20 }}>
+        <div className="bo-crumb">
+          <span>Quản trị hệ thống</span>
+          <span>/</span>
+          <span className="bo-sub-sm">Quản Lý Chi Nhánh</span>
+        </div>
         <h1 style={{ margin: 0, fontSize: 20, fontWeight: 700 }}>QUẢN LÝ CHI NHÁNH & MAKER-CHECKER (HDSD 2.7.1)</h1>
         <p style={{ margin: '4px 0 0', fontSize: 13, color: 'var(--text-secondary, #848e9c)' }}>
           Quản lý cơ cấu tổ chức chi nhánh, địa điểm và quy trình duyệt 2 tầng (GD 9999/9998/9997)

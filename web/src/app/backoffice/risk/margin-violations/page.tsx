@@ -1,8 +1,19 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect, Suspense } from 'react';
+import { useSearchParams } from 'next/navigation';
+import { notifyNav } from '@/lib/navSync';
 import { RiskViolationTable, ViolationItem } from '@/components/backoffice/RiskViolationTable';
 import { ForceCloseModal } from '@/components/backoffice/ForceCloseModal';
+
+// Nhãn crumb theo tab — khớp 4 mục submenu (?tab= deep-links).
+const TAB_CRUMB: Record<string, string> = {
+  ALL: 'Vi Phạm Ký Quỹ & Cưỡng Chế',
+  MXV_CALL_MARGIN: 'DS Vi Phạm Mức Hủy Lệnh Chờ (MXV)',
+  TVKD_CALL_MARGIN: 'DS Vi Phạm Mức Hủy Lệnh Chờ (TVKD)',
+  MXV_FORCE_CLOSE: 'DS Vi Phạm Mức Ép Đóng Vị Thế (MXV)',
+  TVKD_FORCE_CLOSE: 'DS Vi Phạm Mức Ép Đóng Vị Thế (TVKD)',
+};
 
 const initialViolations: ViolationItem[] = [
   {
@@ -12,7 +23,7 @@ const initialViolations: ViolationItem[] = [
     violation_type: 'MXV_CALL_MARGIN',
     af_ratio_at_violation: 76.92,
     status: 'PENDING',
-    detected_at: new Date(Date.now() - 15 * 60000).toISOString(),
+    detected_at: '2026-09-28T10:45:00.000Z',
   },
   {
     id: 'vio-002',
@@ -21,7 +32,7 @@ const initialViolations: ViolationItem[] = [
     violation_type: 'MXV_FORCE_CLOSE',
     af_ratio_at_violation: 58.82,
     status: 'PENDING',
-    detected_at: new Date(Date.now() - 5 * 60000).toISOString(),
+    detected_at: '2026-09-28T10:55:00.000Z',
   },
   {
     id: 'vio-003',
@@ -32,17 +43,32 @@ const initialViolations: ViolationItem[] = [
     status: 'ACTION_TAKEN',
     action_taken: 'Cancelled 2 pending orders via Call Margin Risk Engine',
     action_by: 'RISK_MGR_01',
-    action_at: new Date(Date.now() - 60 * 60000).toISOString(),
-    detected_at: new Date(Date.now() - 75 * 60000).toISOString(),
+    action_at: '2026-09-28T10:00:00.000Z',
+    detected_at: '2026-09-28T09:45:00.000Z',
   },
 ];
 
-export default function MarginViolationsPage() {
+function MarginViolationsContent() {
   const [violations, setViolations] = useState<ViolationItem[]>(initialViolations);
   const [activeTab, setActiveTab] = useState<string>('ALL');
   const [selectedViolation, setSelectedViolation] = useState<ViolationItem | null>(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [notification, setNotification] = useState<string | null>(null);
+
+  // Deep-link từ submenu ("DS Vi Phạm ..."): ?tab= preset tab tương ứng.
+  // useSearchParams + dep params để sync cả khi điều hướng cùng route không
+  // remount (effect mount-only [] bỏ lỡ — UAT-005). notifyNav() cho sidebar
+  // (layout subtree không re-render theo query — UAT-008).
+  const searchParams = useSearchParams();
+  useEffect(() => {
+    const tab = searchParams.get('tab');
+    if (tab && TAB_CRUMB[tab]) {
+      setActiveTab(tab);
+    } else {
+      setActiveTab('ALL');
+    }
+    notifyNav();
+  }, [searchParams]);
 
   const filteredViolations = violations.filter((v) => {
     if (activeTab === 'ALL') return true;
@@ -97,6 +123,11 @@ export default function MarginViolationsPage() {
     <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
         <div>
+          <div className="bo-crumb">
+            <span>Quản trị rủi ro</span>
+            <span>/</span>
+            <span className="bo-sub-sm">{TAB_CRUMB[activeTab] ?? TAB_CRUMB.ALL}</span>
+          </div>
           <h1 style={{ fontSize: 24, fontWeight: 700, color: 'var(--text-on-dark, #ffffff)', letterSpacing: '-0.3px' }}>Xử Lý Vi Phạm Ký Quỹ</h1>
           <p style={{ fontSize: 14, color: 'var(--text-muted, #707a8a)' }}>
             Giám sát danh sách vi phạm Call Margin (AF &lt; 80%) và Force Close (AF &lt; 70%) theo quy định HDSD Section 2.8.2 - 2.8.5
@@ -162,5 +193,14 @@ export default function MarginViolationsPage() {
         onConfirm={handleConfirmForceClose}
       />
     </div>
+  );
+}
+
+// useSearchParams bắt buộc Suspense boundary ở trang prerender static.
+export default function MarginViolationsPage() {
+  return (
+    <Suspense fallback={null}>
+      <MarginViolationsContent />
+    </Suspense>
   );
 }

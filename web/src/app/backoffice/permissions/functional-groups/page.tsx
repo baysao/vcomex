@@ -132,6 +132,11 @@ export default function FunctionalGroupsPage() {
       {/* Header */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <div>
+          <div className="bo-crumb">
+            <span>Phân quyền</span>
+            <span>/</span>
+            <span className="bo-sub-sm">Nhóm Quyền Chức Năng</span>
+          </div>
           <h2 style={{ margin: 0, fontSize: 18, color: '#fcd535' }}>Quản Lý Nhóm Quyền Chức Năng</h2>
           <p style={{ margin: '4px 0 0', fontSize: 12, color: '#848e9c' }}>
             Thiết lập danh mục nhóm quyền chức năng và phân quyền chi tiết (Maker-Checker quy trình GD 9999)

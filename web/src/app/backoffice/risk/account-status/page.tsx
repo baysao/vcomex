@@ -26,7 +26,7 @@ const mockAccountRiskList: AccountRiskItem[] = [
     required_margin: 400000000,
     af_ratio: 125.00,
     status: 'SAFE',
-    updated_at: new Date().toISOString(),
+    updated_at: '2026-09-28T10:50:00.000Z',
   },
   {
     id: 'ars-002',
@@ -38,7 +38,7 @@ const mockAccountRiskList: AccountRiskItem[] = [
     required_margin: 220000000,
     af_ratio: 90.91,
     status: 'WARNING',
-    updated_at: new Date().toISOString(),
+    updated_at: '2026-09-28T10:50:00.000Z',
   },
   {
     id: 'ars-003',
@@ -50,7 +50,7 @@ const mockAccountRiskList: AccountRiskItem[] = [
     required_margin: 130000000,
     af_ratio: 76.92,
     status: 'CALL_MARGIN',
-    updated_at: new Date().toISOString(),
+    updated_at: '2026-09-28T10:50:00.000Z',
   },
   {
     id: 'ars-004',
@@ -62,7 +62,7 @@ const mockAccountRiskList: AccountRiskItem[] = [
     required_margin: 85000000,
     af_ratio: 58.82,
     status: 'FORCE_CLOSE',
-    updated_at: new Date().toISOString(),
+    updated_at: '2026-09-28T10:50:00.000Z',
   },
 ];
 
@@ -113,6 +113,11 @@ export default function AccountStatusPage() {
     <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
         <div>
+          <div className="bo-crumb">
+            <span>Quản trị rủi ro</span>
+            <span>/</span>
+            <span className="bo-sub-sm">Danh Sách Trạng Thái Tài Khoản</span>
+          </div>
           <h1 style={{ fontSize: 24, fontWeight: 700, color: 'var(--text-on-dark, #ffffff)', letterSpacing: '-0.3px' }}>Trạng Thái Rủi Ro Tài Khoản</h1>
           <p style={{ fontSize: 14, color: 'var(--text-muted, #707a8a)' }}>
             Theo dõi thời gian thực tỷ lệ AF (Tài sản thực có / Ký quỹ duy trì) theo quy định HDSD Section 2.8

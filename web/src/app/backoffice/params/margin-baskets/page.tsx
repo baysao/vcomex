@@ -65,7 +65,12 @@ export default function MarginBasketsPage() {
     <div style={{ padding: 24, background: '#0b0e11', color: '#eaecef', minHeight: '100vh', fontFamily: "'Inter', sans-serif" }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
         <div>
-          <h1 style={{ fontSize: 20, fontWeight: 700, color: '#fcd535', margin: 0 }}>📊 HDSD 2.2.9 - Rổ Hệ Số Ký Quỹ (Margin Ratio Baskets)</h1>
+          <div className="bo-crumb">
+            <span>Tham số hệ thống</span>
+            <span>/</span>
+            <span className="bo-sub-sm">Rổ Hệ Số Ký Quỹ (2.2.9)</span>
+          </div>
+          <h1 style={{ fontSize: 20, fontWeight: 700, color: 'var(--text-on-dark, #ffffff)', margin: 0 }}>📊 HDSD 2.2.9 - Rổ Hệ Số Ký Quỹ (Margin Ratio Baskets)</h1>
           <p style={{ fontSize: 13, color: '#848e9c', margin: '4px 0 0' }}>Thiết lập và phân loại các Rổ ký quỹ áp dụng cho từng loại hình tài khoản giao dịch</p>
         </div>
         <button onClick={() => setShowAddModal(true)} style={{

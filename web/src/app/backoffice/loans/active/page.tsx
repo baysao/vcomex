@@ -71,6 +71,7 @@ export default function ActiveLoansPage() {
     <LoanScreen
       title="💳 Khoản Vay Đang Chạy"
       subtitle="Dư nợ gốc, lãi tích lũy, tổng phải trả, thang quá hạn và thao tác thu hồi"
+      crumbCurrent="Khoản Vay Đang Chạy"
       actions={<button onClick={() => void load()} style={BTN.ghost}>⟳ Tải lại</button>}
     >
       {error && <Alert kind="error">{error}</Alert>}

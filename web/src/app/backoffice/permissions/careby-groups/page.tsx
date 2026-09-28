@@ -62,6 +62,11 @@ export default function CarebyGroupsPage() {
       {/* Header */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <div>
+          <div className="bo-crumb">
+            <span>Phân quyền</span>
+            <span>/</span>
+            <span className="bo-sub-sm">Nhóm Careby</span>
+          </div>
           <h2 style={{ margin: 0, fontSize: 18, color: '#fcd535' }}>Quản Lý Nhóm Khách Hàng Careby</h2>
           <p style={{ margin: '4px 0 0', fontSize: 12, color: '#848e9c' }}>
             Phân nhóm môi giới / giao dịch viên quản lý danh mục tài khoản khách hàng (HDSD Section 2.9.2)

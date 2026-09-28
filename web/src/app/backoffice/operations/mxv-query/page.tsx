@@ -66,6 +66,11 @@ export default function MXVQueryPage() {
   return (
     <div>
       <div style={{ marginBottom: 20 }}>
+        <div className="bo-crumb">
+          <span>Quản lý vận hành</span>
+          <span>/</span>
+          <span className="bo-sub-sm">Truy Vấn Thông Tin MXV</span>
+        </div>
         <h1 style={{ margin: 0, fontSize: 20, fontWeight: 700 }}>TRUY VẤN THÔNG TIN MXV - 13 DANH MỤC BÁO CÁO (HDSD 2.6.5)</h1>
         <p style={{ margin: '4px 0 0', fontSize: 13, color: 'var(--text-secondary, #848e9c)' }}>
           Gửi yêu cầu gRPC/REST trực tiếp đến Sở Giao dịch Hàng hóa Việt Nam (MXV) để truy xuất 13 catalog dữ liệu chuẩn kiêm toán

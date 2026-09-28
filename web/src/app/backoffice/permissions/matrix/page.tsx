@@ -92,6 +92,11 @@ export default function PermissionMatrixPage() {
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
       {/* Header */}
       <div>
+        <div className="bo-crumb">
+          <span>Phân quyền</span>
+          <span>/</span>
+          <span className="bo-sub-sm">Tra Cứu Phân Quyền</span>
+        </div>
         <h2 style={{ margin: 0, fontSize: 18, color: '#fcd535' }}>Tra Cứu Phân Quyền (Permission Matrix)</h2>
         <p style={{ margin: '4px 0 0', fontSize: 12, color: '#848e9c' }}>
           Tra cứu ma trận quyền hiệu lực của Người sử dụng hoặc Nhóm quyền chức năng (HDSD Section 2.9.4)

@@ -85,6 +85,11 @@ export default function UserManagementPage() {
       {/* Header */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <div>
+          <div className="bo-crumb">
+            <span>Phân quyền</span>
+            <span>/</span>
+            <span className="bo-sub-sm">Quản Lý Người Sử Dụng</span>
+          </div>
           <h2 style={{ margin: 0, fontSize: 18, color: '#fcd535' }}>Quản Lý Người Sử Dụng (Users)</h2>
           <p style={{ margin: '4px 0 0', fontSize: 12, color: '#848e9c' }}>
             Quản lý tài khoản đăng nhập, gán vai trò RBAC, nhóm quyền chức năng và nhóm Careby (HDSD Section 2.9.3)

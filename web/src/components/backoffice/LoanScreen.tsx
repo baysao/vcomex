@@ -29,6 +29,9 @@ export function LoanScreen(props: {
   subtitle: string;
   actions?: React.ReactNode;
   children: React.ReactNode;
+  /** Breadcrumb: nhóm cha + trang hiện tại (Phase 09 sweep — mọi trang phải có crumb). */
+  crumbParent?: string;
+  crumbCurrent?: string;
 }) {
   return (
     <div
@@ -50,7 +53,12 @@ export function LoanScreen(props: {
         }}
       >
         <div>
-          <h1 style={{ fontSize: 20, fontWeight: 700, color: ACCENT, margin: 0 }}>{props.title}</h1>
+          <div className="bo-crumb">
+            <span>{props.crumbParent ?? 'Vay ký quỹ'}</span>
+            <span>/</span>
+            <span className="bo-sub-sm">{props.crumbCurrent ?? props.title}</span>
+          </div>
+          <h1 style={{ fontSize: 20, fontWeight: 700, color: TEXT, margin: 0 }}>{props.title}</h1>
           <p style={{ fontSize: 13, color: MUTED, margin: '4px 0 0' }}>{props.subtitle}</p>
         </div>
         {props.actions}

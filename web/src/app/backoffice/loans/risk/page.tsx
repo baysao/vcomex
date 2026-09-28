@@ -70,6 +70,7 @@ export default function LoanRiskPage() {
   return (
     <LoanScreen
       title="📉 Rủi Ro Tín Dụng Vay Ký Quỹ"
+      crumbCurrent="Rủi Ro Tín Dụng Vay Ký Quỹ"
       subtitle={
         exposure
           ? `Tính đến ${exposure.as_of} — dữ liệu tức thời, chưa gồm lãi tích lũy chưa chạy`

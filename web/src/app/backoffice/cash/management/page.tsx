@@ -49,6 +49,11 @@ export default function MoneyManagementPage() {
       {/* Top Navigation & Action Buttons */}
       <div className="bo-header-row bordered">
         <div>
+          <div className="bo-crumb">
+            <span>Quản trị tiền</span>
+            <span>/</span>
+            <span className="bo-sub-sm">Thông tin quản trị tiền</span>
+          </div>
           <h1 className="bo-title">Quản Trị Tiền & Ký Quỹ Tài Khoản</h1>
           <p className="bo-micro">
             Theo dõi số dư TVKD, số dư ký quỹ Sở MXV và thực hiện các giao dịch tiền (HDSD 2.4)
@@ -84,27 +89,27 @@ export default function MoneyManagementPage() {
 
       {/* Quick Search & Summary Cards */}
       <div className="bo-grid4">
-        <div className="bo-card">
-          <span className="bo-sub-sm">Tổng Số Dư Khả Dùng TVKD</span>
-          <span className="bo-h4">
+        <div className="bo-card bo-stack-xs">
+          <div className="bo-sub-sm">Tổng Số Dư Khả Dùng TVKD</div>
+          <div className="bo-h4 tabular-nums" style={{ fontFamily: 'var(--font-mono)' }}>
             650,000,000 VND
-          </span>
+          </div>
         </div>
-        <div className="bo-card">
-          <span className="bo-sub-sm">Tổng Ký Quỹ MXV</span>
-          <span className="bo-h4">
+        <div className="bo-card bo-stack-xs">
+          <div className="bo-sub-sm">Tổng Ký Quỹ MXV</div>
+          <div className="bo-h4 tabular-nums" style={{ fontFamily: 'var(--font-mono)' }}>
             1,500,000,000 VND
-          </span>
+          </div>
         </div>
-        <div className="bo-card">
-          <span className="bo-sub-sm">Tiền Chờ Nộp / Chờ Rút</span>
-          <span className="bo-h4">
+        <div className="bo-card bo-stack-xs">
+          <div className="bo-sub-sm">Tiền Chờ Nộp / Chờ Rút</div>
+          <div className="bo-h4 tabular-nums" style={{ fontFamily: 'var(--font-mono)' }}>
             100M / 50M VND
-          </span>
+          </div>
         </div>
-        <div className="bo-card">
-          <span className="bo-sub-sm">Tự Động Cân Bằng Hằng Ngày</span>
-          <span className="bo-sub-sm">EOD Auto-Reconcile: ON</span>
+        <div className="bo-card bo-stack-xs">
+          <div className="bo-sub-sm">Tự Động Cân Bằng Hằng Ngày</div>
+          <div className="bo-sub-sm">EOD Auto-Reconcile: ON</div>
         </div>
       </div>
 

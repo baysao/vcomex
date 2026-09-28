@@ -54,6 +54,11 @@ export default function Reconciliation3TabPage() {
   return (
     <div>
       <div style={{ marginBottom: 20 }}>
+        <div className="bo-crumb">
+          <span>Quản lý vận hành</span>
+          <span>/</span>
+          <span className="bo-sub-sm">Đối Chiếu Số Dư Tiền, Vị Thế, Lệnh</span>
+        </div>
         <h1 style={{ margin: 0, fontSize: 20, fontWeight: 700 }}>ĐỐI CHIẾU 3-TAB EOD (TIỀN / HỢP ĐỒNG / LỆNH) (HDSD 2.6.6)</h1>
         <p style={{ margin: '4px 0 0', fontSize: 13, color: 'var(--text-secondary, #848e9c)' }}>
           Đối chiếu tự động giữa dữ liệu SACT và Sở Giao dịch Hàng hóa Việt Nam (MXV). Cảnh báo tức thì sai lệch &quot;Không cân&quot;

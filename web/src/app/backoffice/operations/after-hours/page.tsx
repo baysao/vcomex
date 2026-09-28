@@ -67,6 +67,11 @@ export default function AfterHoursOrdersPage() {
   return (
     <div>
       <div style={{ marginBottom: 20 }}>
+        <div className="bo-crumb">
+          <span>Quản lý vận hành</span>
+          <span>/</span>
+          <span className="bo-sub-sm">Xử Lý Lệnh Sau Giờ Giao Dịch</span>
+        </div>
         <h1 style={{ margin: 0, fontSize: 20, fontWeight: 700 }}>XỬ LÝ LỆNH SAU GIỜ GIAO DỊCH (HDSD 2.6.3)</h1>
         <p style={{ margin: '4px 0 0', fontSize: 13, color: 'var(--text-secondary, #848e9c)' }}>
           Tiếp nhận và xếp hàng chờ (Queue) các lệnh đặt sau giờ giao dịch chính thức để đẩy vào phiên GD tiếp theo

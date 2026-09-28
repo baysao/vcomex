@@ -61,6 +61,11 @@ export default function TemplatesPage() {
   return (
     <div>
       <div style={{ marginBottom: 20 }}>
+        <div className="bo-crumb">
+          <span>Quản trị hệ thống</span>
+          <span>/</span>
+          <span className="bo-sub-sm">Mẫu SMS / Email</span>
+        </div>
         <h1 style={{ margin: 0, fontSize: 20, fontWeight: 700 }}>QUẢN LÝ MẪU THÔNG BÁO SMS / EMAIL (HDSD 2.7.3)</h1>
         <p style={{ margin: '4px 0 0', fontSize: 13, color: 'var(--text-secondary, #848e9c)' }}>
           Cấu hình mẫu tin SMS/Email tự động, kiểm tra xem trước (Preview) và gửi thử nghiệm đến số điện thoại/email thực tế

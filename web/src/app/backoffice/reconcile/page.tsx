@@ -70,6 +70,11 @@ export default function ReconcilePage() {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      <div className="bo-crumb">
+        <span>Quản lý vận hành</span>
+        <span>/</span>
+        <span className="bo-sub-sm">Đối Chiếu EOD 13 Danh Mục</span>
+      </div>
       {/* Action Bar */}
       <div style={{ display: 'flex', gap: 8 }}>
         <button onClick={runReconciliation} disabled={processing} style={{

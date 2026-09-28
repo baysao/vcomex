@@ -73,6 +73,11 @@ export default function MXVRequestsPage() {
   return (
     <div>
       <div style={{ marginBottom: 20 }}>
+        <div className="bo-crumb">
+          <span>Quản lý vận hành</span>
+          <span>/</span>
+          <span className="bo-sub-sm">Tra Cứu Yêu Cầu Gửi MXV</span>
+        </div>
         <h1 style={{ margin: 0, fontSize: 20, fontWeight: 700 }}>TRA CỨU YÊU CẦU GỬI SỞ MXV (HDSD 2.6.7)</h1>
         <p style={{ margin: '4px 0 0', fontSize: 13, color: 'var(--text-secondary, #848e9c)' }}>
           Tra cứu toàn bộ lịch sử các yêu cầu nộp/rút tiền và giao dịch điều chỉnh gửi sang Sở MXV kèm lý do từ chối (nếu có)
