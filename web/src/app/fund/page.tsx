@@ -133,8 +133,22 @@ export default function FundManagementPage() {
     }
   };
 
+  const tabStyle = (active: boolean): React.CSSProperties => ({
+    padding: '12px 16px', display: 'flex', alignItems: 'center', gap: 8,
+    border: 'none', borderBottom: active
+      ? '2px solid var(--primary, #fcd535)'
+      : '2px solid transparent',
+    background: active ? 'var(--surface-card-dark, #1e2329)' : 'transparent',
+    color: active ? 'var(--primary, #fcd535)' : 'var(--text-muted, #707a8a)',
+    fontSize: 12, fontWeight: 700, cursor: 'pointer',
+  });
+
   return (
-    <div className="min-h-screen bg-[#0b0e11] text-white flex flex-col font-sans">
+    <div style={{
+      minHeight: '100vh', background: 'var(--canvas-dark, #0b0e11)',
+      color: 'var(--text-on-dark, #ffffff)', display: 'flex', flexDirection: 'column',
+      fontFamily: 'var(--font-text)',
+    }}>
       {/* Header */}
       <AccountHeader
         account={account}
@@ -144,14 +158,17 @@ export default function FundManagementPage() {
       />
 
       {/* Main Container */}
-      <main className="flex-1 p-6 max-w-7xl w-full mx-auto space-y-6">
+      <main style={{ flex: 1, padding: 24, paddingBottom: 76, maxWidth: 1280, width: '100%', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 24 }}>
         {/* Title */}
-        <div className="flex items-center justify-between border-b border-[#2b3139] pb-4">
-          <div className="flex items-center space-x-3">
-            <Wallet className="w-7 h-7 text-[#fcd535]" />
+        <div style={{
+          display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+          borderBottom: '1px solid var(--hairline-on-dark, #2b3139)', paddingBottom: 16,
+        }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+            <Wallet style={{ width: 28, height: 28, color: 'var(--primary, #fcd535)' }} />
             <div>
-              <h1 className="text-xl font-bold text-white">Quản Lý Giao Dịch Tiền (Fund Operations)</h1>
-              <p className="text-xs text-[#707a8a]">
+              <h1 style={{ fontSize: 20, fontWeight: 700, color: 'var(--text-on-dark, #ffffff)' }}>Quản Lý Giao Dịch Tiền (Fund Operations)</h1>
+              <p style={{ fontSize: 12, color: 'var(--text-muted, #707a8a)' }}>
                 Nộp / Rút tiền MXV, Chuyển tiền ra Ngân hàng liên kết &amp; Chuyển tiền nội bộ tiểu khoản
               </p>
             </div>
@@ -159,56 +176,24 @@ export default function FundManagementPage() {
         </div>
 
         {/* Tab Navigation */}
-        <div className="flex border-b border-[#2b3139] space-x-2 text-xs font-bold">
-          <button
-            type="button"
-            onClick={() => setActiveTab('MXV')}
-            className={`px-4 py-3 flex items-center space-x-2 border-b-2 transition-colors ${
-              activeTab === 'MXV'
-                ? 'border-[#fcd535] text-[#fcd535] bg-[#1e2329]'
-                : 'border-transparent text-[#707a8a] hover:text-white'
-            }`}
-          >
-            <ArrowDownUp className="w-4 h-4" />
+        <div style={{ display: 'flex', borderBottom: '1px solid var(--hairline-on-dark, #2b3139)', gap: 8, fontSize: 12, fontWeight: 700 }}>
+          <button type="button" onClick={() => setActiveTab('MXV')} style={tabStyle(activeTab === 'MXV')}>
+            <ArrowDownUp style={{ width: 16, height: 16 }} />
             <span>1. Nộp / Rút Tiền MXV</span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => setActiveTab('BANK')}
-            className={`px-4 py-3 flex items-center space-x-2 border-b-2 transition-colors ${
-              activeTab === 'BANK'
-                ? 'border-[#fcd535] text-[#fcd535] bg-[#1e2329]'
-                : 'border-transparent text-[#707a8a] hover:text-white'
-            }`}
-          >
-            <Building2 className="w-4 h-4" />
+          <button type="button" onClick={() => setActiveTab('BANK')} style={tabStyle(activeTab === 'BANK')}>
+            <Building2 style={{ width: 16, height: 16 }} />
             <span>2. Chuyển Tiền Ra Ngân Hàng</span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => setActiveTab('INTERNAL')}
-            className={`px-4 py-3 flex items-center space-x-2 border-b-2 transition-colors ${
-              activeTab === 'INTERNAL'
-                ? 'border-[#fcd535] text-[#fcd535] bg-[#1e2329]'
-                : 'border-transparent text-[#707a8a] hover:text-white'
-            }`}
-          >
-            <RefreshCw className="w-4 h-4" />
+          <button type="button" onClick={() => setActiveTab('INTERNAL')} style={tabStyle(activeTab === 'INTERNAL')}>
+            <RefreshCw style={{ width: 16, height: 16 }} />
             <span>3. Chuyển Tiền Nội Bộ</span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => setActiveTab('HISTORY')}
-            className={`px-4 py-3 flex items-center space-x-2 border-b-2 transition-colors ${
-              activeTab === 'HISTORY'
-                ? 'border-[#fcd535] text-[#fcd535] bg-[#1e2329]'
-                : 'border-transparent text-[#707a8a] hover:text-white'
-            }`}
-          >
-            <History className="w-4 h-4" />
+          <button type="button" onClick={() => setActiveTab('HISTORY')} style={tabStyle(activeTab === 'HISTORY')}>
+            <History style={{ width: 16, height: 16 }} />
             <span>4. Nhật Ký Giao Dịch</span>
           </button>
         </div>

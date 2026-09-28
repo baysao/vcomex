@@ -44,48 +44,65 @@ export default function DeviceManagement() {
   };
 
   return (
-    <div className="p-5 bg-[#1e2329] border border-[#2b3139] rounded-lg text-white">
-      <div className="flex items-center space-x-3 mb-4 text-[#fcd535] border-b border-[#2b3139] pb-3">
-        <Laptop className="w-6 h-6" />
-        <h3 className="text-sm font-bold text-white">Danh Sách Thiết Bị Đã Xác Minh (Verified Devices)</h3>
+    <div style={{
+      padding: 20, background: 'var(--surface-card-dark, #1e2329)',
+      border: '1px solid var(--hairline-on-dark, #2b3139)',
+      borderRadius: 'var(--radius-lg, 8px)', color: 'var(--text-on-dark, #ffffff)',
+    }}>
+      <div style={{
+        display: 'flex', alignItems: 'center', gap: 12, marginBottom: 16,
+        color: 'var(--primary, #fcd535)',
+        borderBottom: '1px solid var(--hairline-on-dark, #2b3139)', paddingBottom: 12,
+      }}>
+        <Laptop style={{ width: 24, height: 24 }} />
+        <h3 style={{ fontSize: 14, fontWeight: 700, color: 'var(--text-on-dark, #ffffff)' }}>Danh Sách Thiết Bị Đã Xác Minh (Verified Devices)</h3>
       </div>
 
-      <p className="text-xs text-[#929aa5] mb-5 leading-relaxed">
+      <p style={{ fontSize: 12, color: 'var(--text-muted-strong, #929aa5)', marginBottom: 20, lineHeight: 1.6 }}>
         Các trình duyệt và thiết bị dưới đây đã được tin tưởng xác minh. Thu hồi thiết bị sẽ yêu cầu mã OTP khi đăng nhập lại.
       </p>
 
-      <div className="space-y-3 text-xs">
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 12, fontSize: 12 }}>
         {devices.map((device) => (
           <div
             key={device.deviceId}
-            className={`p-4 border rounded flex items-center justify-between ${
-              device.isCurrentDevice
-                ? 'border-[#0ecb81] bg-[rgba(14,203,129,0.05)]'
-                : 'border-[#2b3139] bg-[#0b0e11]'
-            }`}
+            style={{
+              padding: 16, borderRadius: 'var(--radius-md, 6px)',
+              display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+              border: device.isCurrentDevice
+                ? '1px solid var(--trading-up, #0ecb81)'
+                : '1px solid var(--hairline-on-dark, #2b3139)',
+              background: device.isCurrentDevice
+                ? 'var(--trading-up-bg, rgba(14,203,129,0.12))'
+                : 'var(--canvas-dark, #0b0e11)',
+            }}
           >
-            <div className="flex items-start space-x-3">
+            <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12 }}>
               {device.deviceName.includes('iPhone') ? (
-                <Smartphone className="w-6 h-6 text-[#2dbdb6] flex-shrink-0 mt-0.5" />
+                <Smartphone style={{ width: 24, height: 24, color: 'var(--color-floor, #2dbdb6)', flexShrink: 0, marginTop: 2 }} />
               ) : (
-                <Laptop className="w-6 h-6 text-[#fcd535] flex-shrink-0 mt-0.5" />
+                <Laptop style={{ width: 24, height: 24, color: 'var(--primary, #fcd535)', flexShrink: 0, marginTop: 2 }} />
               )}
 
               <div>
-                <div className="flex items-center space-x-2">
-                  <span className="font-bold text-white text-sm">{device.deviceName}</span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <span style={{ fontWeight: 700, color: 'var(--text-on-dark, #ffffff)', fontSize: 14 }}>{device.deviceName}</span>
                   {device.isCurrentDevice && (
-                    <span className="bg-[#0ecb81] text-[#181a20] font-bold text-[10px] px-2 py-0.5 rounded">
+                    <span style={{
+                      background: 'var(--trading-up, #0ecb81)', color: 'var(--on-primary, #181a20)',
+                      fontWeight: 700, fontSize: 10, padding: '2px 8px',
+                      borderRadius: 'var(--radius-sm, 4px)',
+                    }}>
                       Thiết bị hiện tại
                     </span>
                   )}
                 </div>
-                <div className="text-[#929aa5] mt-1 space-y-0.5">
-                  <div className="flex items-center space-x-3">
-                    <span className="flex items-center"><Globe className="w-3.5 h-3.5 mr-1" /> IP: {device.ipAddress}</span>
-                    <span className="flex items-center"><MapPin className="w-3.5 h-3.5 mr-1" /> {device.location}</span>
+                <div style={{ color: 'var(--text-muted-strong, #929aa5)', marginTop: 4, display: 'flex', flexDirection: 'column', gap: 2 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                    <span style={{ display: 'flex', alignItems: 'center' }}><Globe style={{ width: 14, height: 14, marginRight: 4 }} /> IP: {device.ipAddress}</span>
+                    <span style={{ display: 'flex', alignItems: 'center' }}><MapPin style={{ width: 14, height: 14, marginRight: 4 }} /> {device.location}</span>
                   </div>
-                  <div>Lần đăng nhập cuối: <span className="tabular-nums text-[#eaecef]">{device.lastLoginTime}</span></div>
+                  <div>Lần đăng nhập cuối: <span className="tabular-nums" style={{ color: 'var(--text-body, #eaecef)' }}>{device.lastLoginTime}</span></div>
                 </div>
               </div>
             </div>
@@ -93,10 +110,13 @@ export default function DeviceManagement() {
             {!device.isCurrentDevice && (
               <button
                 onClick={() => handleRevoke(device.deviceId)}
-                className="p-2 text-[#f6465d] hover:bg-[rgba(246,70,93,0.15)] rounded transition-colors"
+                style={{
+                  padding: 8, color: 'var(--trading-down, #f6465d)',
+                  background: 'transparent', borderRadius: 'var(--radius-sm, 4px)',
+                }}
                 title="Xóa / Thu hồi thiết bị"
               >
-                <Trash2 className="w-4 h-4" />
+                <Trash2 style={{ width: 16, height: 16 }} />
               </button>
             )}
           </div>

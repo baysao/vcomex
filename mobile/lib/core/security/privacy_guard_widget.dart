@@ -69,7 +69,7 @@ class _PrivacyOverlay extends StatelessWidget {
               Icon(Icons.trending_up, size: 48, color: AppColors.primaryYellow),
               SizedBox(height: 12),
               Text(
-                'FCom Mobile',
+                'SACT Mobile',
                 style: TextStyle(
                   color: AppColors.textMuted,
                   fontSize: 14,

@@ -2,6 +2,8 @@
 
 import React, { useState } from 'react';
 
+const thStyle: React.CSSProperties = { padding: 12 };
+
 export default function RealtimeMatchingPage() {
   const [isStreaming, setIsStreaming] = useState(true);
 
@@ -31,64 +33,83 @@ export default function RealtimeMatchingPage() {
   ];
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between">
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
         <div>
-          <h1 className="text-xl font-bold text-white tracking-tight">Khớp Lệnh Real-time (Matching Stream)</h1>
-          <p className="text-xs text-slate-400 mt-1">HDSD Section 2.5.5 - Theo dõi luồng khớp lệnh trực tiếp từ MXV Engine</p>
+          <h1 style={{ fontSize: 20, fontWeight: 700, color: 'var(--text-on-dark, #ffffff)', letterSpacing: '-0.3px' }}>Khớp Lệnh Real-time (Matching Stream)</h1>
+          <p style={{ fontSize: 12, color: 'var(--text-muted, #707a8a)', marginTop: 4 }}>HDSD Section 2.5.5 - Theo dõi luồng khớp lệnh trực tiếp từ MXV Engine</p>
         </div>
-        <div className="flex items-center space-x-3">
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
           <button
             onClick={() => setIsStreaming(!isStreaming)}
-            className={`px-3 py-1.5 rounded text-xs font-medium border transition-colors ${
-              isStreaming
-                ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30'
-                : 'bg-slate-800 text-slate-400 border-slate-700'
-            }`}
+            style={{
+              padding: '6px 12px', borderRadius: 'var(--radius-md, 6px)',
+              fontSize: 12, fontWeight: 500,
+              background: isStreaming
+                ? 'var(--trading-up-bg, rgba(14,203,129,0.12))'
+                : 'var(--surface-elevated-dark, #2b3139)',
+              color: isStreaming
+                ? 'var(--trading-up, #0ecb81)'
+                : 'var(--text-muted, #707a8a)',
+              border: isStreaming
+                ? '1px solid rgba(14,203,129,0.3)'
+                : '1px solid var(--hairline-on-dark, #2b3139)',
+            }}
           >
             {isStreaming ? '● WebSocket Active' : '○ Stream Paused'}
           </button>
         </div>
       </div>
 
-      <div className="bg-slate-900 border border-slate-800 rounded-lg overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs text-slate-300">
-            <thead className="bg-slate-800/80 text-slate-400 font-semibold uppercase tracking-wider border-b border-slate-700/50">
+      <div style={{
+        background: 'var(--surface-card-dark, #1e2329)',
+        border: '1px solid var(--hairline-on-dark, #2b3139)',
+        borderRadius: 'var(--radius-lg, 8px)', overflow: 'hidden',
+      }}>
+        <div style={{ overflowX: 'auto' }}>
+          <table style={{ width: '100%', textAlign: 'left', fontSize: 12, color: 'var(--text-body, #eaecef)', borderCollapse: 'collapse' }}>
+            <thead style={{
+              background: 'var(--surface-elevated-dark, #2b3139)',
+              color: 'var(--text-muted-strong, #929aa5)', fontWeight: 600,
+              textTransform: 'uppercase', letterSpacing: '0.5px',
+              borderBottom: '1px solid var(--hairline-on-dark, #2b3139)',
+            }}>
               <tr>
-                <th className="p-3">Mã Khớp (Match ID)</th>
-                <th className="p-3">Thời Gian</th>
-                <th className="p-3">Mã Lệnh</th>
-                <th className="p-3">Tiểu Khoản</th>
-                <th className="p-3">Mã CK</th>
-                <th className="p-3">Chiều</th>
-                <th className="p-3 text-right">Khối Lượng</th>
-                <th className="p-3 text-right">Giá Khớp</th>
-                <th className="p-3 text-right">Phí Khớp</th>
+                <th style={thStyle}>Mã Khớp (Match ID)</th>
+                <th style={thStyle}>Thời Gian</th>
+                <th style={thStyle}>Mã Lệnh</th>
+                <th style={thStyle}>Tiểu Khoản</th>
+                <th style={thStyle}>Mã CK</th>
+                <th style={thStyle}>Chiều</th>
+                <th style={{ ...thStyle, textAlign: 'right' }}>Khối Lượng</th>
+                <th style={{ ...thStyle, textAlign: 'right' }}>Giá Khớp</th>
+                <th style={{ ...thStyle, textAlign: 'right' }}>Phí Khớp</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-800/60 font-mono">
+            <tbody style={{ fontFamily: 'var(--font-mono)' }}>
               {matches.map((m) => (
-                <tr key={m.match_id} className="hover:bg-slate-800/40 transition-colors">
-                  <td className="p-3 font-medium text-amber-400">{m.match_id}</td>
-                  <td className="p-3 text-slate-400">{m.matched_at}</td>
-                  <td className="p-3 text-slate-300">{m.order_id}</td>
-                  <td className="p-3">{m.sub_account_no}</td>
-                  <td className="p-3 font-semibold text-white">{m.contract_code}</td>
-                  <td className="p-3">
-                    <span
-                      className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                        m.side === 'BUY'
-                          ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
-                          : 'bg-rose-500/20 text-rose-400 border border-rose-500/30'
-                      }`}
-                    >
+                <tr key={m.match_id} style={{ borderTop: '1px solid var(--hairline-on-dark, #2b3139)' }}>
+                  <td style={{ ...thStyle, fontWeight: 500, color: 'var(--primary, #fcd535)' }}>{m.match_id}</td>
+                  <td className="tabular-nums" style={{ ...thStyle, color: 'var(--text-muted, #707a8a)' }}>{m.matched_at}</td>
+                  <td style={{ ...thStyle, color: 'var(--text-body, #eaecef)' }}>{m.order_id}</td>
+                  <td style={thStyle}>{m.sub_account_no}</td>
+                  <td style={{ ...thStyle, fontWeight: 600, color: 'var(--text-on-dark, #ffffff)' }}>{m.contract_code}</td>
+                  <td style={thStyle}>
+                    <span style={{
+                      display: 'inline-block', padding: '2px 8px', borderRadius: 'var(--radius-sm, 4px)',
+                      fontSize: 10, fontWeight: 700,
+                      background: m.side === 'BUY'
+                        ? 'var(--trading-up-bg, rgba(14,203,129,0.12))'
+                        : 'var(--trading-down-bg, rgba(246,70,93,0.12))',
+                      color: m.side === 'BUY' ? 'var(--trading-up, #0ecb81)' : 'var(--trading-down, #f6465d)',
+                      border: m.side === 'BUY' ? '1px solid rgba(14,203,129,0.3)' : '1px solid rgba(246,70,93,0.3)',
+                    }}>
                       {m.side}
                     </span>
                   </td>
-                  <td className="p-3 text-right tabular-nums font-semibold text-white">{m.quantity}</td>
-                  <td className="p-3 text-right tabular-nums text-emerald-400">{m.price.toFixed(2)}</td>
-                  <td className="p-3 text-right tabular-nums text-slate-400">{m.fee.toLocaleString()} VND</td>
+                  <td className="tabular-nums" style={{ ...thStyle, textAlign: 'right', fontWeight: 600, color: 'var(--text-on-dark, #ffffff)' }}>{m.quantity}</td>
+                  <td className="tabular-nums" style={{ ...thStyle, textAlign: 'right', color: 'var(--trading-up, #0ecb81)' }}>{m.price.toFixed(2)}</td>
+                  <td className="tabular-nums" style={{ ...thStyle, textAlign: 'right', color: 'var(--text-muted, #707a8a)' }}>{m.fee.toLocaleString('vi-VN')} VND</td>
                 </tr>
               ))}
             </tbody>

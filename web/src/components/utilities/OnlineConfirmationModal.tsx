@@ -20,6 +20,26 @@ interface OnlineConfirmationModalProps {
   onConfirmAll: (pin: string, otp: string) => void;
 }
 
+const cardStyle: React.CSSProperties = {
+  background: 'var(--surface-card-dark, #1e2329)',
+  border: '1px solid var(--hairline-on-dark, #2b3139)',
+  borderRadius: 'var(--radius-lg, 8px)', padding: 20,
+  color: 'var(--text-on-dark, #ffffff)',
+  display: 'flex', flexDirection: 'column', gap: 16,
+};
+
+const tdStyle: React.CSSProperties = { padding: 10 };
+
+const pinInput: React.CSSProperties = {
+  width: '100%', padding: '8px 12px', fontSize: 16,
+  color: 'var(--text-on-dark, #ffffff)',
+  background: 'var(--surface-elevated-dark, #2b3139)',
+  border: '1px solid var(--hairline-on-dark, #2b3139)',
+  borderRadius: 'var(--radius-md, 6px)',
+  fontFamily: 'var(--font-mono)', textAlign: 'center',
+  letterSpacing: 4, fontWeight: 700,
+};
+
 export default function OnlineConfirmationModal({
   unconfirmedOrders,
   onConfirmAll,
@@ -62,81 +82,104 @@ export default function OnlineConfirmationModal({
   };
 
   return (
-    <div className="bg-[#1e2329] border border-[#2b3139] rounded-lg p-5 text-white shadow-xl space-y-4">
-      <div className="flex items-center justify-between border-b border-[#2b3139] pb-3">
-        <div className="flex items-center space-x-2">
-          <FileCheck className="w-5 h-5 text-[#fcd535]" />
-          <h2 className="text-sm font-bold text-white uppercase tracking-wider">
+    <div style={cardStyle}>
+      <div style={{
+        display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+        borderBottom: '1px solid var(--hairline-on-dark, #2b3139)', paddingBottom: 12,
+      }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <FileCheck style={{ width: 20, height: 20, color: 'var(--primary, #fcd535)' }} />
+          <h2 style={{ fontSize: 14, fontWeight: 700, color: 'var(--text-on-dark, #ffffff)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
             Xác Nhận Lệnh Online / Ký Số Phiếu Giao Dịch (HDSD 3.4.1)
           </h2>
         </div>
-        <span className="text-xs text-[#707a8a]">
-          Cần xác nhận: <strong className="text-[#fcd535]">{orders.length}</strong> phiếu
+        <span style={{ fontSize: 12, color: 'var(--text-muted, #707a8a)' }}>
+          Cần xác nhận: <strong className="tabular-nums" style={{ color: 'var(--primary, #fcd535)' }}>{orders.length}</strong> phiếu
         </span>
       </div>
 
       {successMsg && (
-        <div className="p-3 bg-[rgba(14,203,129,0.1)] border border-[#0ecb81] rounded text-[#0ecb81] text-xs flex items-center space-x-2">
-          <CheckCircle2 className="w-4 h-4 flex-shrink-0" />
+        <div style={{
+          padding: 12, background: 'var(--trading-up-bg, rgba(14,203,129,0.12))',
+          border: '1px solid var(--trading-up, #0ecb81)',
+          borderRadius: 'var(--radius-md, 6px)',
+          color: 'var(--trading-up, #0ecb81)', fontSize: 12,
+          display: 'flex', alignItems: 'center', gap: 8,
+        }}>
+          <CheckCircle2 style={{ width: 16, height: 16, flexShrink: 0 }} />
           <span>{successMsg}</span>
         </div>
       )}
 
       {errorMsg && (
-        <div className="p-3 bg-[rgba(246,70,93,0.1)] border border-[#f6465d] rounded text-[#f6465d] text-xs flex items-center space-x-2">
-          <AlertCircle className="w-4 h-4 flex-shrink-0" />
+        <div style={{
+          padding: 12, background: 'var(--trading-down-bg, rgba(246,70,93,0.12))',
+          border: '1px solid var(--trading-down, #f6465d)',
+          borderRadius: 'var(--radius-md, 6px)',
+          color: 'var(--trading-down, #f6465d)', fontSize: 12,
+          display: 'flex', alignItems: 'center', gap: 8,
+        }}>
+          <AlertCircle style={{ width: 16, height: 16, flexShrink: 0 }} />
           <span>{errorMsg}</span>
         </div>
       )}
 
       {/* Orders Table */}
-      <div className="overflow-x-auto">
-        <table className="w-full text-left text-xs border-collapse">
+      <div style={{ overflowX: 'auto' }}>
+        <table style={{ width: '100%', textAlign: 'left', fontSize: 12, borderCollapse: 'collapse' }}>
           <thead>
-            <tr className="bg-[#0b0e11] text-[#707a8a] border-b border-[#2b3139]">
-              <th className="p-2.5">MÃ LỆNH</th>
-              <th className="p-2.5">THỜI GIAN ĐẶT</th>
-              <th className="p-2.5">HỢP ĐỒNG</th>
-              <th className="p-2.5">CHIỀU</th>
-              <th className="p-2.5 text-right">GIÁ ĐẶT</th>
-              <th className="p-2.5 text-right">KL KHỚP</th>
-              <th className="p-2.5 text-right">GIÁ KHỚP TB</th>
-              <th className="p-2.5 text-center">TRẠNG THÁI KÝ</th>
+            <tr style={{
+              background: 'var(--canvas-dark, #0b0e11)',
+              color: 'var(--text-muted, #707a8a)',
+              borderBottom: '1px solid var(--hairline-on-dark, #2b3139)',
+            }}>
+              <th style={tdStyle}>MÃ LỆNH</th>
+              <th style={tdStyle}>THỜI GIAN ĐẶT</th>
+              <th style={tdStyle}>HỢP ĐỒNG</th>
+              <th style={tdStyle}>CHIỀU</th>
+              <th style={{ ...tdStyle, textAlign: 'right' }}>GIÁ ĐẶT</th>
+              <th style={{ ...tdStyle, textAlign: 'right' }}>KL KHỚP</th>
+              <th style={{ ...tdStyle, textAlign: 'right' }}>GIÁ KHỚP TB</th>
+              <th style={{ ...tdStyle, textAlign: 'center' }}>TRẠNG THÁI KÝ</th>
             </tr>
           </thead>
-          <tbody>
+          <tbody className="tabular-nums" style={{ fontFamily: 'var(--font-mono)' }}>
             {orders.length === 0 ? (
               <tr>
-                <td colSpan={8} className="p-8 text-center text-[#707a8a]">
+                <td colSpan={8} style={{ padding: 32, textAlign: 'center', color: 'var(--text-muted, #707a8a)' }}>
                   Tất cả các phiếu lệnh giao dịch đã được ký xác nhận đầy đủ.
                 </td>
               </tr>
             ) : (
-              orders.map((ord) => (
-                <tr
-                  key={ord.orderId}
-                  className="border-b border-[#2b3139] hover:bg-[#2b3139] transition-colors tabular-nums"
-                >
-                  <td className="p-2.5 font-mono font-bold text-white">{ord.orderId}</td>
-                  <td className="p-2.5 text-[#707a8a] text-[11px]">{ord.orderTime}</td>
-                  <td className="p-2.5 font-bold text-white">{ord.contractCode}</td>
-                  <td className="p-2.5 font-bold">
-                    <span className={ord.side === 'BUY' ? 'text-[#0ecb81]' : 'text-[#f6465d]'}>
-                      {ord.side}
-                    </span>
-                  </td>
-                  <td className="p-2.5 text-right font-mono text-white">{ord.price.toFixed(1)}</td>
-                  <td className="p-2.5 text-right font-mono text-white">{ord.matchQty}</td>
-                  <td className="p-2.5 text-right font-mono text-[#fcd535]">
-                    {ord.matchPrice.toFixed(1)}
-                  </td>
-                  <td className="p-2.5 text-center">
-                    <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-[rgba(252,213,53,0.15)] text-[#fcd535]">
-                      Chưa Ký
-                    </span>
-                  </td>
-                </tr>
-              ))
+              orders.map((ord) => {
+                const isBuy = ord.side === 'BUY';
+                return (
+                  <tr key={ord.orderId} style={{ borderBottom: '1px solid var(--hairline-on-dark, #2b3139)' }}>
+                    <td style={{ ...tdStyle, fontWeight: 700, color: 'var(--text-on-dark, #ffffff)' }}>{ord.orderId}</td>
+                    <td style={{ ...tdStyle, color: 'var(--text-muted, #707a8a)', fontSize: 11 }}>{ord.orderTime}</td>
+                    <td style={{ ...tdStyle, fontWeight: 700, color: 'var(--text-on-dark, #ffffff)' }}>{ord.contractCode}</td>
+                    <td style={{ ...tdStyle, fontWeight: 700 }}>
+                      <span style={{ color: isBuy ? 'var(--trading-up, #0ecb81)' : 'var(--trading-down, #f6465d)' }}>
+                        {ord.side}
+                      </span>
+                    </td>
+                    <td style={{ ...tdStyle, textAlign: 'right', color: 'var(--text-on-dark, #ffffff)' }}>{ord.price.toFixed(1)}</td>
+                    <td style={{ ...tdStyle, textAlign: 'right', color: 'var(--text-on-dark, #ffffff)' }}>{ord.matchQty}</td>
+                    <td style={{ ...tdStyle, textAlign: 'right', color: 'var(--primary, #fcd535)' }}>
+                      {ord.matchPrice.toFixed(1)}
+                    </td>
+                    <td style={{ ...tdStyle, textAlign: 'center' }}>
+                      <span style={{
+                        display: 'inline-block', padding: '2px 8px',
+                        borderRadius: 'var(--radius-sm, 4px)', fontSize: 10, fontWeight: 700,
+                        background: 'rgba(252,213,53,0.12)', color: 'var(--primary, #fcd535)',
+                      }}>
+                        Chưa Ký
+                      </span>
+                    </td>
+                  </tr>
+                );
+              })
             )}
           </tbody>
         </table>
@@ -144,28 +187,38 @@ export default function OnlineConfirmationModal({
 
       {/* Signing Action Form */}
       {orders.length > 0 && !showOtp && (
-        <div className="flex justify-end pt-2 border-t border-[#2b3139]">
+        <div style={{ display: 'flex', justifyContent: 'flex-end', paddingTop: 8, borderTop: '1px solid var(--hairline-on-dark, #2b3139)' }}>
           <button
             type="button"
             onClick={handleStartSigning}
-            className="px-5 py-2.5 bg-[#fcd535] hover:bg-[#f0b90b] text-[#181a20] font-bold text-xs rounded transition-colors flex items-center space-x-1"
+            style={{
+              padding: '10px 20px', background: 'var(--primary, #fcd535)',
+              color: 'var(--on-primary, #181a20)', fontWeight: 700, fontSize: 12,
+              borderRadius: 'var(--radius-md, 6px)',
+              display: 'flex', alignItems: 'center', gap: 4,
+            }}
           >
-            <ShieldCheck className="w-4 h-4 mr-1" />
+            <ShieldCheck style={{ width: 16, height: 16, marginRight: 4 }} />
             <span>Ký Xác Nhận Hàng Loạt ({orders.length} Lệnh)</span>
           </button>
         </div>
       )}
 
       {showOtp && (
-        <form onSubmit={handleConfirmSubmit} className="p-4 bg-[#0b0e11] border border-[#fcd535] rounded space-y-4 text-xs">
-          <div className="font-bold text-[#fcd535] flex items-center">
-            <ShieldCheck className="w-4 h-4 mr-1" /> Ký Số Điện Tử Xác Nhận {orders.length} Phiếu Lệnh
+        <form onSubmit={handleConfirmSubmit} style={{
+          padding: 16, background: 'var(--canvas-dark, #0b0e11)',
+          border: '1px solid var(--primary, #fcd535)',
+          borderRadius: 'var(--radius-md, 6px)',
+          display: 'flex', flexDirection: 'column', gap: 16, fontSize: 12,
+        }}>
+          <div style={{ fontWeight: 700, color: 'var(--primary, #fcd535)', display: 'flex', alignItems: 'center' }}>
+            <ShieldCheck style={{ width: 16, height: 16, marginRight: 4 }} /> Ký Số Điện Tử Xác Nhận {orders.length} Phiếu Lệnh
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 16 }}>
             <div>
-              <label className="block text-[#eaecef] mb-1 font-medium flex items-center">
-                <Lock className="w-3.5 h-3.5 mr-1 text-[#fcd535]" /> Mật Khẩu PIN 6 Số
+              <label style={{ display: 'flex', alignItems: 'center', color: 'var(--text-body, #eaecef)', marginBottom: 4, fontWeight: 500 }}>
+                <Lock style={{ width: 14, height: 14, marginRight: 4, color: 'var(--primary, #fcd535)' }} /> Mật Khẩu PIN 6 Số
               </label>
               <input
                 type="password"
@@ -173,13 +226,14 @@ export default function OnlineConfirmationModal({
                 value={pin}
                 onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))}
                 placeholder="******"
-                className="w-full bg-[#1e2329] border border-[#2b3139] rounded px-3 py-2 text-white font-mono text-center tracking-widest text-base font-bold outline-none focus:border-[#fcd535]"
+                className="tabular-nums"
+                style={pinInput}
               />
             </div>
 
             <div>
-              <label className="block text-[#eaecef] mb-1 font-medium flex items-center">
-                <ShieldCheck className="w-3.5 h-3.5 mr-1 text-[#0ecb81]" /> Mã OTP Xác Thực
+              <label style={{ display: 'flex', alignItems: 'center', color: 'var(--text-body, #eaecef)', marginBottom: 4, fontWeight: 500 }}>
+                <ShieldCheck style={{ width: 14, height: 14, marginRight: 4, color: 'var(--trading-up, #0ecb81)' }} /> Mã OTP Xác Thực
               </label>
               <input
                 type="text"
@@ -187,22 +241,31 @@ export default function OnlineConfirmationModal({
                 value={otp}
                 onChange={(e) => setOtp(e.target.value.replace(/\D/g, ''))}
                 placeholder="000000"
-                className="w-full bg-[#1e2329] border border-[#2b3139] rounded px-3 py-2 text-white font-mono text-center tracking-widest text-base font-bold outline-none focus:border-[#fcd535]"
+                className="tabular-nums"
+                style={pinInput}
               />
             </div>
           </div>
 
-          <div className="flex justify-end space-x-3 pt-2">
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 12, paddingTop: 8 }}>
             <button
               type="button"
               onClick={() => setShowOtp(false)}
-              className="px-4 py-2 bg-[#2b3139] hover:bg-[#363e47] text-white font-medium rounded transition-colors"
+              style={{
+                padding: '8px 16px', background: 'var(--surface-elevated-dark, #2b3139)',
+                color: 'var(--text-on-dark, #ffffff)', fontWeight: 500,
+                borderRadius: 'var(--radius-md, 6px)', fontSize: 12,
+              }}
             >
               Hủy bỏ
             </button>
             <button
               type="submit"
-              className="px-5 py-2 bg-[#0ecb81] hover:bg-[#0baf6f] text-[#181a20] font-bold rounded transition-colors"
+              style={{
+                padding: '8px 20px', background: 'var(--trading-up, #0ecb81)',
+                color: '#ffffff', fontWeight: 700,
+                borderRadius: 'var(--radius-md, 6px)', fontSize: 12,
+              }}
             >
               Xác Nhận Ký Số
             </button>

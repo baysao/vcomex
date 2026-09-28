@@ -66,6 +66,15 @@ const mockAccountRiskList: AccountRiskItem[] = [
   },
 ];
 
+const tdStyle: React.CSSProperties = { padding: '12px 16px' };
+
+function pillStyle(bg: string, fg: string, border: string): React.CSSProperties {
+  return {
+    display: 'inline-block', padding: '4px 10px', borderRadius: 'var(--radius-pill, 9999px)',
+    fontSize: 12, fontWeight: 700, background: bg, color: fg, border: `1px solid ${border}`,
+  };
+}
+
 export default function AccountStatusPage() {
   const [filterLevel, setFilterLevel] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -81,119 +90,140 @@ export default function AccountStatusPage() {
   const getRiskStatusBadge = (status: string) => {
     switch (status) {
       case 'SAFE':
-        return <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-900/50 text-emerald-400 border border-emerald-500/30">An toàn (SAFE)</span>;
+        return <span style={pillStyle('var(--trading-up-bg, rgba(14,203,129,0.12))', 'var(--trading-up, #0ecb81)', 'rgba(14,203,129,0.3)')}>An toàn (SAFE)</span>;
       case 'WARNING':
-        return <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-yellow-900/50 text-yellow-400 border border-yellow-500/30">Cảnh báo (80-100%)</span>;
+        return <span style={pillStyle('rgba(252,213,53,0.12)', 'var(--primary, #fcd535)', 'rgba(252,213,53,0.3)')}>Cảnh báo (80-100%)</span>;
       case 'CALL_MARGIN':
-        return <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-amber-900/50 text-amber-400 border border-amber-500/30">Call Margin (70-80%)</span>;
+        return <span style={pillStyle('rgba(245,172,55,0.12)', 'var(--trading-ref, #f5ac37)', 'rgba(245,172,55,0.3)')}>Call Margin (70-80%)</span>;
       case 'FORCE_CLOSE':
-        return <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-red-900/60 text-red-400 border border-red-500/40 animate-pulse">Force Close (&lt;70%)</span>;
+        return <span className="pulse-status" style={pillStyle('var(--trading-down-bg, rgba(246,70,93,0.12))', 'var(--trading-down, #f6465d)', 'rgba(246,70,93,0.4)')}>Force Close (&lt;70%)</span>;
       default:
-        return <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-gray-800 text-gray-300">{status}</span>;
+        return <span style={pillStyle('var(--surface-elevated-dark, #2b3139)', 'var(--text-muted-strong, #929aa5)', 'var(--hairline-on-dark, #2b3139)')}>{status}</span>;
     }
   };
 
+  const legendPill = (bg: string, fg: string, border: string, text: string) => (
+    <span className="tabular-nums" style={{
+      ...pillStyle(bg, fg, border), borderRadius: 'var(--radius-lg, 8px)',
+      fontFamily: 'var(--font-mono)', fontWeight: 400,
+    }}>{text}</span>
+  );
+
   return (
-    <div className="p-6 space-y-6 bg-gray-950 min-h-screen text-gray-100">
-      <div className="flex items-center justify-between">
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
         <div>
-          <h1 className="text-2xl font-bold text-white tracking-tight">Trạng Thái Rủi Ro Tài Khoản</h1>
-          <p className="text-sm text-gray-400">
+          <h1 style={{ fontSize: 24, fontWeight: 700, color: 'var(--text-on-dark, #ffffff)', letterSpacing: '-0.3px' }}>Trạng Thái Rủi Ro Tài Khoản</h1>
+          <p style={{ fontSize: 14, color: 'var(--text-muted, #707a8a)' }}>
             Theo dõi thời gian thực tỷ lệ AF (Tài sản thực có / Ký quỹ duy trì) theo quy định HDSD Section 2.8
           </p>
         </div>
-        <div className="flex space-x-2">
-          <span className="px-3 py-1 bg-emerald-950/60 text-emerald-400 border border-emerald-800/40 text-xs rounded-lg font-mono">
-            AF &ge; 100%: Safe
-          </span>
-          <span className="px-3 py-1 bg-amber-950/60 text-amber-400 border border-amber-800/40 text-xs rounded-lg font-mono">
-            70% &le; AF &lt; 80%: Call Margin
-          </span>
-          <span className="px-3 py-1 bg-red-950/60 text-red-400 border border-red-800/40 text-xs rounded-lg font-mono">
-            AF &lt; 70%: Force Close
-          </span>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          {legendPill('var(--trading-up-bg, rgba(14,203,129,0.12))', 'var(--trading-up, #0ecb81)', 'rgba(14,203,129,0.4)', 'AF ≥ 100%: Safe')}
+          {legendPill('rgba(245,172,55,0.12)', 'var(--trading-ref, #f5ac37)', 'rgba(245,172,55,0.4)', '70% ≤ AF < 80%: Call Margin')}
+          {legendPill('var(--trading-down-bg, rgba(246,70,93,0.12))', 'var(--trading-down, #f6465d)', 'rgba(246,70,93,0.4)', 'AF < 70%: Force Close')}
         </div>
       </div>
 
       {/* Filter Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-4 bg-gray-900 p-4 rounded-xl border border-gray-800">
-        <div className="flex items-center space-x-2">
-          {['ALL', 'SAFE', 'WARNING', 'CALL_MARGIN', 'FORCE_CLOSE'].map((level) => (
-            <button
-              key={level}
-              onClick={() => setFilterLevel(level)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
-                filterLevel === level
-                  ? 'bg-blue-600 text-white'
-                  : 'bg-gray-800 text-gray-400 hover:bg-gray-700 hover:text-gray-200'
-              }`}
-            >
-              {level === 'ALL' ? 'Tất cả' : level}
-            </button>
-          ))}
+      <div style={{
+        display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between',
+        gap: 16, background: 'var(--surface-card-dark, #1e2329)', padding: 16,
+        borderRadius: 'var(--radius-xl, 12px)',
+        border: '1px solid var(--hairline-on-dark, #2b3139)',
+      }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          {['ALL', 'SAFE', 'WARNING', 'CALL_MARGIN', 'FORCE_CLOSE'].map((level) => {
+            const active = filterLevel === level;
+            return (
+              <button
+                key={level}
+                onClick={() => setFilterLevel(level)}
+                style={{
+                  padding: '6px 12px', borderRadius: 'var(--radius-lg, 8px)',
+                  fontSize: 12, fontWeight: 600,
+                  background: active ? 'var(--info, #3b82f6)' : 'var(--surface-elevated-dark, #2b3139)',
+                  color: active ? '#ffffff' : 'var(--text-muted, #707a8a)',
+                  border: 'none', cursor: 'pointer',
+                }}
+              >
+                {level === 'ALL' ? 'Tất cả' : level}
+              </button>
+            );
+          })}
         </div>
 
-        <div className="w-72">
+        <div style={{ width: 288 }}>
           <input
             type="text"
             placeholder="Tìm theo Mã TK / Tên khách hàng..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full bg-gray-800 border border-gray-700 rounded-lg px-3 py-1.5 text-sm text-white focus:outline-none focus:border-blue-500"
+            style={{
+              width: '100%', padding: '6px 12px', fontSize: 14,
+              color: 'var(--text-on-dark, #ffffff)',
+              background: 'var(--surface-elevated-dark, #2b3139)',
+              border: '1px solid var(--hairline-on-dark, #2b3139)',
+              borderRadius: 'var(--radius-lg, 8px)',
+            }}
           />
         </div>
       </div>
 
       {/* Account Risk Directory Table */}
-      <div className="overflow-x-auto rounded-xl border border-gray-800 bg-gray-900/60 shadow-xl">
-        <table className="w-full text-left text-sm text-gray-300">
-          <thead className="bg-gray-800/80 text-xs uppercase text-gray-400 border-b border-gray-700">
+      <div style={{ overflowX: 'auto', borderRadius: 'var(--radius-xl, 12px)', border: '1px solid var(--hairline-on-dark, #2b3139)', background: 'var(--surface-card-dark, #1e2329)' }}>
+        <table style={{ width: '100%', textAlign: 'left', fontSize: 14, color: 'var(--text-body, #eaecef)', borderCollapse: 'collapse' }}>
+          <thead style={{
+            background: 'var(--surface-elevated-dark, #2b3139)',
+            fontSize: 12, textTransform: 'uppercase', color: 'var(--text-muted, #707a8a)',
+            borderBottom: '1px solid var(--hairline-on-dark, #2b3139)',
+          }}>
             <tr>
-              <th className="px-4 py-3">Tiểu khoản</th>
-              <th className="px-4 py-3">Tên khách hàng</th>
-              <th className="px-4 py-3 text-right">Số dư TVKD</th>
-              <th className="px-4 py-3 text-right">Số dư MXV</th>
-              <th className="px-4 py-3 text-right">Tổng tài sản (NAV)</th>
-              <th className="px-4 py-3 text-right">Ký quỹ duy trì</th>
-              <th className="px-4 py-3 text-right">Tỷ lệ AF</th>
-              <th className="px-4 py-3 text-center">Trạng thái rủi ro</th>
+              <th style={tdStyle}>Tiểu khoản</th>
+              <th style={tdStyle}>Tên khách hàng</th>
+              <th style={{ ...tdStyle, textAlign: 'right' }}>Số dư TVKD</th>
+              <th style={{ ...tdStyle, textAlign: 'right' }}>Số dư MXV</th>
+              <th style={{ ...tdStyle, textAlign: 'right' }}>Tổng tài sản (NAV)</th>
+              <th style={{ ...tdStyle, textAlign: 'right' }}>Ký quỹ duy trì</th>
+              <th style={{ ...tdStyle, textAlign: 'right' }}>Tỷ lệ AF</th>
+              <th style={{ ...tdStyle, textAlign: 'center' }}>Trạng thái rủi ro</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-gray-800">
-            {filteredAccounts.map((acc) => (
-              <tr key={acc.id} className="hover:bg-gray-800/50 transition-colors">
-                <td className="px-4 py-3 font-mono font-bold text-white">{acc.sub_account_id}</td>
-                <td className="px-4 py-3 text-gray-200">{acc.customer_name}</td>
-                <td className="px-4 py-3 text-right font-mono tabular-nums">
-                  {acc.tvkd_balance.toLocaleString('vi-VN')} ₫
-                </td>
-                <td className="px-4 py-3 text-right font-mono tabular-nums">
-                  {acc.mxv_balance.toLocaleString('vi-VN')} ₫
-                </td>
-                <td className="px-4 py-3 text-right font-mono font-bold text-white tabular-nums">
-                  {acc.total_equity.toLocaleString('vi-VN')} ₫
-                </td>
-                <td className="px-4 py-3 text-right font-mono text-gray-400 tabular-nums">
-                  {acc.required_margin.toLocaleString('vi-VN')} ₫
-                </td>
-                <td className="px-4 py-3 text-right font-mono font-extrabold text-base tabular-nums">
-                  <span
-                    className={
-                      acc.af_ratio < 70
-                        ? 'text-red-400'
-                        : acc.af_ratio < 80
-                        ? 'text-amber-400'
-                        : acc.af_ratio < 100
-                        ? 'text-yellow-400'
-                        : 'text-emerald-400'
-                    }
-                  >
-                    {acc.af_ratio.toFixed(2)}%
-                  </span>
-                </td>
-                <td className="px-4 py-3 text-center">{getRiskStatusBadge(acc.status)}</td>
-              </tr>
-            ))}
+          <tbody className="tabular-nums" style={{ fontFamily: 'var(--font-mono)' }}>
+            {filteredAccounts.map((acc) => {
+              const afColor =
+                acc.af_ratio < 70
+                  ? 'var(--trading-down, #f6465d)'
+                  : acc.af_ratio < 80
+                  ? 'var(--trading-ref, #f5ac37)'
+                  : acc.af_ratio < 100
+                  ? 'var(--primary, #fcd535)'
+                  : 'var(--trading-up, #0ecb81)';
+              return (
+                <tr key={acc.id} style={{ borderBottom: '1px solid var(--hairline-on-dark, #2b3139)' }}>
+                  <td style={{ ...tdStyle, fontWeight: 700, color: 'var(--text-on-dark, #ffffff)' }}>{acc.sub_account_id}</td>
+                  <td style={{ ...tdStyle, color: 'var(--text-body, #eaecef)' }}>{acc.customer_name}</td>
+                  <td style={{ ...tdStyle, textAlign: 'right' }}>
+                    {acc.tvkd_balance.toLocaleString('vi-VN')} ₫
+                  </td>
+                  <td style={{ ...tdStyle, textAlign: 'right' }}>
+                    {acc.mxv_balance.toLocaleString('vi-VN')} ₫
+                  </td>
+                  <td style={{ ...tdStyle, textAlign: 'right', fontWeight: 700, color: 'var(--text-on-dark, #ffffff)' }}>
+                    {acc.total_equity.toLocaleString('vi-VN')} ₫
+                  </td>
+                  <td style={{ ...tdStyle, textAlign: 'right', color: 'var(--text-muted, #707a8a)' }}>
+                    {acc.required_margin.toLocaleString('vi-VN')} ₫
+                  </td>
+                  <td style={{ ...tdStyle, textAlign: 'right', fontWeight: 800, fontSize: 16 }}>
+                    <span style={{ color: afColor }}>
+                      {acc.af_ratio.toFixed(2)}%
+                    </span>
+                  </td>
+                  <td style={{ ...tdStyle, textAlign: 'center' }}>{getRiskStatusBadge(acc.status)}</td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>

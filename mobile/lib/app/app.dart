@@ -23,7 +23,7 @@ class FcomApp extends ConsumerWidget {
     final settings = ref.watch(settingsProvider);
     final useLight = settings.themeMode == ThemeMode.light;
     return MaterialApp.router(
-      title: 'FCom Mobile',
+      title: 'SACT Mobile',
       debugShowCheckedModeBanner: false,
       theme: useLight ? _lightTheme : AppTheme.darkTheme,
       darkTheme: AppTheme.darkTheme,

@@ -44,7 +44,7 @@ const INITIAL_SESSIONS: SessionItem[] = [
     userId: 'USER1009',
     userRole: 'ROLE_USER',
     ipAddress: '27.72.102.4',
-    userAgent: 'FComApp/1.1 (iPhone; iOS 17.5)',
+    userAgent: 'SACTApp/1.1 (iPhone; iOS 17.5)',
     loginAt: '2026-09-25 11:20:00',
     lastActivityAt: '2026-09-25 13:10:00',
     status: 'ACTIVE',

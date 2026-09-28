@@ -56,7 +56,7 @@ export default function Reconciliation3TabPage() {
       <div style={{ marginBottom: 20 }}>
         <h1 style={{ margin: 0, fontSize: 20, fontWeight: 700 }}>ĐỐI CHIẾU 3-TAB EOD (TIỀN / HỢP ĐỒNG / LỆNH) (HDSD 2.6.6)</h1>
         <p style={{ margin: '4px 0 0', fontSize: 13, color: 'var(--text-secondary, #848e9c)' }}>
-          Đối chiếu tự động giữa dữ liệu FCOM và Sở Giao dịch Hàng hóa Việt Nam (MXV). Cảnh báo tức thì sai lệch &quot;Không cân&quot;
+          Đối chiếu tự động giữa dữ liệu SACT và Sở Giao dịch Hàng hóa Việt Nam (MXV). Cảnh báo tức thì sai lệch &quot;Không cân&quot;
         </p>
       </div>
 
@@ -131,9 +131,9 @@ export default function Reconciliation3TabPage() {
             <tr style={{ borderBottom: '1px solid var(--hairline-on-dark, #2b3139)', color: 'var(--text-secondary, #848e9c)', fontSize: 11 }}>
               <th style={{ padding: 10 }}>TIỂU KHOẢN</th>
               <th style={{ padding: 10 }}>TÊN NHÀ ĐẦU TƯ / MÔ TẢ</th>
-              <th style={{ padding: 10, textAlign: 'right' }}>GIÁ TRỊ FCOM</th>
+              <th style={{ padding: 10, textAlign: 'right' }}>GIÁ TRỊ SACT</th>
               <th style={{ padding: 10, textAlign: 'right' }}>GIÁ TRỊ SỞ MXV</th>
-              <th style={{ padding: 10, textAlign: 'right' }}>CHÊNH LỆCH (FCOM - MXV)</th>
+              <th style={{ padding: 10, textAlign: 'right' }}>CHÊNH LỆCH (SACT - MXV)</th>
               <th style={{ padding: 10, textAlign: 'center' }}>TRẠNG THÁI ĐỐI CHIẾU</th>
             </tr>
           </thead>

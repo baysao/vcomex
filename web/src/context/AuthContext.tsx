@@ -9,7 +9,7 @@ interface AuthContextType {
   activeSubAccount: SubAccountInfo | null;
   isAuthenticated: boolean;
   isFirstLogin: boolean;
-  login: (username: string, pass: string) => Promise<boolean>;
+  login: (username: string, pass: string, opts?: { forceChange?: boolean }) => Promise<boolean>;
   logout: () => void;
   changeFirstTimePassword: (newPass: string, newPin: string) => Promise<boolean>;
   switchSubAccount: (subAccountNo: string) => void;
@@ -23,7 +23,7 @@ const initialSubAccounts: SubAccountInfo[] = [
 const mockUser: UserProfile = {
   userId: 'USR-8829',
   username: '045C000123',
-  fullName: 'Nguyn Vn A',
+  fullName: 'Nguyễn Văn An',
   email: 'nguyenvana@fcom.vn',
   phone: '0988123456',
   identityNo: '001092008899',
@@ -41,12 +41,24 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(true);
   const [isFirstLogin, setIsFirstLogin] = useState<boolean>(false);
 
-  const login = async (username: string, pass: string): Promise<boolean> => {
+  const login = async (username: string, pass: string, opts?: { forceChange?: boolean }): Promise<boolean> => {
     // Giả lập logic đăng nhập thành công
+    // 07-08: handoff quên-pass qua sessionStorage (forgot step 3 đặt cờ trước
+    // khi về /login); opts.forceChange là API tường minh cho backend thật sau này.
+    let forceChange = opts?.forceChange === true;
+    try {
+      if (sessionStorage.getItem('sact_force_change') === '1') {
+        forceChange = true;
+        sessionStorage.removeItem('sact_force_change');
+      }
+    } catch {
+      /* SSR/storage không khả dụng — bỏ qua cờ */
+    }
     const loggedUser: UserProfile = {
       ...mockUser,
       username,
-      isFirstLogin: pass === '123456', // nếu MK là 123456 -> Đổi mật khẩu lần đầu
+      // 07-08: mật khẩu tạm sau quên-pass cũng bắt đổi như pass mặc định
+      isFirstLogin: pass === '123456' || forceChange,
     };
     setUser(loggedUser);
     setIsAuthenticated(true);

@@ -2,7 +2,7 @@
 
 import React, { useState } from 'react';
 import { Position } from '@/types/trading';
-import { Target, X, TrendingUp, TrendingDown, DollarSign } from 'lucide-react';
+import { Target, X, TrendingUp, TrendingDown } from 'lucide-react';
 
 interface PositionTPSLModalProps {
   position: Position;
@@ -11,6 +11,15 @@ interface PositionTPSLModalProps {
 }
 
 const USD_TO_VND = 25400;
+
+const numInput: React.CSSProperties = {
+  width: '100%', padding: '8px 12px', fontSize: 13,
+  color: 'var(--text-on-dark, #ffffff)',
+  background: 'var(--canvas-dark, #0b0e11)',
+  border: '1px solid var(--hairline-on-dark, #2b3139)',
+  borderRadius: 'var(--radius-md, 6px)',
+  fontFamily: 'var(--font-mono)', fontWeight: 700,
+};
 
 export default function PositionTPSLModal({
   position,
@@ -47,51 +56,62 @@ export default function PositionTPSLModal({
     onClose();
   };
 
+  const isLong = position.side === 'LONG';
+
   return (
     <div className="modal-overlay">
-      <div className="modal-card max-w-md w-full p-5 bg-[#1e2329] border border-[#2b3139] rounded-lg text-white shadow-2xl">
-        <div className="flex items-center justify-between border-b border-[#2b3139] pb-3 mb-4">
-          <div className="flex items-center space-x-2 text-[#fcd535]">
-            <Target className="w-5 h-5" />
-            <h3 className="text-sm font-bold text-white">Gắn Lệnh Chốt Lời (TP) &amp; Cắt Lỗ (SL)</h3>
+      <div className="modal-card" style={{ color: 'var(--text-on-dark, #ffffff)' }}>
+        <div style={{
+          display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+          borderBottom: '1px solid var(--hairline-on-dark, #2b3139)',
+          paddingBottom: 12, marginBottom: 16,
+        }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: 'var(--primary, #fcd535)' }}>
+            <Target style={{ width: 20, height: 20 }} />
+            <h3 style={{ fontSize: 14, fontWeight: 700, color: 'var(--text-on-dark, #ffffff)' }}>Gắn Lệnh Chốt Lời (TP) &amp; Cắt Lỗ (SL)</h3>
           </div>
-          <button onClick={onClose} className="text-[#707a8a] hover:text-white">
-            <X className="w-4 h-4" />
+          <button onClick={onClose} style={{ background: 'transparent', border: 'none', color: 'var(--text-muted, #707a8a)', cursor: 'pointer' }} aria-label="Đóng">
+            <X style={{ width: 16, height: 16 }} />
           </button>
         </div>
 
         {/* Position Summary */}
-        <div className="p-3 bg-[#0b0e11] border border-[#2b3139] rounded mb-4 text-xs space-y-1">
-          <div className="flex justify-between">
-            <span className="text-[#929aa5]">Hợp Đồng / Hướng:</span>
-            <span className="font-bold text-white">
+        <div style={{
+          padding: 12, background: 'var(--canvas-dark, #0b0e11)',
+          border: '1px solid var(--hairline-on-dark, #2b3139)',
+          borderRadius: 'var(--radius-md, 6px)', marginBottom: 16, fontSize: 12,
+          display: 'flex', flexDirection: 'column', gap: 4,
+        }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+            <span style={{ color: 'var(--text-muted-strong, #929aa5)' }}>Hợp Đồng / Hướng:</span>
+            <span style={{ fontWeight: 700, color: 'var(--text-on-dark, #ffffff)' }}>
               {position.symbol} (
-              <span className={position.side === 'LONG' ? 'text-[#0ecb81]' : 'text-[#f6465d]'}>
+              <span style={{ color: isLong ? 'var(--trading-up, #0ecb81)' : 'var(--trading-down, #f6465d)' }}>
                 {position.side} {position.quantity} lot
               </span>
               )
             </span>
           </div>
-          <div className="flex justify-between">
-            <span className="text-[#929aa5]">Giá Vốn Trung Bình:</span>
-            <span className="font-mono font-bold text-white">{position.avgCostPrice}</span>
+          <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+            <span style={{ color: 'var(--text-muted-strong, #929aa5)' }}>Giá Vốn Trung Bình:</span>
+            <span className="tabular-nums" style={{ fontFamily: 'var(--font-mono)', fontWeight: 700, color: 'var(--text-on-dark, #ffffff)' }}>{position.avgCostPrice}</span>
           </div>
-          <div className="flex justify-between">
-            <span className="text-[#929aa5]">Giá Thị Trường Hiện Tại:</span>
-            <span className="font-mono font-bold text-[#fcd535]">{position.marketPrice}</span>
+          <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+            <span style={{ color: 'var(--text-muted-strong, #929aa5)' }}>Giá Thị Trường Hiện Tại:</span>
+            <span className="tabular-nums" style={{ fontFamily: 'var(--font-mono)', fontWeight: 700, color: 'var(--primary, #fcd535)' }}>{position.marketPrice}</span>
           </div>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-4 text-xs">
+        <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 16, fontSize: 12 }}>
           {/* Take Profit (TP) */}
           <div>
-            <div className="flex justify-between items-center mb-1">
-              <label className="text-[#0ecb81] font-bold flex items-center">
-                <TrendingUp className="w-4 h-4 mr-1" /> Giá Chốt Lời (Take Profit - TP)
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+              <label style={{ color: 'var(--trading-up, #0ecb81)', fontWeight: 700, display: 'flex', alignItems: 'center' }}>
+                <TrendingUp style={{ width: 16, height: 16, marginRight: 4 }} /> Giá Chốt Lời (Take Profit - TP)
               </label>
               {expectedTPUSD !== 0 && (
-                <span className="text-[#0ecb81] font-mono font-bold">
-                  +${expectedTPUSD.toLocaleString()} (+{Math.round(expectedTPUSD * USD_TO_VND).toLocaleString()} VND)
+                <span className="tabular-nums" style={{ color: 'var(--trading-up, #0ecb81)', fontFamily: 'var(--font-mono)', fontWeight: 700 }}>
+                  +${expectedTPUSD.toLocaleString('vi-VN')} (+{Math.round(expectedTPUSD * USD_TO_VND).toLocaleString('vi-VN')} VND)
                 </span>
               )}
             </div>
@@ -101,19 +121,20 @@ export default function PositionTPSLModal({
               value={tpPrice}
               onChange={(e) => setTpPrice(e.target.value)}
               placeholder="Nhập giá chốt lời mong muốn"
-              className="w-full bg-[#0b0e11] border border-[#2b3139] rounded px-3 py-2 text-white font-mono font-bold outline-none focus:border-[#0ecb81]"
+              className="tabular-nums"
+              style={numInput}
             />
           </div>
 
           {/* Stop Loss (SL) */}
           <div>
-            <div className="flex justify-between items-center mb-1">
-              <label className="text-[#f6465d] font-bold flex items-center">
-                <TrendingDown className="w-4 h-4 mr-1" /> Giá Cắt Lỗ (Stop Loss - SL)
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+              <label style={{ color: 'var(--trading-down, #f6465d)', fontWeight: 700, display: 'flex', alignItems: 'center' }}>
+                <TrendingDown style={{ width: 16, height: 16, marginRight: 4 }} /> Giá Cắt Lỗ (Stop Loss - SL)
               </label>
               {expectedSLUSD !== 0 && (
-                <span className="text-[#f6465d] font-mono font-bold">
-                  ${expectedSLUSD.toLocaleString()} ({Math.round(expectedSLUSD * USD_TO_VND).toLocaleString()} VND)
+                <span className="tabular-nums" style={{ color: 'var(--trading-down, #f6465d)', fontFamily: 'var(--font-mono)', fontWeight: 700 }}>
+                  ${expectedSLUSD.toLocaleString('vi-VN')} ({Math.round(expectedSLUSD * USD_TO_VND).toLocaleString('vi-VN')} VND)
                 </span>
               )}
             </div>
@@ -123,21 +144,30 @@ export default function PositionTPSLModal({
               value={slPrice}
               onChange={(e) => setSlPrice(e.target.value)}
               placeholder="Nhập giá cắt lỗ kích hoạt"
-              className="w-full bg-[#0b0e11] border border-[#2b3139] rounded px-3 py-2 text-white font-mono font-bold outline-none focus:border-[#f6465d]"
+              className="tabular-nums"
+              style={numInput}
             />
           </div>
 
-          <div className="flex space-x-3 pt-2">
+          <div style={{ display: 'flex', gap: 12, paddingTop: 8 }}>
             <button
               type="button"
               onClick={onClose}
-              className="w-1/3 bg-[#2b3139] hover:bg-[#363e47] text-white font-medium py-2 rounded transition-colors"
+              style={{
+                width: '33%', background: 'var(--surface-elevated-dark, #2b3139)',
+                color: 'var(--text-on-dark, #ffffff)', fontWeight: 500,
+                padding: '8px 0', borderRadius: 'var(--radius-md, 6px)', fontSize: 12,
+              }}
             >
               Bỏ qua
             </button>
             <button
               type="submit"
-              className="flex-1 bg-[#fcd535] hover:bg-[#f0b90b] text-[#181a20] font-bold py-2 rounded transition-colors"
+              style={{
+                flex: 1, background: 'var(--primary, #fcd535)',
+                color: 'var(--on-primary, #181a20)', fontWeight: 700,
+                padding: '8px 0', borderRadius: 'var(--radius-md, 6px)', fontSize: 12,
+              }}
             >
               Lưu Cài Đặt TP/SL
             </button>

@@ -236,12 +236,12 @@ class PushNotificationService {
             handleTapFromPayload(response.payload));
     await plugin.show(
       notif.hashCode & 0x7fffffff,
-      notif.title ?? 'FCom',
+      notif.title ?? 'SACT',
       notif.body ?? '',
       const NotificationDetails(
         android: AndroidNotificationDetails(
           'fcom_trading_channel',
-          'FCom Trading',
+          'SACT Trading',
           channelDescription: 'Khớp lệnh, giao dịch tiền và ký quỹ',
           importance: Importance.high,
           priority: Priority.high,

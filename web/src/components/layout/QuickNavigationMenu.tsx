@@ -8,6 +8,12 @@ import { TrendingUp, BarChart2, DollarSign, UserCheck, Wrench, HelpCircle, Setti
 export default function QuickNavigationMenu() {
   const pathname = usePathname();
 
+  // Dock chỉ phục vụ investor workspace. Backoffice có sidebar riêng —
+  // render dock ở /backoffice/* sẽ nổi đè nội dung tác nghiệp (UAT Phase 9).
+  if (pathname === null || pathname.startsWith('/backoffice')) {
+    return null;
+  }
+
   const navItems = [
     { label: 'Giao Dịch', path: '/', icon: TrendingUp },
     { label: 'Bảng Giá', path: '/trading/depth', icon: BarChart2 },
@@ -19,7 +25,14 @@ export default function QuickNavigationMenu() {
   ];
 
   return (
-    <div className="fixed bottom-3 left-1/2 -translate-x-1/2 z-40 bg-[#1e2329]/95 backdrop-blur border border-[#fcd535]/40 rounded-full px-4 py-2 shadow-2xl flex items-center space-x-1 text-xs">
+    <div style={{
+      position: 'fixed', bottom: 12, left: '50%', transform: 'translateX(-50%)',
+      zIndex: 40, background: 'var(--surface-card-dark, #1e2329)',
+      border: '1px solid rgba(252,213,53,0.4)',
+      borderRadius: 'var(--radius-pill, 9999px)',
+      padding: '8px 16px',
+      display: 'flex', alignItems: 'center', gap: 4, fontSize: 12,
+    }}>
       {navItems.map((item) => {
         const Icon = item.icon;
         const isActive = pathname === item.path;
@@ -28,14 +41,18 @@ export default function QuickNavigationMenu() {
           <Link
             key={item.path}
             href={item.path}
-            className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-full transition-all ${
-              isActive
-                ? 'bg-[#fcd535] text-[#181a20] font-bold shadow-md'
-                : 'text-[#eaecef] hover:text-[#fcd535] hover:bg-[#2b3139]'
-            }`}
+            style={{
+              display: 'flex', alignItems: 'center', gap: 6,
+              padding: '6px 12px', borderRadius: 'var(--radius-pill, 9999px)',
+              textDecoration: 'none',
+              background: isActive ? 'var(--primary, #fcd535)' : 'transparent',
+              color: isActive ? 'var(--on-primary, #181a20)' : 'var(--text-body, #eaecef)',
+              fontWeight: isActive ? 700 : 400,
+              whiteSpace: 'nowrap',
+            }}
           >
-            <Icon className="w-3.5 h-3.5" />
-            <span className="hidden md:inline whitespace-nowrap">{item.label}</span>
+            <Icon style={{ width: 14, height: 14 }} />
+            <span>{item.label}</span>
           </Link>
         );
       })}

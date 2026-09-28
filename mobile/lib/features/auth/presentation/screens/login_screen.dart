@@ -61,7 +61,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                         size: 56, color: AppColors.primaryYellow),
                     const SizedBox(height: 8),
                     Text(
-                      'FCom Mobile',
+                      'SACT Mobile',
                       textAlign: TextAlign.center,
                       style: AppTypography.tabular(
                         fontSize: 24,

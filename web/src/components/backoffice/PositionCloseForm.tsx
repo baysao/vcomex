@@ -17,33 +17,54 @@ export default function PositionCloseForm({ onClosePosition, onReversePosition, 
   const [actionType, setActionType] = useState<'CLOSE' | 'REVERSE'>('CLOSE');
 
   return (
-    <div className="bg-slate-900 border border-slate-800 rounded-lg p-5 space-y-4 text-white">
-      <h3 className="text-sm font-semibold border-b border-slate-800 pb-2 text-slate-300">
+    <div style={{
+      background: 'var(--surface-card-dark, #1e2329)',
+      border: '1px solid var(--hairline-on-dark, #2b3139)',
+      borderRadius: 'var(--radius-lg, 8px)', padding: 20, color: '#ffffff',
+      display: 'flex', flexDirection: 'column', gap: 16,
+    }}>
+      <h3 style={{
+        fontSize: 14, fontWeight: 600, color: 'var(--text-body, #eaecef)',
+        borderBottom: '1px solid var(--hairline-on-dark, #2b3139)', paddingBottom: 8,
+      }}>
         Xử Lý Vị Thế Khách Hàng (HDSD 2.5.3 & 2.5.4)
       </h3>
 
-      <div className="grid grid-cols-2 gap-4 text-xs font-mono bg-slate-950 p-3 rounded border border-slate-800">
+      <div style={{
+        display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16, fontSize: 12,
+        fontFamily: 'var(--font-mono)', background: 'var(--canvas-dark, #0b0e11)',
+        padding: 12, borderRadius: 'var(--radius-md, 6px)',
+        border: '1px solid var(--hairline-on-dark, #2b3139)',
+      }}>
         <div>
-          <span className="text-slate-500">Tiểu khoản:</span> <span className="text-amber-400 font-bold">{position.sub_account_no}</span>
+          <span style={{ color: 'var(--text-muted, #707a8a)' }}>Tiểu khoản:</span>{' '}
+          <span style={{ color: 'var(--primary, #fcd535)', fontWeight: 700 }}>{position.sub_account_no}</span>
         </div>
         <div>
-          <span className="text-slate-500">Mã CK:</span> <span className="text-amber-400 font-bold">{position.contract_code}</span>
+          <span style={{ color: 'var(--text-muted, #707a8a)' }}>Mã CK:</span>{' '}
+          <span style={{ color: 'var(--primary, #fcd535)', fontWeight: 700 }}>{position.contract_code}</span>
         </div>
         <div>
-          <span className="text-slate-500">Vị thế Long:</span> <span className="text-emerald-400 font-semibold">{position.long_qty} lô</span>
+          <span style={{ color: 'var(--text-muted, #707a8a)' }}>Vị thế Long:</span>{' '}
+          <span style={{ color: 'var(--trading-up, #0ecb81)', fontWeight: 600 }}>{position.long_qty} lô</span>
         </div>
         <div>
-          <span className="text-slate-500">Vị thế Short:</span> <span className="text-rose-400 font-semibold">{position.short_qty} lô</span>
+          <span style={{ color: 'var(--text-muted, #707a8a)' }}>Vị thế Short:</span>{' '}
+          <span style={{ color: 'var(--trading-down, #f6465d)', fontWeight: 600 }}>{position.short_qty} lô</span>
         </div>
       </div>
 
-      <div className="flex space-x-3 pt-2">
+      <div style={{ display: 'flex', gap: 12, paddingTop: 8 }}>
         <button
           onClick={() => {
             setActionType('CLOSE');
             onClosePosition(position);
           }}
-          className="flex-1 bg-amber-600 hover:bg-amber-500 text-white py-2 px-4 rounded text-xs font-medium transition-colors"
+          style={{
+            flex: 1, background: '#b45309', color: '#ffffff',
+            padding: '8px 16px', borderRadius: 'var(--radius-md, 6px)',
+            fontSize: 12, fontWeight: 500,
+          }}
         >
           Tất Toán Vị Thế (Close)
         </button>
@@ -53,7 +74,11 @@ export default function PositionCloseForm({ onClosePosition, onReversePosition, 
             setActionType('REVERSE');
             onReversePosition(position);
           }}
-          className="flex-1 bg-purple-600 hover:bg-purple-500 text-white py-2 px-4 rounded text-xs font-medium transition-colors"
+          style={{
+            flex: 1, background: '#7c3aad', color: '#ffffff',
+            padding: '8px 16px', borderRadius: 'var(--radius-md, 6px)',
+            fontSize: 12, fontWeight: 500,
+          }}
         >
           Đảo Chiều Vị Thế (Reverse)
         </button>

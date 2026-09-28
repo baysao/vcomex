@@ -2,6 +2,19 @@
 
 import React, { useState } from 'react';
 
+const cardStyle: React.CSSProperties = {
+  background: 'var(--surface-card-dark, #1e2329)',
+  border: '1px solid var(--hairline-on-dark, #2b3139)',
+  borderRadius: 'var(--radius-lg, 8px)', padding: 20,
+};
+
+const h2Style: React.CSSProperties = {
+  fontSize: 12, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.5px',
+  marginBottom: 12, display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+};
+
+const tdStyle: React.CSSProperties = { padding: 8 };
+
 export default function OrderBookPage() {
   const [contractCode, setContractCode] = useState('ZCEU26');
 
@@ -22,43 +35,50 @@ export default function OrderBookPage() {
   ];
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between">
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
         <div>
-          <h1 className="text-xl font-bold text-white tracking-tight">Sổ Lệnh Thị Trường (Order Book - DOM L2)</h1>
-          <p className="text-xs text-slate-400 mt-1">HDSD Section 2.5.6 - Xem độ sâu thị trường chi tiết cho hợp đồng</p>
+          <h1 style={{ fontSize: 20, fontWeight: 700, color: 'var(--text-on-dark, #ffffff)', letterSpacing: '-0.3px' }}>Sổ Lệnh Thị Trường (Order Book - DOM L2)</h1>
+          <p style={{ fontSize: 12, color: 'var(--text-muted, #707a8a)', marginTop: 4 }}>HDSD Section 2.5.6 - Xem độ sâu thị trường chi tiết cho hợp đồng</p>
         </div>
         <div>
           <input
             type="text"
             value={contractCode}
             onChange={(e) => setContractCode(e.target.value.toUpperCase())}
-            className="bg-slate-900 border border-slate-800 rounded px-3 py-1.5 text-xs text-amber-400 font-mono font-bold focus:outline-none focus:border-amber-500"
+            style={{
+              padding: '6px 12px', fontSize: 12,
+              color: 'var(--primary, #fcd535)', fontFamily: 'var(--font-mono)', fontWeight: 700,
+            }}
           />
         </div>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 24 }}>
         {/* Bids */}
-        <div className="bg-slate-900 border border-slate-800 rounded-lg p-5">
-          <h2 className="text-xs font-semibold text-emerald-400 uppercase tracking-wider mb-3 flex items-center justify-between">
+        <div style={cardStyle}>
+          <h2 style={{ ...h2Style, color: 'var(--trading-up, #0ecb81)' }}>
             <span>Dư Mua (Bids)</span>
-            <span className="text-[10px] text-slate-500">Tổng: 152 lô</span>
+            <span style={{ fontSize: 10, color: 'var(--text-muted, #707a8a)' }}>Tổng: 152 lô</span>
           </h2>
-          <table className="w-full text-left text-xs text-slate-300">
-            <thead className="bg-slate-800/60 text-slate-400 font-semibold border-b border-slate-700/50">
+          <table style={{ width: '100%', textAlign: 'left', fontSize: 12, color: 'var(--text-body, #eaecef)', borderCollapse: 'collapse' }}>
+            <thead style={{
+              background: 'var(--surface-elevated-dark, #2b3139)',
+              color: 'var(--text-muted-strong, #929aa5)', fontWeight: 600,
+              borderBottom: '1px solid var(--hairline-on-dark, #2b3139)',
+            }}>
               <tr>
-                <th className="p-2">Giá Mua</th>
-                <th className="p-2 text-right">Khối Lượng</th>
-                <th className="p-2 text-right">Số Lệnh</th>
+                <th style={tdStyle}>Giá Mua</th>
+                <th style={{ ...tdStyle, textAlign: 'right' }}>Khối Lượng</th>
+                <th style={{ ...tdStyle, textAlign: 'right' }}>Số Lệnh</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-800/40 font-mono">
+            <tbody style={{ fontFamily: 'var(--font-mono)' }}>
               {bids.map((b, idx) => (
-                <tr key={idx} className="hover:bg-emerald-500/10 transition-colors">
-                  <td className="p-2 font-bold text-emerald-400 tabular-nums">{b.price.toFixed(2)}</td>
-                  <td className="p-2 text-right tabular-nums font-semibold text-white">{b.qty}</td>
-                  <td className="p-2 text-right tabular-nums text-slate-400">{b.orders}</td>
+                <tr key={idx} style={{ borderTop: '1px solid var(--hairline-on-dark, #2b3139)' }}>
+                  <td className="tabular-nums" style={{ ...tdStyle, fontWeight: 700, color: 'var(--trading-up, #0ecb81)' }}>{b.price.toFixed(2)}</td>
+                  <td className="tabular-nums" style={{ ...tdStyle, textAlign: 'right', fontWeight: 600, color: 'var(--text-on-dark, #ffffff)' }}>{b.qty}</td>
+                  <td className="tabular-nums" style={{ ...tdStyle, textAlign: 'right', color: 'var(--text-muted, #707a8a)' }}>{b.orders}</td>
                 </tr>
               ))}
             </tbody>
@@ -66,25 +86,29 @@ export default function OrderBookPage() {
         </div>
 
         {/* Asks */}
-        <div className="bg-slate-900 border border-slate-800 rounded-lg p-5">
-          <h2 className="text-xs font-semibold text-rose-400 uppercase tracking-wider mb-3 flex items-center justify-between">
+        <div style={cardStyle}>
+          <h2 style={{ ...h2Style, color: 'var(--trading-down, #f6465d)' }}>
             <span>Dư Bán (Asks)</span>
-            <span className="text-[10px] text-slate-500">Tổng: 203 lô</span>
+            <span style={{ fontSize: 10, color: 'var(--text-muted, #707a8a)' }}>Tổng: 203 lô</span>
           </h2>
-          <table className="w-full text-left text-xs text-slate-300">
-            <thead className="bg-slate-800/60 text-slate-400 font-semibold border-b border-slate-700/50">
+          <table style={{ width: '100%', textAlign: 'left', fontSize: 12, color: 'var(--text-body, #eaecef)', borderCollapse: 'collapse' }}>
+            <thead style={{
+              background: 'var(--surface-elevated-dark, #2b3139)',
+              color: 'var(--text-muted-strong, #929aa5)', fontWeight: 600,
+              borderBottom: '1px solid var(--hairline-on-dark, #2b3139)',
+            }}>
               <tr>
-                <th className="p-2">Giá Bán</th>
-                <th className="p-2 text-right">Khối Lượng</th>
-                <th className="p-2 text-right">Số Lệnh</th>
+                <th style={tdStyle}>Giá Bán</th>
+                <th style={{ ...tdStyle, textAlign: 'right' }}>Khối Lượng</th>
+                <th style={{ ...tdStyle, textAlign: 'right' }}>Số Lệnh</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-800/40 font-mono">
+            <tbody style={{ fontFamily: 'var(--font-mono)' }}>
               {asks.map((a, idx) => (
-                <tr key={idx} className="hover:bg-rose-500/10 transition-colors">
-                  <td className="p-2 font-bold text-rose-400 tabular-nums">{a.price.toFixed(2)}</td>
-                  <td className="p-2 text-right tabular-nums font-semibold text-white">{a.qty}</td>
-                  <td className="p-2 text-right tabular-nums text-slate-400">{a.orders}</td>
+                <tr key={idx} style={{ borderTop: '1px solid var(--hairline-on-dark, #2b3139)' }}>
+                  <td className="tabular-nums" style={{ ...tdStyle, fontWeight: 700, color: 'var(--trading-down, #f6465d)' }}>{a.price.toFixed(2)}</td>
+                  <td className="tabular-nums" style={{ ...tdStyle, textAlign: 'right', fontWeight: 600, color: 'var(--text-on-dark, #ffffff)' }}>{a.qty}</td>
+                  <td className="tabular-nums" style={{ ...tdStyle, textAlign: 'right', color: 'var(--text-muted, #707a8a)' }}>{a.orders}</td>
                 </tr>
               ))}
             </tbody>

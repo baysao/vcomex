@@ -2,9 +2,10 @@
 
 import React, { useState } from 'react';
 import { AccountSummary, MarginStatus } from '@/types/trading';
-import { ShieldCheck, AlertTriangle, Radio, Keyboard, ChevronDown, LogOut, User, Globe } from 'lucide-react';
+import { ShieldCheck, AlertTriangle, Radio, Keyboard, ChevronDown, LogOut, User, Globe, Sun, Moon } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { useLanguage } from '@/context/LanguageContext';
+import { applyTheme, getStoredTheme, type AppTheme } from '@/lib/theme';
 
 interface AccountHeaderProps {
   account: AccountSummary;
@@ -23,6 +24,18 @@ export const AccountHeader: React.FC<AccountHeaderProps> = ({
   const { language, setLanguage, t } = useLanguage();
   const [showSubMenu, setShowSubMenu] = useState(false);
   const [showUserMenu, setShowUserMenu] = useState(false);
+  const [theme, setTheme] = useState<AppTheme>('dark');
+
+  // Đồng bộ với theme đã persisted sau mount (SSR luôn dark → tránh lệch hydration).
+  React.useEffect(() => {
+    setTheme(getStoredTheme());
+  }, []);
+
+  const toggleTheme = () => {
+    const next: AppTheme = theme === 'dark' ? 'light' : 'dark';
+    setTheme(next);
+    applyTheme(next);
+  };
 
   const getMarginBadge = (status: MarginStatus) => {
     switch (status) {
@@ -95,7 +108,7 @@ export const AccountHeader: React.FC<AccountHeaderProps> = ({
           </div>
           <div>
             <div style={{ fontWeight: 800, fontSize: '15px', color: 'var(--text-on-dark)', letterSpacing: '-0.3px' }}>
-              FCOM <span style={{ color: 'var(--primary)', fontSize: '11px', fontWeight: 600 }}>PRO</span>
+              SACT <span style={{ color: 'var(--primary)', fontSize: '11px', fontWeight: 600 }}>PRO</span>
             </div>
           </div>
         </div>
@@ -134,8 +147,8 @@ export const AccountHeader: React.FC<AccountHeaderProps> = ({
                 left: 0,
                 marginTop: '4px',
                 width: '180px',
-                backgroundColor: '#1e2329',
-                border: '1px solid #2b3139',
+                backgroundColor: 'var(--surface-card-dark, #1e2329)',
+                border: '1px solid var(--hairline-on-dark, #2b3139)',
                 borderRadius: '4px',
                 boxShadow: '0 8px 16px rgba(0,0,0,0.5)',
                 overflow: 'hidden',
@@ -152,16 +165,15 @@ export const AccountHeader: React.FC<AccountHeaderProps> = ({
                   style={{
                     padding: '8px 12px',
                     fontSize: '12px',
-                    color: sa.subAccountNo === activeSubAccount?.subAccountNo ? '#fcd535' : '#eaecef',
+                    color: sa.subAccountNo === activeSubAccount?.subAccountNo ? 'var(--primary, #fcd535)' : 'var(--text-body, #eaecef)',
                     cursor: 'pointer',
-                    backgroundColor: sa.subAccountNo === activeSubAccount?.subAccountNo ? '#0b0e11' : 'transparent',
+                    backgroundColor: sa.subAccountNo === activeSubAccount?.subAccountNo ? 'var(--canvas-dark, #0b0e11)' : 'transparent',
                     display: 'flex',
                     justifyContent: 'space-between',
                   }}
-                  className="hover:bg-[#2b3139]"
                 >
                   <span>{sa.subAccountNo}</span>
-                  <span style={{ fontSize: '10px', color: '#707a8a' }}>{sa.accountType}</span>
+                  <span style={{ fontSize: '10px', color: 'var(--text-muted, #707a8a)' }}>{sa.accountType}</span>
                 </div>
               ))}
             </div>
@@ -174,21 +186,21 @@ export const AccountHeader: React.FC<AccountHeaderProps> = ({
         <div>
           <div style={{ fontSize: '10.5px', color: 'var(--text-muted)' }}>Tài Sản Ròng (NAV)</div>
           <div style={{ fontSize: '13px', fontWeight: 700, color: 'var(--text-on-dark)' }} className="tabular-nums">
-            {account.totalEquityVND.toLocaleString()} <span style={{ fontSize: '10px', color: 'var(--text-muted)' }}>VND</span>
+            {account.totalEquityVND.toLocaleString('vi-VN')} <span style={{ fontSize: '10px', color: 'var(--text-muted)' }}>VND</span>
           </div>
         </div>
 
         <div>
           <div style={{ fontSize: '10.5px', color: 'var(--text-muted)' }}>Ký Quỹ Khả Dụng</div>
           <div style={{ fontSize: '13px', fontWeight: 700, color: 'var(--trading-up)' }} className="tabular-nums">
-            {account.usableMarginVND.toLocaleString()} <span style={{ fontSize: '10px', color: 'var(--text-muted)' }}>VND</span>
+            {account.usableMarginVND.toLocaleString('vi-VN')} <span style={{ fontSize: '10px', color: 'var(--text-muted)' }}>VND</span>
           </div>
         </div>
 
         <div>
           <div style={{ fontSize: '10.5px', color: 'var(--text-muted)' }}>Tiền Mặt MXV</div>
           <div style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-body)' }} className="tabular-nums">
-            {account.cashMXV.toLocaleString()} <span style={{ fontSize: '10px', color: 'var(--text-muted)' }}>VND</span>
+            {account.cashMXV.toLocaleString('vi-VN')} <span style={{ fontSize: '10px', color: 'var(--text-muted)' }}>VND</span>
           </div>
         </div>
 
@@ -231,7 +243,7 @@ export const AccountHeader: React.FC<AccountHeaderProps> = ({
             backgroundColor: 'var(--canvas-dark)',
             border: '1px solid var(--hairline-on-dark)',
             borderRadius: 'var(--radius-sm)',
-            color: '#fcd535',
+            color: 'var(--primary, #fcd535)',
             fontSize: '11px',
             fontWeight: 700,
             cursor: 'pointer',
@@ -263,6 +275,28 @@ export const AccountHeader: React.FC<AccountHeaderProps> = ({
           <span>Phím tắt</span>
         </button>
 
+        {/* Theme toggle Sáng/Tối (UAT-004) */}
+        <button
+          type="button"
+          onClick={toggleTheme}
+          title={theme === 'dark' ? 'Chuyển sang giao diện Sáng' : 'Chuyển sang giao diện Tối'}
+          aria-label={theme === 'dark' ? 'Chuyển sang giao diện Sáng' : 'Chuyển sang giao diện Tối'}
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: '4px',
+            padding: '4px 8px',
+            backgroundColor: 'var(--canvas-dark)',
+            border: '1px solid var(--hairline-on-dark)',
+            borderRadius: 'var(--radius-sm)',
+            color: 'var(--primary, #fcd535)',
+            fontSize: '11px',
+            cursor: 'pointer',
+          }}
+        >
+          {theme === 'dark' ? <Sun size={13} /> : <Moon size={13} />}
+        </button>
+
         {/* WebSocket Connection indicator */}
         <div
           style={{
@@ -288,17 +322,17 @@ export const AccountHeader: React.FC<AccountHeaderProps> = ({
               alignItems: 'center',
               gap: '6px',
               padding: '4px 8px',
-              backgroundColor: '#1e2329',
-              border: '1px solid #2b3139',
+              backgroundColor: 'var(--surface-card-dark, #1e2329)',
+              border: '1px solid var(--hairline-on-dark, #2b3139)',
               borderRadius: '4px',
-              color: '#white',
+              color: 'var(--text-on-dark, #ffffff)',
               fontSize: '11px',
               cursor: 'pointer',
             }}
           >
-            <User size={13} color="#fcd535" />
-            <span style={{ fontWeight: 600, color: '#white' }}>{user?.fullName || 'NĐT'}</span>
-            <ChevronDown size={12} color="#707a8a" />
+            <User size={13} color="var(--primary, #fcd535)" />
+            <span style={{ fontWeight: 600, color: 'var(--text-on-dark, #ffffff)' }}>{user?.fullName || 'NĐT'}</span>
+            <ChevronDown size={12} color="var(--text-muted, #707a8a)" />
           </button>
 
           {showUserMenu && (
@@ -309,8 +343,8 @@ export const AccountHeader: React.FC<AccountHeaderProps> = ({
                 right: 0,
                 marginTop: '4px',
                 width: '160px',
-                backgroundColor: '#1e2329',
-                border: '1px solid #2b3139',
+                backgroundColor: 'var(--surface-card-dark, #1e2329)',
+                border: '1px solid var(--hairline-on-dark, #2b3139)',
                 borderRadius: '4px',
                 boxShadow: '0 8px 16px rgba(0,0,0,0.5)',
                 overflow: 'hidden',
@@ -325,13 +359,12 @@ export const AccountHeader: React.FC<AccountHeaderProps> = ({
                 style={{
                   padding: '10px 12px',
                   fontSize: '12px',
-                  color: '#f6465d',
+                  color: 'var(--trading-down, #f6465d)',
                   cursor: 'pointer',
                   display: 'flex',
                   alignItems: 'center',
                   gap: '8px',
                 }}
-                className="hover:bg-[#0b0e11]"
               >
                 <LogOut size={14} />
                 <span>{t('logout')}</span>

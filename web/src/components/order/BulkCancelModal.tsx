@@ -2,7 +2,7 @@
 
 import React, { useState } from 'react';
 import { Order } from '@/types/trading';
-import { Trash2, AlertTriangle, X } from 'lucide-react';
+import { Trash2, X } from 'lucide-react';
 
 interface BulkCancelModalProps {
   orders: Order[];
@@ -33,75 +33,79 @@ export default function BulkCancelModal({
     onClose();
   };
 
+  const optionCard = (active: boolean, activeBorder: string, activeBg: string): React.CSSProperties => ({
+    padding: 12, borderRadius: 'var(--radius-md, 6px)',
+    display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+    cursor: 'pointer',
+    border: active ? `1px solid ${activeBorder}` : '1px solid var(--hairline-on-dark, #2b3139)',
+    background: active ? activeBg : 'var(--canvas-dark, #0b0e11)',
+  });
+
   return (
     <div className="modal-overlay">
-      <div className="modal-card max-w-md w-full p-5 bg-[#1e2329] border border-[#2b3139] rounded-lg text-white shadow-2xl">
-        <div className="flex items-center justify-between border-b border-[#2b3139] pb-3 mb-4">
-          <div className="flex items-center space-x-2 text-[#f6465d]">
-            <Trash2 className="w-5 h-5" />
-            <h3 className="text-sm font-bold text-white">Hủy Lệnh Hàng Loạt (Bulk Order Cancel)</h3>
+      <div className="modal-card" style={{ color: 'var(--text-on-dark, #ffffff)' }}>
+        <div style={{
+          display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+          borderBottom: '1px solid var(--hairline-on-dark, #2b3139)',
+          paddingBottom: 12, marginBottom: 16,
+        }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: 'var(--trading-down, #f6465d)' }}>
+            <Trash2 style={{ width: 20, height: 20 }} />
+            <h3 style={{ fontSize: 14, fontWeight: 700, color: 'var(--text-on-dark, #ffffff)' }}>Hủy Lệnh Hàng Loạt (Bulk Order Cancel)</h3>
           </div>
-          <button onClick={onClose} className="text-[#707a8a] hover:text-white">
-            <X className="w-4 h-4" />
+          <button onClick={onClose} style={{ background: 'transparent', border: 'none', color: 'var(--text-muted, #707a8a)', cursor: 'pointer' }} aria-label="Đóng">
+            <X style={{ width: 16, height: 16 }} />
           </button>
         </div>
 
-        <p className="text-xs text-[#929aa5] mb-4">
+        <p style={{ fontSize: 12, color: 'var(--text-muted-strong, #929aa5)', marginBottom: 16 }}>
           Vui lòng chọn điều kiện hủy tất cả các lệnh đang chờ khớp (Working Orders). Thao tác không thể hoàn tác.
         </p>
 
-        <div className="space-y-2 mb-5 text-xs">
-          <label
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 20, fontSize: 12 }}>
+          <div
             onClick={() => setFilterOption('ALL')}
-            className={`p-3 border rounded flex items-center justify-between cursor-pointer transition-colors ${
-              filterOption === 'ALL'
-                ? 'border-[#fcd535] bg-[rgba(252,213,53,0.08)]'
-                : 'border-[#2b3139] bg-[#0b0e11] hover:border-[#707a8a]'
-            }`}
+            style={optionCard(filterOption === 'ALL', 'var(--primary, #fcd535)', 'rgba(252,213,53,0.08)')}
           >
             <div>
-              <div className="font-bold text-white">Hủy Tất Cả Lệnh Chờ (ALL)</div>
-              <div className="text-[10px] text-[#707a8a]">Bao gồm cả lệnh Mua và lệnh Bán</div>
+              <div style={{ fontWeight: 700, color: 'var(--text-on-dark, #ffffff)' }}>Hủy Tất Cả Lệnh Chờ (ALL)</div>
+              <div style={{ fontSize: 10, color: 'var(--text-muted, #707a8a)' }}>Bao gồm cả lệnh Mua và lệnh Bán</div>
             </div>
-            <span className="font-mono font-bold text-[#fcd535] text-sm">{workingOrders.length} lệnh</span>
-          </label>
+            <span className="tabular-nums" style={{ fontFamily: 'var(--font-mono)', fontWeight: 700, color: 'var(--primary, #fcd535)', fontSize: 14 }}>{workingOrders.length} lệnh</span>
+          </div>
 
-          <label
+          <div
             onClick={() => setFilterOption('BUY')}
-            className={`p-3 border rounded flex items-center justify-between cursor-pointer transition-colors ${
-              filterOption === 'BUY'
-                ? 'border-[#0ecb81] bg-[rgba(14,203,129,0.08)]'
-                : 'border-[#2b3139] bg-[#0b0e11] hover:border-[#707a8a]'
-            }`}
+            style={optionCard(filterOption === 'BUY', 'var(--trading-up, #0ecb81)', 'var(--trading-up-bg, rgba(14,203,129,0.12))')}
           >
             <div>
-              <div className="font-bold text-[#0ecb81]">Chỉ Hủy Tất Cả Lệnh MUA (BUY)</div>
-              <div className="text-[10px] text-[#707a8a]">Giữ lại toàn bộ lệnh Bán</div>
+              <div style={{ fontWeight: 700, color: 'var(--trading-up, #0ecb81)' }}>Chỉ Hủy Tất Cả Lệnh MUA (BUY)</div>
+              <div style={{ fontSize: 10, color: 'var(--text-muted, #707a8a)' }}>Giữ lại toàn bộ lệnh Bán</div>
             </div>
-            <span className="font-mono font-bold text-[#0ecb81] text-sm">{buyCount} lệnh</span>
-          </label>
+            <span className="tabular-nums" style={{ fontFamily: 'var(--font-mono)', fontWeight: 700, color: 'var(--trading-up, #0ecb81)', fontSize: 14 }}>{buyCount} lệnh</span>
+          </div>
 
-          <label
+          <div
             onClick={() => setFilterOption('SELL')}
-            className={`p-3 border rounded flex items-center justify-between cursor-pointer transition-colors ${
-              filterOption === 'SELL'
-                ? 'border-[#f6465d] bg-[rgba(246,70,93,0.08)]'
-                : 'border-[#2b3139] bg-[#0b0e11] hover:border-[#707a8a]'
-            }`}
+            style={optionCard(filterOption === 'SELL', 'var(--trading-down, #f6465d)', 'var(--trading-down-bg, rgba(246,70,93,0.12))')}
           >
             <div>
-              <div className="font-bold text-[#f6465d]">Chỉ Hủy Tất Cả Lệnh BÁN (SELL)</div>
-              <div className="text-[10px] text-[#707a8a]">Giữ lại toàn bộ lệnh Mua</div>
+              <div style={{ fontWeight: 700, color: 'var(--trading-down, #f6465d)' }}>Chỉ Hủy Tất Cả Lệnh BÁN (SELL)</div>
+              <div style={{ fontSize: 10, color: 'var(--text-muted, #707a8a)' }}>Giữ lại toàn bộ lệnh Mua</div>
             </div>
-            <span className="font-mono font-bold text-[#f6465d] text-sm">{sellCount} lệnh</span>
-          </label>
+            <span className="tabular-nums" style={{ fontFamily: 'var(--font-mono)', fontWeight: 700, color: 'var(--trading-down, #f6465d)', fontSize: 14 }}>{sellCount} lệnh</span>
+          </div>
         </div>
 
-        <div className="flex space-x-3">
+        <div style={{ display: 'flex', gap: 12 }}>
           <button
             type="button"
             onClick={onClose}
-            className="w-1/3 bg-[#2b3139] hover:bg-[#363e47] text-white font-medium py-2 rounded text-xs transition-colors"
+            style={{
+              width: '33%', background: 'var(--surface-elevated-dark, #2b3139)',
+              color: 'var(--text-on-dark, #ffffff)', fontWeight: 500,
+              padding: '8px 0', borderRadius: 'var(--radius-md, 6px)', fontSize: 12,
+            }}
           >
             Đóng
           </button>
@@ -109,7 +113,13 @@ export default function BulkCancelModal({
             type="button"
             disabled={targetCount === 0}
             onClick={handleExecute}
-            className="flex-1 bg-[#f6465d] hover:bg-[#d9384d] text-white font-bold py-2 rounded text-xs transition-colors disabled:opacity-50"
+            style={{
+              flex: 1, background: 'var(--trading-down, #f6465d)', color: '#ffffff',
+              fontWeight: 700, padding: '8px 0',
+              borderRadius: 'var(--radius-md, 6px)', fontSize: 12,
+              opacity: targetCount === 0 ? 0.5 : 1,
+              cursor: targetCount === 0 ? 'not-allowed' : 'pointer',
+            }}
           >
             Xác Nhận Hủy ({targetCount} Lệnh)
           </button>

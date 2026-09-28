@@ -48,7 +48,7 @@ export default function SystemStatusPage() {
       <div style={{ marginBottom: 20 }}>
         <h1 style={{ margin: 0, fontSize: 20, fontWeight: 700 }}>ĐÓNG / MỞ CỬA HỆ THỐNG GIAO DỊCH (HDSD 2.6.1 & 2.6.2)</h1>
         <p style={{ margin: '4px 0 0', fontSize: 13, color: 'var(--text-secondary, #848e9c)' }}>
-          Quản lý trạng thái mở/đóng cửa hệ thống FCOM Backoffice và phiên giao dịch MXV
+          Quản lý trạng thái mở/đóng cửa hệ thống SACT Backoffice và phiên giao dịch MXV
         </p>
       </div>
 

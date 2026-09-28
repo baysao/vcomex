@@ -1,9 +1,11 @@
 'use client';
 
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
+import { Sun, Moon } from 'lucide-react';
 import { BackofficeProvider, useBackoffice } from './context';
+import { applyTheme, getStoredTheme, type AppTheme } from '@/lib/theme';
 
 const NAV_ITEMS = [
   { href: '/backoffice', label: 'Dashboard', icon: '📊' },
@@ -53,6 +55,18 @@ const ROLE_LABELS: Record<string, string> = {
 function BackofficeShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const { currentRole, setCurrentRole, currentUserId, currentUserName } = useBackoffice();
+  const [theme, setTheme] = useState<AppTheme>('dark');
+
+  // Đồng bộ với theme đã persisted sau mount (SSR luôn dark → tránh lệch hydration).
+  useEffect(() => {
+    setTheme(getStoredTheme());
+  }, []);
+
+  const toggleTheme = () => {
+    const next: AppTheme = theme === 'dark' ? 'light' : 'dark';
+    setTheme(next);
+    applyTheme(next);
+  };
 
   return (
     <div style={{
@@ -72,7 +86,7 @@ function BackofficeShell({ children }: { children: React.ReactNode }) {
       }}>
         <div style={{ padding: '20px 16px 16px', borderBottom: '1px solid var(--hairline-on-dark, #2b3139)' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <span style={{ fontSize: 24, fontWeight: 700, color: 'var(--primary, #fcd535)', letterSpacing: '-0.5px' }}>FCom</span>
+            <span style={{ fontSize: 24, fontWeight: 700, color: 'var(--primary, #fcd535)', letterSpacing: '-0.5px' }}>SACT</span>
             <span style={{
               fontSize: 11, fontWeight: 600, color: 'var(--text-secondary, #848e9c)',
               background: 'var(--canvas-dark, #0b0e11)', padding: '2px 8px',
@@ -130,7 +144,7 @@ function BackofficeShell({ children }: { children: React.ReactNode }) {
       </aside>
 
       {/* Main */}
-      <main style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+      <main style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden', minHeight: 0 }}>
         <header style={{
           height: 48, minHeight: 48, display: 'flex', alignItems: 'center', justifyContent: 'space-between',
           padding: '0 20px', borderBottom: '1px solid var(--hairline-on-dark, #2b3139)',
@@ -140,6 +154,21 @@ function BackofficeShell({ children }: { children: React.ReactNode }) {
             {NAV_ITEMS.find((n) => n.href === pathname)?.label || 'Backoffice'}
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12, fontSize: 12, color: 'var(--text-secondary, #848e9c)' }}>
+            <button
+              type="button"
+              onClick={toggleTheme}
+              title={theme === 'dark' ? 'Chuyển sang giao diện Sáng' : 'Chuyển sang giao diện Tối'}
+              aria-label={theme === 'dark' ? 'Chuyển sang giao diện Sáng' : 'Chuyển sang giao diện Tối'}
+              style={{
+                display: 'flex', alignItems: 'center', padding: 6,
+                background: 'transparent',
+                border: '1px solid var(--hairline-on-dark, #2b3139)',
+                borderRadius: 'var(--radius-sm, 4px)',
+                color: 'var(--primary, #fcd535)', cursor: 'pointer',
+              }}
+            >
+              {theme === 'dark' ? <Sun size={14} /> : <Moon size={14} />}
+            </button>
             <span style={{
               padding: '3px 10px', borderRadius: 'var(--radius-pill, 9999px)',
               background: currentRole === 'ROLE_ADMIN' ? 'rgba(252,213,53,0.15)' :
@@ -151,7 +180,7 @@ function BackofficeShell({ children }: { children: React.ReactNode }) {
             <span>🟢 Online</span>
           </div>
         </header>
-        <div style={{ flex: 1, overflow: 'auto', padding: 20 }}>{children}</div>
+        <div style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: 20 }}>{children}</div>
       </main>
     </div>
   );

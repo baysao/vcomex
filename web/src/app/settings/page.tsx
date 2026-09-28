@@ -7,12 +7,29 @@ import ProfileForm from '@/components/settings/ProfileForm';
 import ServiceSubscription from '@/components/settings/ServiceSubscription';
 import { Settings, User, Bell } from 'lucide-react';
 
+const tabBtnBase: React.CSSProperties = {
+  padding: '12px 16px', display: 'flex', alignItems: 'center', gap: 8,
+  border: 'none', borderBottom: '2px solid transparent', background: 'transparent',
+  fontSize: 12, fontWeight: 700, cursor: 'pointer',
+};
+
 export default function SettingsPage() {
   const { account, wsLatencyMs, wsConnected } = useTradingState();
   const [activeTab, setActiveTab] = useState<'PROFILE' | 'SUBSCRIPTION'>('PROFILE');
 
+  const tabStyle = (active: boolean): React.CSSProperties => ({
+    ...tabBtnBase,
+    borderBottom: active ? '2px solid var(--primary, #fcd535)' : '2px solid transparent',
+    color: active ? 'var(--primary, #fcd535)' : 'var(--text-muted, #707a8a)',
+    background: active ? 'var(--surface-card-dark, #1e2329)' : 'transparent',
+  });
+
   return (
-    <div className="min-h-screen bg-[#0b0e11] text-white flex flex-col font-sans">
+    <div style={{
+      minHeight: '100vh', background: 'var(--canvas-dark, #0b0e11)',
+      color: 'var(--text-on-dark, #ffffff)', display: 'flex', flexDirection: 'column',
+      fontFamily: 'var(--font-text)',
+    }}>
       {/* Header */}
       <AccountHeader
         account={account}
@@ -22,14 +39,17 @@ export default function SettingsPage() {
       />
 
       {/* Main Container */}
-      <main className="flex-1 p-6 max-w-7xl w-full mx-auto space-y-6">
+      <main style={{ flex: 1, padding: 24, paddingBottom: 76, maxWidth: 1280, width: '100%', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 24 }}>
         {/* Title */}
-        <div className="flex items-center justify-between border-b border-[#2b3139] pb-4">
-          <div className="flex items-center space-x-3">
-            <Settings className="w-7 h-7 text-[#fcd535]" />
+        <div style={{
+          display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+          borderBottom: '1px solid var(--hairline-on-dark, #2b3139)', paddingBottom: 16,
+        }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+            <Settings style={{ width: 28, height: 28, color: 'var(--primary, #fcd535)' }} />
             <div>
-              <h1 className="text-xl font-bold text-white">Cài Đặt Tài Khoản &amp; Đăng Ký Dịch Vụ (HDSD 3.7)</h1>
-              <p className="text-xs text-[#707a8a]">
+              <h1 style={{ fontSize: 20, fontWeight: 700, color: 'var(--text-on-dark, #ffffff)' }}>Cài Đặt Tài Khoản &amp; Đăng Ký Dịch Vụ (HDSD 3.7)</h1>
+              <p style={{ fontSize: 12, color: 'var(--text-muted, #707a8a)' }}>
                 Quản lý hồ sơ cá nhân KYC, cập nhật thông tin liên hệ &amp; tùy chỉnh dịch vụ báo cáo
               </p>
             </div>
@@ -37,30 +57,14 @@ export default function SettingsPage() {
         </div>
 
         {/* Navigation Tabs */}
-        <div className="flex border-b border-[#2b3139] space-x-2 text-xs font-bold">
-          <button
-            type="button"
-            onClick={() => setActiveTab('PROFILE')}
-            className={`px-4 py-3 flex items-center space-x-2 border-b-2 transition-colors ${
-              activeTab === 'PROFILE'
-                ? 'border-[#fcd535] text-[#fcd535] bg-[#1e2329]'
-                : 'border-transparent text-[#707a8a] hover:text-white'
-            }`}
-          >
-            <User className="w-4 h-4" />
+        <div style={{ display: 'flex', borderBottom: '1px solid var(--hairline-on-dark, #2b3139)', gap: 8, fontSize: 12, fontWeight: 700 }}>
+          <button type="button" onClick={() => setActiveTab('PROFILE')} style={tabStyle(activeTab === 'PROFILE')}>
+            <User style={{ width: 16, height: 16 }} />
             <span>1. Hồ Sơ Cá Nhân &amp; KYC</span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => setActiveTab('SUBSCRIPTION')}
-            className={`px-4 py-3 flex items-center space-x-2 border-b-2 transition-colors ${
-              activeTab === 'SUBSCRIPTION'
-                ? 'border-[#fcd535] text-[#fcd535] bg-[#1e2329]'
-                : 'border-transparent text-[#707a8a] hover:text-white'
-            }`}
-          >
-            <Bell className="w-4 h-4" />
+          <button type="button" onClick={() => setActiveTab('SUBSCRIPTION')} style={tabStyle(activeTab === 'SUBSCRIPTION')}>
+            <Bell style={{ width: 16, height: 16 }} />
             <span>2. Đăng Ký Dịch Vụ Giá Trị Gia Tăng</span>
           </button>
         </div>

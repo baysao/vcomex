@@ -13,6 +13,27 @@ export interface PriceAlert {
   createdAt: string;
 }
 
+const cardStyle: React.CSSProperties = {
+  background: 'var(--surface-card-dark, #1e2329)',
+  border: '1px solid var(--hairline-on-dark, #2b3139)',
+  borderRadius: 'var(--radius-lg, 8px)', padding: 20,
+  color: 'var(--text-on-dark, #ffffff)',
+  display: 'flex', flexDirection: 'column', gap: 20,
+};
+
+const fieldLabel: React.CSSProperties = {
+  display: 'block', color: 'var(--text-body, #eaecef)',
+  marginBottom: 4, fontWeight: 500, fontSize: 12,
+};
+
+const darkInput: React.CSSProperties = {
+  width: '100%', padding: '8px 12px', fontSize: 13,
+  color: 'var(--text-on-dark, #ffffff)',
+  background: 'var(--surface-elevated-dark, #2b3139)',
+  border: '1px solid var(--hairline-on-dark, #2b3139)',
+  borderRadius: 'var(--radius-md, 6px)',
+};
+
 export default function PriceAlertModal() {
   const [alerts, setAlerts] = useState<PriceAlert[]>([
     {
@@ -91,11 +112,14 @@ export default function PriceAlertModal() {
   };
 
   return (
-    <div className="bg-[#1e2329] border border-[#2b3139] rounded-lg p-5 text-white shadow-xl space-y-5">
-      <div className="flex items-center justify-between border-b border-[#2b3139] pb-3">
-        <div className="flex items-center space-x-2">
-          <Bell className="w-5 h-5 text-[#fcd535]" />
-          <h2 className="text-sm font-bold text-white uppercase tracking-wider">
+    <div style={cardStyle}>
+      <div style={{
+        display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+        borderBottom: '1px solid var(--hairline-on-dark, #2b3139)', paddingBottom: 12,
+      }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <Bell style={{ width: 20, height: 20, color: 'var(--primary, #fcd535)' }} />
+          <h2 style={{ fontSize: 14, fontWeight: 700, color: 'var(--text-on-dark, #ffffff)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
             Cài Đặt Cảnh Báo Giá Chủ Động (Price Alerts - HDSD 3.4.2)
           </h2>
         </div>
@@ -103,34 +127,46 @@ export default function PriceAlertModal() {
         <button
           type="button"
           onClick={playTestAudio}
-          className="px-3 py-1 bg-[#2b3139] hover:bg-[#363e47] text-white text-xs font-semibold rounded flex items-center space-x-1 transition-colors"
+          style={{
+            padding: '4px 12px', background: 'var(--surface-elevated-dark, #2b3139)',
+            color: 'var(--text-on-dark, #ffffff)', fontSize: 12, fontWeight: 600,
+            borderRadius: 'var(--radius-md, 6px)',
+            display: 'flex', alignItems: 'center', gap: 4,
+          }}
         >
-          <Volume2 className="w-4 h-4 text-[#0ecb81]" />
+          <Volume2 style={{ width: 16, height: 16, color: 'var(--trading-up, #0ecb81)' }} />
           <span>Thử Chuông Cảnh Báo</span>
         </button>
       </div>
 
       {successMsg && (
-        <div className="p-3 bg-[rgba(14,203,129,0.1)] border border-[#0ecb81] rounded text-[#0ecb81] text-xs flex items-center space-x-2">
-          <CheckCircle2 className="w-4 h-4 flex-shrink-0" />
+        <div style={{
+          padding: 12, background: 'var(--trading-up-bg, rgba(14,203,129,0.12))',
+          border: '1px solid var(--trading-up, #0ecb81)',
+          borderRadius: 'var(--radius-md, 6px)',
+          color: 'var(--trading-up, #0ecb81)', fontSize: 12,
+          display: 'flex', alignItems: 'center', gap: 8,
+        }}>
+          <CheckCircle2 style={{ width: 16, height: 16, flexShrink: 0 }} />
           <span>{successMsg}</span>
         </div>
       )}
 
       {/* New Alert Form */}
-      <form onSubmit={handleAddAlert} className="p-4 bg-[#0b0e11] border border-[#2b3139] rounded space-y-3 text-xs">
-        <div className="font-bold text-[#fcd535] flex items-center">
-          <Plus className="w-4 h-4 mr-1" /> Thêm Cảnh Báo Giá Mới
+      <form onSubmit={handleAddAlert} style={{
+        padding: 16, background: 'var(--canvas-dark, #0b0e11)',
+        border: '1px solid var(--hairline-on-dark, #2b3139)',
+        borderRadius: 'var(--radius-md, 6px)',
+        display: 'flex', flexDirection: 'column', gap: 12, fontSize: 12,
+      }}>
+        <div style={{ fontWeight: 700, color: 'var(--primary, #fcd535)', display: 'flex', alignItems: 'center' }}>
+          <Plus style={{ width: 16, height: 16, marginRight: 4 }} /> Thêm Cảnh Báo Giá Mới
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 12 }}>
           <div>
-            <label className="block text-[#eaecef] mb-1 font-medium">Hợp Đồng Phái Sinh</label>
-            <select
-              value={contractCode}
-              onChange={(e) => setContractCode(e.target.value)}
-              className="w-full bg-[#1e2329] border border-[#2b3139] rounded px-3 py-2 text-white font-bold outline-none focus:border-[#fcd535]"
-            >
+            <label style={fieldLabel}>Hợp Đồng Phái Sinh</label>
+            <select value={contractCode} onChange={(e) => setContractCode(e.target.value)} style={{ ...darkInput, fontWeight: 700 }}>
               <option value="ZWEU24">ZWEU24 (Lúa mì)</option>
               <option value="CLEV24">CLEV24 (Dầu thô WTI)</option>
               <option value="ZCEU24">ZCEU24 (Ngô)</option>
@@ -139,11 +175,11 @@ export default function PriceAlertModal() {
           </div>
 
           <div>
-            <label className="block text-[#eaecef] mb-1 font-medium">Điều Kiện Cảnh Báo</label>
+            <label style={fieldLabel}>Điều Kiện Cảnh Báo</label>
             <select
               value={condition}
               onChange={(e) => setCondition(e.target.value as 'ABOVE' | 'BELOW')}
-              className="w-full bg-[#1e2329] border border-[#2b3139] rounded px-3 py-2 text-white font-bold outline-none focus:border-[#fcd535]"
+              style={{ ...darkInput, fontWeight: 700 }}
             >
               <option value="ABOVE">Giá chạm hoặc vượt lên (≥)</option>
               <option value="BELOW">Giá chạm hoặc giảm xuống (≤)</option>
@@ -151,33 +187,38 @@ export default function PriceAlertModal() {
           </div>
 
           <div>
-            <label className="block text-[#eaecef] mb-1 font-medium">Giá Mục Tiêu</label>
+            <label style={fieldLabel}>Giá Mục Tiêu</label>
             <input
               type="number"
               step="0.01"
               value={targetPriceStr}
               onChange={(e) => setTargetPriceStr(e.target.value)}
               placeholder="580.0"
-              className="w-full bg-[#1e2329] border border-[#2b3139] rounded px-3 py-2 text-white font-mono font-bold outline-none focus:border-[#fcd535]"
+              className="tabular-nums"
+              style={{ ...darkInput, fontFamily: 'var(--font-mono)', fontWeight: 700 }}
             />
           </div>
 
           <div>
-            <label className="block text-[#eaecef] mb-1 font-medium">Ghi Chú Nhắc Nhở</label>
+            <label style={fieldLabel}>Ghi Chú Nhắc Nhở</label>
             <input
               type="text"
               value={note}
               onChange={(e) => setNote(e.target.value)}
               placeholder="VD: Cắt lỗ / Chốt lời..."
-              className="w-full bg-[#1e2329] border border-[#2b3139] rounded px-3 py-2 text-white outline-none focus:border-[#fcd535]"
+              style={darkInput}
             />
           </div>
         </div>
 
-        <div className="flex justify-end pt-1">
+        <div style={{ display: 'flex', justifyContent: 'flex-end', paddingTop: 4 }}>
           <button
             type="submit"
-            className="px-4 py-2 bg-[#fcd535] hover:bg-[#f0b90b] text-[#181a20] font-bold rounded transition-colors"
+            style={{
+              padding: '8px 16px', background: 'var(--primary, #fcd535)',
+              color: 'var(--on-primary, #181a20)', fontWeight: 700,
+              borderRadius: 'var(--radius-md, 6px)', fontSize: 12,
+            }}
           >
             Tạo Cảnh Báo
           </button>
@@ -185,49 +226,59 @@ export default function PriceAlertModal() {
       </form>
 
       {/* Alert List */}
-      <div className="space-y-2">
-        <h3 className="text-xs font-bold text-[#707a8a] uppercase">Danh Sách Cảnh Báo Đang Hoạt Động</h3>
-        <div className="space-y-2">
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+        <h3 style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-muted, #707a8a)', textTransform: 'uppercase' }}>Danh Sách Cảnh Báo Đang Hoạt Động</h3>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           {alerts.map((alt) => (
             <div
               key={alt.id}
-              className={`p-3 border rounded flex items-center justify-between text-xs transition-colors ${
-                alt.active
-                  ? 'bg-[#0b0e11] border-[#2b3139]'
-                  : 'bg-[#0b0e11] border-[#2b3139] opacity-50'
-              }`}
+              style={{
+                padding: 12, borderRadius: 'var(--radius-md, 6px)',
+                display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+                fontSize: 12,
+                background: 'var(--canvas-dark, #0b0e11)',
+                border: '1px solid var(--hairline-on-dark, #2b3139)',
+                opacity: alt.active ? 1 : 0.5,
+              }}
             >
-              <div className="flex items-center space-x-3">
-                <Bell className={`w-4 h-4 ${alt.active ? 'text-[#fcd535]' : 'text-[#707a8a]'}`} />
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                <Bell style={{
+                  width: 16, height: 16,
+                  color: alt.active ? 'var(--primary, #fcd535)' : 'var(--text-muted, #707a8a)',
+                }} />
                 <div>
-                  <div className="font-bold text-white flex items-center space-x-2">
+                  <div style={{ fontWeight: 700, color: 'var(--text-on-dark, #ffffff)', display: 'flex', alignItems: 'center', gap: 8 }}>
                     <span>{alt.contractCode}</span>
-                    <span className="text-[#fcd535] font-mono">
+                    <span className="tabular-nums" style={{ color: 'var(--primary, #fcd535)', fontFamily: 'var(--font-mono)' }}>
                       {alt.condition === 'ABOVE' ? '≥' : '≤'} {alt.targetPrice.toFixed(1)}
                     </span>
                   </div>
-                  <div className="text-[11px] text-[#707a8a]">{alt.note}</div>
+                  <div style={{ fontSize: 11, color: 'var(--text-muted, #707a8a)' }}>{alt.note}</div>
                 </div>
               </div>
 
-              <div className="flex items-center space-x-3">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
                 <button
                   type="button"
                   onClick={() => toggleActive(alt.id)}
-                  className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                    alt.active
-                      ? 'bg-[rgba(14,203,129,0.15)] text-[#0ecb81]'
-                      : 'bg-[#2b3139] text-[#707a8a]'
-                  }`}
+                  style={{
+                    padding: '2px 8px', borderRadius: 'var(--radius-sm, 4px)',
+                    fontSize: 10, fontWeight: 700,
+                    background: alt.active
+                      ? 'var(--trading-up-bg, rgba(14,203,129,0.12))'
+                      : 'var(--surface-elevated-dark, #2b3139)',
+                    color: alt.active ? 'var(--trading-up, #0ecb81)' : 'var(--text-muted, #707a8a)',
+                  }}
                 >
                   {alt.active ? 'Đang Bật' : 'Đã Tắt'}
                 </button>
                 <button
                   type="button"
                   onClick={() => deleteAlert(alt.id)}
-                  className="text-[#f6465d] hover:text-white transition-colors"
+                  style={{ background: 'transparent', border: 'none', color: 'var(--trading-down, #f6465d)', cursor: 'pointer' }}
+                  aria-label="Xóa cảnh báo"
                 >
-                  <Trash2 className="w-4 h-4" />
+                  <Trash2 style={{ width: 16, height: 16 }} />
                 </button>
               </div>
             </div>

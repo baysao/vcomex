@@ -244,7 +244,7 @@ export const PortfolioTabs: React.FC<PortfolioTabsProps> = ({
                       {isProfit ? `+${pos.unrealizedPnLUSD.toFixed(2)}` : pos.unrealizedPnLUSD.toFixed(2)}
                     </div>
                     <div style={{ textAlign: 'right', fontWeight: 700, color: pnlColor }}>
-                      {isProfit ? `+${pos.unrealizedPnLVND.toLocaleString()}` : pos.unrealizedPnLVND.toLocaleString()}
+                      {isProfit ? `+${pos.unrealizedPnLVND.toLocaleString('vi-VN')}` : pos.unrealizedPnLVND.toLocaleString('vi-VN')}
                     </div>
 
                     {/* Actions: Partial close, Reverse, Full Close */}

@@ -94,44 +94,57 @@ export default function MarginViolationsPage() {
   };
 
   return (
-    <div className="p-6 space-y-6 bg-gray-950 min-h-screen text-gray-100">
-      <div className="flex items-center justify-between">
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
         <div>
-          <h1 className="text-2xl font-bold text-white tracking-tight">Xử Lý Vi Phạm Ký Quỹ</h1>
-          <p className="text-sm text-gray-400">
+          <h1 style={{ fontSize: 24, fontWeight: 700, color: 'var(--text-on-dark, #ffffff)', letterSpacing: '-0.3px' }}>Xử Lý Vi Phạm Ký Quỹ</h1>
+          <p style={{ fontSize: 14, color: 'var(--text-muted, #707a8a)' }}>
             Giám sát danh sách vi phạm Call Margin (AF &lt; 80%) và Force Close (AF &lt; 70%) theo quy định HDSD Section 2.8.2 - 2.8.5
           </p>
         </div>
       </div>
 
       {notification && (
-        <div className="p-4 rounded-xl bg-emerald-950/80 border border-emerald-500/50 text-emerald-300 font-medium text-sm flex items-center justify-between animate-fade-in shadow-lg">
+        <div style={{
+          padding: 16, borderRadius: 'var(--radius-xl, 12px)',
+          background: 'var(--trading-up-bg, rgba(14,203,129,0.12))',
+          border: '1px solid rgba(14,203,129,0.5)',
+          color: 'var(--trading-up, #0ecb81)', fontWeight: 500, fontSize: 14,
+          display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+        }}>
           <span>{notification}</span>
-          <button onClick={() => setNotification(null)} className="text-emerald-400 hover:text-white">✕</button>
+          <button onClick={() => setNotification(null)} style={{ background: 'transparent', border: 'none', color: 'var(--trading-up, #0ecb81)', cursor: 'pointer', fontSize: 14 }} aria-label="Đóng thông báo">✕</button>
         </div>
       )}
 
       {/* Tabs */}
-      <div className="flex space-x-2 border-b border-gray-800 pb-2">
+      <div style={{ display: 'flex', gap: 8, borderBottom: '1px solid var(--hairline-on-dark, #2b3139)', paddingBottom: 8 }}>
         {[
           { key: 'ALL', label: 'Tất cả vi phạm' },
           { key: 'MXV_CALL_MARGIN', label: 'MXV Call Margin' },
           { key: 'TVKD_CALL_MARGIN', label: 'TVKD Call Margin' },
           { key: 'MXV_FORCE_CLOSE', label: 'MXV Force Close' },
           { key: 'TVKD_FORCE_CLOSE', label: 'TVKD Force Close' },
-        ].map((tab) => (
-          <button
-            key={tab.key}
-            onClick={() => setActiveTab(tab.key)}
-            className={`px-4 py-2 rounded-t-lg text-sm font-semibold transition-colors ${
-              activeTab === tab.key
-                ? 'bg-gray-800 text-blue-400 border-b-2 border-blue-500'
-                : 'text-gray-400 hover:text-gray-200 hover:bg-gray-900'
-            }`}
-          >
-            {tab.label}
-          </button>
-        ))}
+        ].map((tab) => {
+          const active = activeTab === tab.key;
+          return (
+            <button
+              key={tab.key}
+              onClick={() => setActiveTab(tab.key)}
+              style={{
+                padding: '8px 16px', borderRadius: 'var(--radius-md, 6px) var(--radius-md, 6px) 0 0',
+                fontSize: 14, fontWeight: 600,
+                background: active ? 'var(--surface-elevated-dark, #2b3139)' : 'transparent',
+                color: active ? 'var(--info, #3b82f6)' : 'var(--text-muted, #707a8a)',
+                border: 'none',
+                borderBottom: active ? '2px solid var(--info, #3b82f6)' : '2px solid transparent',
+                cursor: 'pointer',
+              }}
+            >
+              {tab.label}
+            </button>
+          );
+        })}
       </div>
 
       {/* Risk Violation Table */}

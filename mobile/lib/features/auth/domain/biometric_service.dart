@@ -50,7 +50,7 @@ class BiometricService {
     }
     try {
       final ok = await _auth.authenticate(
-        localizedReason: 'Đăng nhập FCom bằng sinh trắc học',
+        localizedReason: 'Đăng nhập SACT bằng sinh trắc học',
         options: const AuthenticationOptions(stickyAuth: true),
       );
       return ok ? BiometricResult.success : BiometricResult.failed;

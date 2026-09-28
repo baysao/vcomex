@@ -17,94 +17,119 @@ export default function TwoFactorSetup() {
     setTimeout(() => setSuccessMsg(''), 3000);
   };
 
+  const methodCard = (active: boolean): React.CSSProperties => ({
+    padding: 16,
+    border: active ? '1px solid var(--primary, #fcd535)' : '1px solid var(--hairline-on-dark, #2b3139)',
+    borderRadius: 'var(--radius-md, 6px)',
+    background: active ? 'rgba(252,213,53,0.05)' : 'var(--canvas-dark, #0b0e11)',
+    cursor: 'pointer',
+  });
+
   return (
-    <div className="p-5 bg-[#1e2329] border border-[#2b3139] rounded-lg text-white">
-      <div className="flex items-center space-x-3 mb-4 text-[#fcd535] border-b border-[#2b3139] pb-3">
-        <ShieldCheck className="w-6 h-6" />
-        <h3 className="text-sm font-bold text-white">Xác Thực 2 Yếu Tố (2FA - Two-Factor Authentication)</h3>
+    <div style={{
+      padding: 20, background: 'var(--surface-card-dark, #1e2329)',
+      border: '1px solid var(--hairline-on-dark, #2b3139)',
+      borderRadius: 'var(--radius-lg, 8px)', color: 'var(--text-on-dark, #ffffff)',
+    }}>
+      <div style={{
+        display: 'flex', alignItems: 'center', gap: 12, marginBottom: 16,
+        color: 'var(--primary, #fcd535)',
+        borderBottom: '1px solid var(--hairline-on-dark, #2b3139)', paddingBottom: 12,
+      }}>
+        <ShieldCheck style={{ width: 24, height: 24 }} />
+        <h3 style={{ fontSize: 14, fontWeight: 700, color: 'var(--text-on-dark, #ffffff)' }}>Xác Thực 2 Yếu Tố (2FA - Two-Factor Authentication)</h3>
       </div>
 
-      <p className="text-xs text-[#929aa5] mb-5 leading-relaxed">
+      <p style={{ fontSize: 12, color: 'var(--text-muted-strong, #929aa5)', marginBottom: 20, lineHeight: 1.6 }}>
         Bảo vệ tài khoản giao dịch khỏi truy cập trái phép. Mỗi giao dịch hoặc đăng nhập trên thiết bị mới sẽ yêu cầu mã OTP thời gian thực.
       </p>
 
       {successMsg && (
-        <div className="mb-4 p-3 bg-[rgba(14,203,129,0.15)] border border-[#0ecb81] text-[#0ecb81] text-xs rounded flex items-center space-x-2">
-          <CheckCircle2 className="w-4 h-4 flex-shrink-0" />
+        <div style={{
+          marginBottom: 16, padding: 12,
+          background: 'var(--trading-up-bg, rgba(14,203,129,0.12))',
+          border: '1px solid var(--trading-up, #0ecb81)',
+          color: 'var(--trading-up, #0ecb81)', fontSize: 12, borderRadius: 'var(--radius-md, 6px)',
+          display: 'flex', alignItems: 'center', gap: 8,
+        }}>
+          <CheckCircle2 style={{ width: 16, height: 16, flexShrink: 0 }} />
           <span>{successMsg}</span>
         </div>
       )}
 
-      <form onSubmit={handleSave} className="space-y-4 text-xs">
-        <div className="grid grid-cols-2 gap-4">
+      <form onSubmit={handleSave} style={{ display: 'flex', flexDirection: 'column', gap: 16, fontSize: 12 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
           {/* Method 1: Google Authenticator */}
-          <div
-            onClick={() => setMethod('TOTP')}
-            className={`p-4 border rounded cursor-pointer transition-all ${
-              method === 'TOTP'
-                ? 'border-[#fcd535] bg-[rgba(252,213,53,0.05)]'
-                : 'border-[#2b3139] hover:border-[#707a8a] bg-[#0b0e11]'
-            }`}
-          >
-            <div className="flex items-center space-x-3 mb-2">
-              <Key className="w-5 h-5 text-[#fcd535]" />
-              <span className="font-bold text-white">Google Authenticator (TOTP)</span>
+          <div onClick={() => setMethod('TOTP')} style={methodCard(method === 'TOTP')}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 8 }}>
+              <Key style={{ width: 20, height: 20, color: 'var(--primary, #fcd535)' }} />
+              <span style={{ fontWeight: 700, color: 'var(--text-on-dark, #ffffff)' }}>Google Authenticator (TOTP)</span>
             </div>
-            <p className="text-[11px] text-[#707a8a]">
+            <p style={{ fontSize: 11, color: 'var(--text-muted, #707a8a)' }}>
               Sinh mã 6 số ứng dụng Authenticator không phụ thuộc sóng di động.
             </p>
           </div>
 
           {/* Method 2: SMS OTP */}
-          <div
-            onClick={() => setMethod('SMS')}
-            className={`p-4 border rounded cursor-pointer transition-all ${
-              method === 'SMS'
-                ? 'border-[#fcd535] bg-[rgba(252,213,53,0.05)]'
-                : 'border-[#2b3139] hover:border-[#707a8a] bg-[#0b0e11]'
-            }`}
-          >
-            <div className="flex items-center space-x-3 mb-2">
-              <Smartphone className="w-5 h-5 text-[#2dbdb6]" />
-              <span className="font-bold text-white">Tin Nhắn SMS OTP</span>
+          <div onClick={() => setMethod('SMS')} style={methodCard(method === 'SMS')}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 8 }}>
+              <Smartphone style={{ width: 20, height: 20, color: 'var(--color-floor, #2dbdb6)' }} />
+              <span style={{ fontWeight: 700, color: 'var(--text-on-dark, #ffffff)' }}>Tin Nhắn SMS OTP</span>
             </div>
-            <p className="text-[11px] text-[#707a8a]">
+            <p style={{ fontSize: 11, color: 'var(--text-muted, #707a8a)' }}>
               Nhận mã OTP qua tin nhắn SMS tới số di động đã đăng ký (***456).
             </p>
           </div>
         </div>
 
         {method === 'TOTP' && (
-          <div className="p-4 bg-[#0b0e11] border border-[#2b3139] rounded space-y-3">
-            <div className="flex items-center space-x-4">
-              <div className="w-24 h-24 bg-white p-1 rounded flex items-center justify-center">
-                <QrCode className="w-20 h-20 text-black" />
+          <div style={{
+            padding: 16, background: 'var(--canvas-dark, #0b0e11)',
+            border: '1px solid var(--hairline-on-dark, #2b3139)',
+            borderRadius: 'var(--radius-md, 6px)',
+            display: 'flex', flexDirection: 'column', gap: 12,
+          }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
+              <div style={{
+                width: 96, height: 96, background: '#ffffff', padding: 4,
+                borderRadius: 'var(--radius-sm, 4px)',
+                display: 'flex', alignItems: 'center', justifyContent: 'center',
+              }}>
+                <QrCode style={{ width: 80, height: 80, color: '#000000' }} />
               </div>
-              <div className="space-y-1">
-                <div className="font-bold text-white">Mã Khóa Bí Mật (Secret Key):</div>
-                <div className="font-mono text-[#fcd535] text-sm bg-[#1e2329] px-2 py-1 rounded inline-block">
-                  FCOM-9981-2283-MXV
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                <div style={{ fontWeight: 700, color: 'var(--text-on-dark, #ffffff)' }}>Mã Khóa Bí Mật (Secret Key):</div>
+                <div style={{
+                  fontFamily: 'var(--font-mono)', color: 'var(--primary, #fcd535)',
+                  fontSize: 14, background: 'var(--surface-card-dark, #1e2329)',
+                  padding: '4px 8px', borderRadius: 'var(--radius-sm, 4px)', display: 'inline-block',
+                }}>
+                  SACT-9981-2283-MXV
                 </div>
-                <p className="text-[10px] text-[#707a8a]">Quét mã QR trên bằng ứng dụng Google Authenticator hoặc Authy.</p>
+                <p style={{ fontSize: 10, color: 'var(--text-muted, #707a8a)' }}>Quét mã QR trên bằng ứng dụng Google Authenticator hoặc Authy.</p>
               </div>
             </div>
           </div>
         )}
 
-        <div className="pt-2 flex items-center justify-between">
-          <label className="flex items-center space-x-2 cursor-pointer">
+        <div style={{ paddingTop: 8, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
             <input
               type="checkbox"
               checked={enabled}
               onChange={(e) => setEnabled(e.target.checked)}
-              className="accent-[#fcd535] w-4 h-4"
+              style={{ width: 16, height: 16, accentColor: 'var(--primary, #fcd535)' }}
             />
-            <span className="text-white font-medium">Bật bảo vệ 2FA cho tất cả các giao dịch tiền &amp; đăng nhập</span>
+            <span style={{ color: 'var(--text-on-dark, #ffffff)', fontWeight: 500 }}>Bật bảo vệ 2FA cho tất cả các giao dịch tiền &amp; đăng nhập</span>
           </label>
 
           <button
             type="submit"
-            className="bg-[#fcd535] hover:bg-[#f0b90b] text-[#181a20] font-bold px-5 py-2 rounded text-xs transition-colors"
+            style={{
+              background: 'var(--primary, #fcd535)', color: 'var(--on-primary, #181a20)',
+              fontWeight: 700, padding: '8px 20px',
+              borderRadius: 'var(--radius-md, 6px)', fontSize: 12,
+            }}
           >
             Lưu Cấu Hình 2FA
           </button>

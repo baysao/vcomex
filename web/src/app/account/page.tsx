@@ -134,8 +134,22 @@ export default function AccountManagementPage() {
     'ASSET' | 'CASH_STATEMENT' | 'ORDERS' | 'TRADES' | 'REALIZED_PNL'
   >('ASSET');
 
+  const tabStyle = (active: boolean): React.CSSProperties => ({
+    padding: '12px 16px', display: 'flex', alignItems: 'center', gap: 8,
+    border: 'none', borderBottom: active
+      ? '2px solid var(--primary, #fcd535)'
+      : '2px solid transparent',
+    background: active ? 'var(--surface-card-dark, #1e2329)' : 'transparent',
+    color: active ? 'var(--primary, #fcd535)' : 'var(--text-muted, #707a8a)',
+    fontSize: 12, fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap',
+  });
+
   return (
-    <div className="min-h-screen bg-[#0b0e11] text-white flex flex-col font-sans">
+    <div style={{
+      minHeight: '100vh', background: 'var(--canvas-dark, #0b0e11)',
+      color: 'var(--text-on-dark, #ffffff)', display: 'flex', flexDirection: 'column',
+      fontFamily: 'var(--font-text)',
+    }}>
       {/* Header */}
       <AccountHeader
         account={account}
@@ -145,14 +159,17 @@ export default function AccountManagementPage() {
       />
 
       {/* Main Container */}
-      <main className="flex-1 p-6 max-w-7xl w-full mx-auto space-y-6">
+      <main style={{ flex: 1, padding: 24, paddingBottom: 76, maxWidth: 1280, width: '100%', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 24 }}>
         {/* Title */}
-        <div className="flex items-center justify-between border-b border-[#2b3139] pb-4">
-          <div className="flex items-center space-x-3">
-            <UserCheck className="w-7 h-7 text-[#fcd535]" />
+        <div style={{
+          display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+          borderBottom: '1px solid var(--hairline-on-dark, #2b3139)', paddingBottom: 16,
+        }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+            <UserCheck style={{ width: 28, height: 28, color: 'var(--primary, #fcd535)' }} />
             <div>
-              <h1 className="text-xl font-bold text-white">Quản Lý &amp; Báo Cáo Tài Khoản (HDSD 3.5)</h1>
-              <p className="text-xs text-[#707a8a]">
+              <h1 style={{ fontSize: 20, fontWeight: 700, color: 'var(--text-on-dark, #ffffff)' }}>Quản Lý &amp; Báo Cáo Tài Khoản (HDSD 3.5)</h1>
+              <p style={{ fontSize: 12, color: 'var(--text-muted, #707a8a)' }}>
                 Tổng hợp tài sản, sao kê dòng tiền, audit trail lịch sử đặt/khớp lệnh &amp; báo cáo Lãi/Lỗ
               </p>
             </div>
@@ -160,69 +177,29 @@ export default function AccountManagementPage() {
         </div>
 
         {/* Tab Navigation */}
-        <div className="flex border-b border-[#2b3139] space-x-2 text-xs font-bold overflow-x-auto">
-          <button
-            type="button"
-            onClick={() => setActiveTab('ASSET')}
-            className={`px-4 py-3 flex items-center space-x-2 border-b-2 transition-colors whitespace-nowrap ${
-              activeTab === 'ASSET'
-                ? 'border-[#fcd535] text-[#fcd535] bg-[#1e2329]'
-                : 'border-transparent text-[#707a8a] hover:text-white'
-            }`}
-          >
-            <PieChart className="w-4 h-4" />
+        <div style={{ display: 'flex', borderBottom: '1px solid var(--hairline-on-dark, #2b3139)', gap: 8, fontSize: 12, fontWeight: 700, overflowX: 'auto' }}>
+          <button type="button" onClick={() => setActiveTab('ASSET')} style={tabStyle(activeTab === 'ASSET')}>
+            <PieChart style={{ width: 16, height: 16 }} />
             <span>1. Tổng Quan Tài Sản (NAV)</span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => setActiveTab('CASH_STATEMENT')}
-            className={`px-4 py-3 flex items-center space-x-2 border-b-2 transition-colors whitespace-nowrap ${
-              activeTab === 'CASH_STATEMENT'
-                ? 'border-[#fcd535] text-[#fcd535] bg-[#1e2329]'
-                : 'border-transparent text-[#707a8a] hover:text-white'
-            }`}
-          >
-            <FileText className="w-4 h-4" />
+          <button type="button" onClick={() => setActiveTab('CASH_STATEMENT')} style={tabStyle(activeTab === 'CASH_STATEMENT')}>
+            <FileText style={{ width: 16, height: 16 }} />
             <span>2. Sao Kê Tiền</span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => setActiveTab('ORDERS')}
-            className={`px-4 py-3 flex items-center space-x-2 border-b-2 transition-colors whitespace-nowrap ${
-              activeTab === 'ORDERS'
-                ? 'border-[#fcd535] text-[#fcd535] bg-[#1e2329]'
-                : 'border-transparent text-[#707a8a] hover:text-white'
-            }`}
-          >
-            <ListFilter className="w-4 h-4" />
+          <button type="button" onClick={() => setActiveTab('ORDERS')} style={tabStyle(activeTab === 'ORDERS')}>
+            <ListFilter style={{ width: 16, height: 16 }} />
             <span>3. Lịch Sử Đặt Lệnh</span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => setActiveTab('TRADES')}
-            className={`px-4 py-3 flex items-center space-x-2 border-b-2 transition-colors whitespace-nowrap ${
-              activeTab === 'TRADES'
-                ? 'border-[#fcd535] text-[#fcd535] bg-[#1e2329]'
-                : 'border-transparent text-[#707a8a] hover:text-white'
-            }`}
-          >
-            <Activity className="w-4 h-4" />
+          <button type="button" onClick={() => setActiveTab('TRADES')} style={tabStyle(activeTab === 'TRADES')}>
+            <Activity style={{ width: 16, height: 16 }} />
             <span>4. Lịch Sử Khớp Lệnh</span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => setActiveTab('REALIZED_PNL')}
-            className={`px-4 py-3 flex items-center space-x-2 border-b-2 transition-colors whitespace-nowrap ${
-              activeTab === 'REALIZED_PNL'
-                ? 'border-[#fcd535] text-[#fcd535] bg-[#1e2329]'
-                : 'border-transparent text-[#707a8a] hover:text-white'
-            }`}
-          >
-            <TrendingUp className="w-4 h-4" />
+          <button type="button" onClick={() => setActiveTab('REALIZED_PNL')} style={tabStyle(activeTab === 'REALIZED_PNL')}>
+            <TrendingUp style={{ width: 16, height: 16 }} />
             <span>5. Báo Cáo Lãi / Lỗ Thực Hiện</span>
           </button>
         </div>

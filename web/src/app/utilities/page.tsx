@@ -40,8 +40,22 @@ export default function UtilitiesPage() {
     console.log('Confirmed all orders with PIN & OTP');
   };
 
+  const tabStyle = (active: boolean): React.CSSProperties => ({
+    padding: '12px 16px', display: 'flex', alignItems: 'center', gap: 8,
+    border: 'none', borderBottom: active
+      ? '2px solid var(--primary, #fcd535)'
+      : '2px solid transparent',
+    background: active ? 'var(--surface-card-dark, #1e2329)' : 'transparent',
+    color: active ? 'var(--primary, #fcd535)' : 'var(--text-muted, #707a8a)',
+    fontSize: 12, fontWeight: 700, cursor: 'pointer',
+  });
+
   return (
-    <div className="min-h-screen bg-[#0b0e11] text-white flex flex-col font-sans">
+    <div style={{
+      minHeight: '100vh', background: 'var(--canvas-dark, #0b0e11)',
+      color: 'var(--text-on-dark, #ffffff)', display: 'flex', flexDirection: 'column',
+      fontFamily: 'var(--font-text)',
+    }}>
       {/* Header */}
       <AccountHeader
         account={account}
@@ -51,14 +65,17 @@ export default function UtilitiesPage() {
       />
 
       {/* Main Container */}
-      <main className="flex-1 p-6 max-w-7xl w-full mx-auto space-y-6">
+      <main style={{ flex: 1, padding: 24, paddingBottom: 76, maxWidth: 1280, width: '100%', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 24 }}>
         {/* Title */}
-        <div className="flex items-center justify-between border-b border-[#2b3139] pb-4">
-          <div className="flex items-center space-x-3">
-            <Wrench className="w-7 h-7 text-[#fcd535]" />
+        <div style={{
+          display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+          borderBottom: '1px solid var(--hairline-on-dark, #2b3139)', paddingBottom: 16,
+        }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+            <Wrench style={{ width: 28, height: 28, color: 'var(--primary, #fcd535)' }} />
             <div>
-              <h1 className="text-xl font-bold text-white">Trung Tâm Tiện Ích Bổ Trợ (HDSD 3.4)</h1>
-              <p className="text-xs text-[#707a8a]">
+              <h1 style={{ fontSize: 20, fontWeight: 700, color: 'var(--text-on-dark, #ffffff)' }}>Trung Tâm Tiện Ích Bổ Trợ (HDSD 3.4)</h1>
+              <p style={{ fontSize: 12, color: 'var(--text-muted, #707a8a)' }}>
                 Xác nhận lệnh online bằng chữ ký điện tử &amp; Cài đặt cảnh báo giá phái sinh tự động
               </p>
             </div>
@@ -66,30 +83,14 @@ export default function UtilitiesPage() {
         </div>
 
         {/* Navigation Tabs */}
-        <div className="flex border-b border-[#2b3139] space-x-2 text-xs font-bold">
-          <button
-            type="button"
-            onClick={() => setActiveTab('CONFIRMATION')}
-            className={`px-4 py-3 flex items-center space-x-2 border-b-2 transition-colors ${
-              activeTab === 'CONFIRMATION'
-                ? 'border-[#fcd535] text-[#fcd535] bg-[#1e2329]'
-                : 'border-transparent text-[#707a8a] hover:text-white'
-            }`}
-          >
-            <FileCheck className="w-4 h-4" />
+        <div style={{ display: 'flex', borderBottom: '1px solid var(--hairline-on-dark, #2b3139)', gap: 8, fontSize: 12, fontWeight: 700 }}>
+          <button type="button" onClick={() => setActiveTab('CONFIRMATION')} style={tabStyle(activeTab === 'CONFIRMATION')}>
+            <FileCheck style={{ width: 16, height: 16 }} />
             <span>1. Xác Nhận Lệnh Online (Ký Số)</span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => setActiveTab('PRICE_ALERTS')}
-            className={`px-4 py-3 flex items-center space-x-2 border-b-2 transition-colors ${
-              activeTab === 'PRICE_ALERTS'
-                ? 'border-[#fcd535] text-[#fcd535] bg-[#1e2329]'
-                : 'border-transparent text-[#707a8a] hover:text-white'
-            }`}
-          >
-            <Bell className="w-4 h-4" />
+          <button type="button" onClick={() => setActiveTab('PRICE_ALERTS')} style={tabStyle(activeTab === 'PRICE_ALERTS')}>
+            <Bell style={{ width: 16, height: 16 }} />
             <span>2. Cảnh Báo Giá Phái Sinh</span>
           </button>
         </div>

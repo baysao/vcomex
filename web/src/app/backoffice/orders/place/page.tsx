@@ -29,16 +29,21 @@ export default function BrokerOrderPlacePage() {
   };
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between">
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
         <div>
-          <h1 className="text-xl font-bold text-white tracking-tight">Đặt Lệnh Môi Giới (Broker Order Entry)</h1>
-          <p className="text-xs text-slate-400 mt-1">HDSD Section 2.5.1 - Nhập lệnh môi giới thay mặt khách hàng</p>
+          <h1 style={{ fontSize: 20, fontWeight: 700, color: 'var(--text-on-dark, #ffffff)', letterSpacing: '-0.3px' }}>Đặt Lệnh Môi Giới (Broker Order Entry)</h1>
+          <p style={{ fontSize: 12, color: 'var(--text-muted, #707a8a)', marginTop: 4 }}>HDSD Section 2.5.1 - Nhập lệnh môi giới thay mặt khách hàng</p>
         </div>
-        <div className="flex space-x-2">
+        <div style={{ display: 'flex', gap: 8 }}>
           <Link
             href="/backoffice/orders/cancel-modify"
-            className="px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-medium border border-slate-700"
+            style={{
+              padding: '6px 12px', borderRadius: 'var(--radius-md, 6px)',
+              background: 'var(--surface-elevated-dark, #2b3139)', color: 'var(--text-muted-strong, #929aa5)',
+              fontSize: 13, fontWeight: 500, border: '1px solid var(--hairline-on-dark, #2b3139)',
+              textDecoration: 'none',
+            }}
           >
             Quản Lý Lệnh Chờ Duyệt
           </Link>
@@ -46,36 +51,53 @@ export default function BrokerOrderPlacePage() {
       </div>
 
       {successMsg && (
-        <div className="p-4 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-sm font-medium">
+        <div style={{
+          padding: 16, borderRadius: 'var(--radius-lg, 8px)',
+          background: 'var(--trading-up-bg, rgba(14,203,129,0.12))',
+          border: '1px solid rgba(14,203,129,0.3)',
+          color: 'var(--trading-up, #0ecb81)', fontSize: 14, fontWeight: 500,
+        }}>
           ✓ {successMsg}
         </div>
       )}
 
       {errorMsg && (
-        <div className="p-4 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-400 text-sm font-medium">
+        <div style={{
+          padding: 16, borderRadius: 'var(--radius-lg, 8px)',
+          background: 'var(--trading-down-bg, rgba(246,70,93,0.12))',
+          border: '1px solid rgba(246,70,93,0.3)',
+          color: 'var(--trading-down, #f6465d)', fontSize: 14, fontWeight: 500,
+        }}>
           ✕ {errorMsg}
         </div>
       )}
 
       {/* Thông tin tài khoản khách hàng */}
-      <div className="bg-slate-900 border border-slate-800 rounded-lg p-5">
-        <h2 className="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-3">Thông Tin Tài Khoản Khách Hàng</h2>
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-xs">
-          <div className="bg-slate-950 p-3 rounded border border-slate-800">
-            <div className="text-slate-500">Tiểu khoản</div>
-            <div className="text-amber-400 font-mono font-bold mt-1">{accountInfo.sub_account_no}</div>
+      <div style={{
+        background: 'var(--surface-card-dark, #1e2329)',
+        border: '1px solid var(--hairline-on-dark, #2b3139)',
+        borderRadius: 'var(--radius-lg, 8px)', padding: 20,
+      }}>
+        <h2 style={{
+          fontSize: 12, fontWeight: 600, color: 'var(--text-muted-strong, #929aa5)',
+          textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: 12,
+        }}>Thông Tin Tài Khoản Khách Hàng</h2>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 16, fontSize: 12 }}>
+          <div style={{ background: 'var(--canvas-dark, #0b0e11)', padding: 12, borderRadius: 'var(--radius-md, 6px)', border: '1px solid var(--hairline-on-dark, #2b3139)' }}>
+            <div style={{ color: 'var(--text-muted, #707a8a)' }}>Tiểu khoản</div>
+            <div style={{ color: 'var(--primary, #fcd535)', fontFamily: 'var(--font-mono)', fontWeight: 700, marginTop: 4 }}>{accountInfo.sub_account_no}</div>
           </div>
-          <div className="bg-slate-950 p-3 rounded border border-slate-800">
-            <div className="text-slate-500">Tên khách hàng</div>
-            <div className="text-white font-semibold mt-1">{accountInfo.customer_name}</div>
+          <div style={{ background: 'var(--canvas-dark, #0b0e11)', padding: 12, borderRadius: 'var(--radius-md, 6px)', border: '1px solid var(--hairline-on-dark, #2b3139)' }}>
+            <div style={{ color: 'var(--text-muted, #707a8a)' }}>Tên khách hàng</div>
+            <div style={{ color: 'var(--text-on-dark, #ffffff)', fontWeight: 600, marginTop: 4 }}>{accountInfo.customer_name}</div>
           </div>
-          <div className="bg-slate-950 p-3 rounded border border-slate-800">
-            <div className="text-slate-500">Số dư tiền mặt</div>
-            <div className="text-white font-mono font-semibold tabular-nums mt-1">{accountInfo.cash_balance.toLocaleString()} VND</div>
+          <div style={{ background: 'var(--canvas-dark, #0b0e11)', padding: 12, borderRadius: 'var(--radius-md, 6px)', border: '1px solid var(--hairline-on-dark, #2b3139)' }}>
+            <div style={{ color: 'var(--text-muted, #707a8a)' }}>Số dư tiền mặt</div>
+            <div className="tabular-nums" style={{ color: 'var(--text-on-dark, #ffffff)', fontFamily: 'var(--font-mono)', fontWeight: 600, marginTop: 4 }}>{accountInfo.cash_balance.toLocaleString('vi-VN')} VND</div>
           </div>
-          <div className="bg-slate-950 p-3 rounded border border-slate-800">
-            <div className="text-slate-500">Ký quỹ khả dụng</div>
-            <div className="text-emerald-400 font-mono font-semibold tabular-nums mt-1">{accountInfo.usable_margin.toLocaleString()} VND</div>
+          <div style={{ background: 'var(--canvas-dark, #0b0e11)', padding: 12, borderRadius: 'var(--radius-md, 6px)', border: '1px solid var(--hairline-on-dark, #2b3139)' }}>
+            <div style={{ color: 'var(--text-muted, #707a8a)' }}>Ký quỹ khả dụng</div>
+            <div className="tabular-nums" style={{ color: 'var(--trading-up, #0ecb81)', fontFamily: 'var(--font-mono)', fontWeight: 600, marginTop: 4 }}>{accountInfo.usable_margin.toLocaleString('vi-VN')} VND</div>
           </div>
         </div>
       </div>

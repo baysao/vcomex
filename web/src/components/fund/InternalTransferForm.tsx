@@ -10,6 +10,19 @@ interface InternalTransferFormProps {
   onSubmitTransfer: (req: Partial<FundTransferRequest>) => void;
 }
 
+const fieldLabel: React.CSSProperties = {
+  display: 'block', color: 'var(--text-body, #eaecef)',
+  marginBottom: 4, fontWeight: 500, fontSize: 12,
+};
+
+const textInput: React.CSSProperties = {
+  width: '100%', padding: '8px 12px', fontSize: 13,
+  color: 'var(--text-on-dark, #ffffff)',
+  background: 'var(--canvas-dark, #0b0e11)',
+  border: '1px solid var(--hairline-on-dark, #2b3139)',
+  borderRadius: 'var(--radius-md, 6px)',
+};
+
 export default function InternalTransferForm({
   balance,
   subAccounts,
@@ -45,12 +58,12 @@ export default function InternalTransferForm({
       return;
     }
     if (amount < 50000) {
-      setErrorMsg('Số tiền chuyển nội bộ tối thiểu là 50,000 VND.');
+      setErrorMsg('Số tiền chuyển nội bộ tối thiểu là 50.000 VND.');
       return;
     }
     if (amount > balance.usableCashTVKDVND) {
       setErrorMsg(
-        `Số tiền chuyển vượt quá số dư TVKD khả dụng (${balance.usableCashTVKDVND.toLocaleString()} VND).`
+        `Số tiền chuyển vượt quá số dư TVKD khả dụng (${balance.usableCashTVKDVND.toLocaleString('vi-VN')} VND).`
       );
       return;
     }
@@ -70,47 +83,70 @@ export default function InternalTransferForm({
     });
 
     setSuccessMsg(
-      `Đã chuyển ${amount.toLocaleString()} VND từ ${sourceSubAccount} sang ${targetSubAccount} thành công!`
+      `Đã chuyển ${amount.toLocaleString('vi-VN')} VND từ ${sourceSubAccount} sang ${targetSubAccount} thành công!`
     );
     setAmountStr('');
     setPin('');
   };
 
   return (
-    <div className="bg-[#1e2329] border border-[#2b3139] rounded-lg p-5 text-white shadow-xl max-w-xl mx-auto">
-      <div className="flex items-center space-x-2 border-b border-[#2b3139] pb-3 mb-4">
-        <RefreshCw className="w-5 h-5 text-[#fcd535]" />
-        <h2 className="text-sm font-bold text-white uppercase tracking-wider">
+    <div style={{
+      background: 'var(--surface-card-dark, #1e2329)',
+      border: '1px solid var(--hairline-on-dark, #2b3139)',
+      borderRadius: 'var(--radius-lg, 8px)', padding: 20,
+      color: 'var(--text-on-dark, #ffffff)', maxWidth: 576, margin: '0 auto',
+    }}>
+      <div style={{
+        display: 'flex', alignItems: 'center', gap: 8,
+        borderBottom: '1px solid var(--hairline-on-dark, #2b3139)',
+        paddingBottom: 12, marginBottom: 16,
+      }}>
+        <RefreshCw style={{ width: 20, height: 20, color: 'var(--primary, #fcd535)' }} />
+        <h2 style={{ fontSize: 14, fontWeight: 700, color: 'var(--text-on-dark, #ffffff)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
           Chuyển Tiền Nội Bộ Giữa Các Tiểu Khoản
         </h2>
       </div>
 
       {successMsg && (
-        <div className="mb-4 p-3 bg-[rgba(14,203,129,0.1)] border border-[#0ecb81] rounded text-[#0ecb81] text-xs flex items-center space-x-2">
-          <CheckCircle2 className="w-4 h-4 flex-shrink-0" />
+        <div style={{
+          marginBottom: 16, padding: 12,
+          background: 'var(--trading-up-bg, rgba(14,203,129,0.12))',
+          border: '1px solid var(--trading-up, #0ecb81)',
+          borderRadius: 'var(--radius-md, 6px)',
+          color: 'var(--trading-up, #0ecb81)', fontSize: 12,
+          display: 'flex', alignItems: 'center', gap: 8,
+        }}>
+          <CheckCircle2 style={{ width: 16, height: 16, flexShrink: 0 }} />
           <span>{successMsg}</span>
         </div>
       )}
 
       {errorMsg && (
-        <div className="mb-4 p-3 bg-[rgba(246,70,93,0.1)] border border-[#f6465d] rounded text-[#f6465d] text-xs flex items-center space-x-2">
-          <AlertCircle className="w-4 h-4 flex-shrink-0" />
+        <div style={{
+          marginBottom: 16, padding: 12,
+          background: 'var(--trading-down-bg, rgba(246,70,93,0.12))',
+          border: '1px solid var(--trading-down, #f6465d)',
+          borderRadius: 'var(--radius-md, 6px)',
+          color: 'var(--trading-down, #f6465d)', fontSize: 12,
+          display: 'flex', alignItems: 'center', gap: 8,
+        }}>
+          <AlertCircle style={{ width: 16, height: 16, flexShrink: 0 }} />
           <span>{errorMsg}</span>
         </div>
       )}
 
-      <form onSubmit={handleSubmit} className="space-y-4 text-xs">
+      <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 16, fontSize: 12 }}>
         {/* Source Sub-account */}
         <div>
-          <label className="block text-[#eaecef] mb-1 font-medium">Tiểu Khoản Trích Tiền (Nguồn)</label>
+          <label style={fieldLabel}>Tiểu Khoản Trích Tiền (Nguồn)</label>
           <select
             value={sourceSubAccount}
             onChange={(e) => setSourceSubAccount(e.target.value)}
-            className="w-full bg-[#0b0e11] border border-[#2b3139] rounded px-3 py-2 text-white font-mono font-bold outline-none focus:border-[#fcd535]"
+            style={{ ...textInput, fontFamily: 'var(--font-mono)', fontWeight: 700 }}
           >
             {subAccounts.map((acc) => (
               <option key={acc} value={acc}>
-                {acc} (Tiền mặt TVKD: {balance.usableCashTVKDVND.toLocaleString()} VND)
+                {acc} (Tiền mặt TVKD: {balance.usableCashTVKDVND.toLocaleString('vi-VN')} VND)
               </option>
             ))}
           </select>
@@ -118,11 +154,11 @@ export default function InternalTransferForm({
 
         {/* Target Sub-account */}
         <div>
-          <label className="block text-[#eaecef] mb-1 font-medium">Tiểu Khoản Nhận Tiền (Đích)</label>
+          <label style={fieldLabel}>Tiểu Khoản Nhận Tiền (Đích)</label>
           <select
             value={targetSubAccount}
             onChange={(e) => setTargetSubAccount(e.target.value)}
-            className="w-full bg-[#0b0e11] border border-[#2b3139] rounded px-3 py-2 text-white font-mono font-bold outline-none focus:border-[#fcd535]"
+            style={{ ...textInput, fontFamily: 'var(--font-mono)', fontWeight: 700 }}
           >
             {subAccounts
               .filter((acc) => acc !== sourceSubAccount)
@@ -136,31 +172,32 @@ export default function InternalTransferForm({
 
         {/* Amount */}
         <div>
-          <label className="block text-[#eaecef] mb-1 font-medium">Số Tiền Chuyển Nội Bộ (VND)</label>
+          <label style={fieldLabel}>Số Tiền Chuyển Nội Bộ (VND)</label>
           <input
             type="text"
             value={amountStr}
             onChange={handleAmountChange}
             placeholder="0 VND"
-            className="w-full bg-[#0b0e11] border border-[#2b3139] rounded px-3 py-2 text-white font-mono font-bold text-sm outline-none focus:border-[#fcd535]"
+            className="tabular-nums"
+            style={{ ...textInput, fontFamily: 'var(--font-mono)', fontWeight: 700, fontSize: 14 }}
           />
         </div>
 
         {/* Note */}
         <div>
-          <label className="block text-[#eaecef] mb-1 font-medium">Nội Dung Chuyển Tiền</label>
+          <label style={fieldLabel}>Nội Dung Chuyển Tiền</label>
           <input
             type="text"
             value={note}
             onChange={(e) => setNote(e.target.value)}
-            className="w-full bg-[#0b0e11] border border-[#2b3139] rounded px-3 py-2 text-white outline-none focus:border-[#fcd535]"
+            style={textInput}
           />
         </div>
 
         {/* Transaction Security PIN */}
         <div>
-          <label className="block text-[#eaecef] mb-1 font-medium flex items-center">
-            <Lock className="w-3.5 h-3.5 mr-1 text-[#fcd535]" /> Mật Khẩu Giao Dịch (PIN 6 Số)
+          <label style={{ ...fieldLabel, display: 'flex', alignItems: 'center' }}>
+            <Lock style={{ width: 14, height: 14, marginRight: 4, color: 'var(--primary, #fcd535)' }} /> Mật Khẩu Giao Dịch (PIN 6 Số)
           </label>
           <input
             type="password"
@@ -168,13 +205,18 @@ export default function InternalTransferForm({
             value={pin}
             onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))}
             placeholder="******"
-            className="w-full bg-[#0b0e11] border border-[#2b3139] rounded px-3 py-2 text-white font-mono text-center tracking-widest text-base font-bold outline-none focus:border-[#fcd535]"
+            className="tabular-nums"
+            style={{ ...textInput, fontFamily: 'var(--font-mono)', textAlign: 'center', letterSpacing: 4, fontSize: 16, fontWeight: 700 }}
           />
         </div>
 
         <button
           type="submit"
-          className="w-full bg-[#fcd535] hover:bg-[#f0b90b] text-[#181a20] font-bold py-2.5 rounded transition-colors text-xs"
+          style={{
+            width: '100%', background: 'var(--primary, #fcd535)',
+            color: 'var(--on-primary, #181a20)', fontWeight: 700,
+            padding: '10px 0', borderRadius: 'var(--radius-md, 6px)', fontSize: 12,
+          }}
         >
           Xác Nhận Chuyển Tiền Nội Bộ
         </button>

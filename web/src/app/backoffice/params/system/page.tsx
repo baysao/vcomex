@@ -68,7 +68,7 @@ export default function SystemParamsPage() {
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
         <div>
           <h1 style={{ fontSize: 20, fontWeight: 700, color: '#fcd535', margin: 0 }}>⚙️ HDSD 2.2.5 - Tham Số Hệ Thống</h1>
-          <p style={{ fontSize: 13, color: '#848e9c', margin: '4px 0 0' }}>Khai báo và quản lý tham số vận hành toàn hệ thống FCom Backoffice</p>
+          <p style={{ fontSize: 13, color: '#848e9c', margin: '4px 0 0' }}>Khai báo và quản lý tham số vận hành toàn hệ thống SACT Backoffice</p>
         </div>
         <div style={{ background: '#1e2329', padding: '6px 14px', borderRadius: 4, border: '1px solid #2b3139', fontSize: 12 }}>
           Quyền hiện tại: <span style={{ color: '#fcd535', fontWeight: 600 }}>{currentRole}</span> ({currentUserId})

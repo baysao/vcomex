@@ -89,16 +89,20 @@ export default function CancelModifyOrdersPage() {
   };
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between">
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
         <div>
-          <h1 className="text-xl font-bold text-white tracking-tight">Hủy / Sửa & Duyệt Lệnh (Cancel / Modify Orders)</h1>
-          <p className="text-xs text-slate-400 mt-1">HDSD Section 2.5.2 - Duyệt lệnh SoD và Quản lý Lệnh Chờ Khớp</p>
+          <h1 style={{ fontSize: 20, fontWeight: 700, color: 'var(--text-on-dark, #ffffff)', letterSpacing: '-0.3px' }}>Hủy / Sửa & Duyệt Lệnh (Cancel / Modify Orders)</h1>
+          <p style={{ fontSize: 12, color: 'var(--text-muted, #707a8a)', marginTop: 4 }}>HDSD Section 2.5.2 - Duyệt lệnh SoD và Quản lý Lệnh Chờ Khớp</p>
         </div>
-        <div className="flex space-x-2">
+        <div style={{ display: 'flex', gap: 8 }}>
           <Link
             href="/backoffice/orders/place"
-            className="px-3 py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-medium"
+            style={{
+              padding: '6px 12px', borderRadius: 'var(--radius-md, 6px)',
+              background: 'var(--trading-up, #0ecb81)', color: '#ffffff',
+              fontSize: 12, fontWeight: 500, textDecoration: 'none',
+            }}
           >
             + Đặt Lệnh Mới
           </Link>
@@ -106,13 +110,23 @@ export default function CancelModifyOrdersPage() {
       </div>
 
       {successMsg && (
-        <div className="p-4 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-sm font-medium">
+        <div style={{
+          padding: 16, borderRadius: 'var(--radius-lg, 8px)',
+          background: 'var(--trading-up-bg, rgba(14,203,129,0.12))',
+          border: '1px solid rgba(14,203,129,0.3)',
+          color: 'var(--trading-up, #0ecb81)', fontSize: 14, fontWeight: 500,
+        }}>
           ✓ {successMsg}
         </div>
       )}
 
       {errorMsg && (
-        <div className="p-4 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-400 text-sm font-medium">
+        <div style={{
+          padding: 16, borderRadius: 'var(--radius-lg, 8px)',
+          background: 'var(--trading-down-bg, rgba(246,70,93,0.12))',
+          border: '1px solid rgba(246,70,93,0.3)',
+          color: 'var(--trading-down, #f6465d)', fontSize: 14, fontWeight: 500,
+        }}>
           ✕ {errorMsg}
         </div>
       )}

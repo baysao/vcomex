@@ -13,7 +13,7 @@ interface TradingMember {
 }
 
 const INITIAL_MEMBERS: TradingMember[] = [
-  { id: 'MB-001', member_code: 'TVKD-001', member_type: 'TRADING_MEMBER', company_name: 'Công ty Cổ phần Hàng hóa FCom', phone: '028-3829-1000', status: 'ACTIVE' },
+  { id: 'MB-001', member_code: 'TVKD-001', member_type: 'TRADING_MEMBER', company_name: 'Công ty Cổ phần Hàng hóa SACT', phone: '028-3829-1000', status: 'ACTIVE' },
   { id: 'MB-002', member_code: 'TVMG-002', member_type: 'BROKERAGE_MEMBER', company_name: 'Môi giới Hàng hóa Gia Định', phone: '028-3829-2000', status: 'ACTIVE' },
   { id: 'MB-003', member_code: 'TVKD-003', member_type: 'TRADING_MEMBER', company_name: 'Công ty Đầu tư Nông sản Việt', phone: '024-3999-8888', status: 'PAUSED' },
 ];

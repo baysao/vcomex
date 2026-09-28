@@ -100,7 +100,7 @@ export default function ReconcilePage() {
             [CANH BAO: LECH SO DU - PHAT HIEN SAI LECH VOI DU LIEU SO MXV]
           </div>
           <div style={{ fontSize: 12, color: 'var(--text-secondary, #848e9c)' }}>
-            He thong phat hien sai lech du lieu giua so cai noi bo FCom va bao cao So MXV.
+            He thong phat hien sai lech du lieu giua so cai noi bo SACT va bao cao So MXV.
             Vui long kiem tra chi tiet ben duoi va tao phieu dieu chinh DC04/DC05.
           </div>
         </div>
@@ -131,7 +131,7 @@ export default function ReconcilePage() {
         <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>
           <thead>
             <tr style={{ borderBottom: '1px solid var(--hairline-on-dark, #2b3139)' }}>
-              {['#', 'Danh Muc', 'Ban ghi FCom', 'Ban ghi MXV', 'Chenh lech', 'Trang Thai'].map((h) => (
+              {['#', 'Danh Muc', 'Ban ghi SACT', 'Ban ghi MXV', 'Chenh lech', 'Trang Thai'].map((h) => (
                 <th key={h} style={{
                   padding: '8px 12px', textAlign: 'left', fontWeight: 600,
                   color: 'var(--text-tertiary, #5e6673)', fontSize: 11,
@@ -181,7 +181,7 @@ export default function ReconcilePage() {
           <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>
             <thead>
               <tr style={{ borderBottom: '1px solid var(--hairline-on-dark, #2b3139)' }}>
-                {['Tieu khoan', 'Truong', 'Gia tri FCom', 'Gia tri MXV', 'Do chenh lech', 'Thao tac'].map((h) => (
+                {['Tieu khoan', 'Truong', 'Gia tri SACT', 'Gia tri MXV', 'Do chenh lech', 'Thao tac'].map((h) => (
                   <th key={h} style={{
                     padding: '8px 12px', textAlign: 'left', fontWeight: 600,
                     color: 'var(--text-tertiary, #5e6673)', fontSize: 11,

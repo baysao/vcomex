@@ -11,6 +11,52 @@ interface TradingChartProps {
 
 const TIMEFRAMES = ['1m', '5m', '15m', '1h', '1D'] as const;
 
+type ChartColorTheme = 'dark' | 'light';
+
+// Canvas ignores CSS vars — theme must be pushed via chart API (UAT-001).
+// Candle/volume colors stay IDENTICAL in both themes (trading semantics, FDS §1.1).
+const CHART_COLORS = {
+  dark: {
+    bg: '#1e2329',
+    text: '#929aa5',
+    grid: 'rgba(43, 49, 57, 0.4)',
+    labelBg: '#2b3139',
+    border: '#2b3139',
+  },
+  light: {
+    bg: '#ffffff',
+    text: '#707a8a',
+    grid: 'rgba(234, 236, 239, 0.9)',
+    labelBg: '#eaecef',
+    border: '#eaecef',
+  },
+} as const;
+
+function getChartTheme(): ChartColorTheme {
+  if (typeof document === 'undefined') return 'dark';
+  return document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
+}
+
+function applyChartTheme(chart: IChartApi, theme: ChartColorTheme): void {
+  const c = CHART_COLORS[theme];
+  chart.applyOptions({
+    layout: {
+      background: { type: ColorType.Solid, color: c.bg },
+      textColor: c.text,
+    },
+    grid: {
+      vertLines: { color: c.grid },
+      horzLines: { color: c.grid },
+    },
+    crosshair: {
+      vertLine: { labelBackgroundColor: c.labelBg },
+      horzLine: { labelBackgroundColor: c.labelBg },
+    },
+    rightPriceScale: { borderColor: c.border },
+    timeScale: { borderColor: c.border },
+  });
+}
+
 export const TradingChart: React.FC<TradingChartProps> = ({ contract, candles }) => {
   const chartContainerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
@@ -137,8 +183,20 @@ export const TradingChart: React.FC<TradingChartProps> = ({ contract, candles })
 
     resizeObserver.observe(chartContainerRef.current);
 
+    // Theme switch: re-apply palette live without recreating the chart
+    // (preserves data + crosshair state). Observes lib/theme.ts data-theme attr.
+    applyChartTheme(chart, getChartTheme());
+    const themeObserver = new MutationObserver(() => {
+      applyChartTheme(chart, getChartTheme());
+    });
+    themeObserver.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['data-theme', 'class'],
+    });
+
     return () => {
       resizeObserver.disconnect();
+      themeObserver.disconnect();
       chart.remove();
       chartRef.current = null;
     };
@@ -206,7 +264,7 @@ export const TradingChart: React.FC<TradingChartProps> = ({ contract, candles })
               24h Low: <span style={{ color: 'var(--text-body)', fontWeight: 500 }} className="tabular-nums">{contract.low.toFixed(2)}</span>
             </div>
             <div>
-              24h Vol: <span style={{ color: 'var(--text-body)', fontWeight: 500 }} className="tabular-nums">{contract.volume.toLocaleString()}</span>
+              24h Vol: <span style={{ color: 'var(--text-body)', fontWeight: 500 }} className="tabular-nums">{contract.volume.toLocaleString('vi-VN')}</span>
             </div>
           </div>
         </div>

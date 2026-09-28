@@ -22,6 +22,14 @@ export default function LoginPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+    if (!username.trim()) {
+      setError('Vui lòng nhập tên đăng nhập (số tài khoản chứng khoán).');
+      return;
+    }
+    if (!/^\d{3}[A-Z]\d{6}$/.test(username.trim())) {
+      setError('Tên đăng nhập phải là mã tài khoản chứng khoán (ví dụ: 045C000123).');
+      return;
+    }
     setLoading(true);
 
     try {
@@ -52,7 +60,7 @@ export default function LoginPage() {
           onClick={() => setLanguage(language === 'vi' ? 'en' : 'vi')}
           className="lang-toggle-btn"
         >
-          <Globe className="w-4 h-4 mr-1 text-[#fcd535]" />
+          <Globe style={{ width: 16, height: 16, marginRight: 4, color: 'var(--primary, #fcd535)' }} />
           <span>{language === 'vi' ? 'EN' : 'VI'}</span>
         </button>
       </div>
@@ -61,9 +69,9 @@ export default function LoginPage() {
         {/* Brand Header */}
         <div className="login-header">
           <div className="login-logo-box">
-            <ShieldCheck className="w-8 h-8 text-[#fcd535]" />
+            <ShieldCheck style={{ width: 32, height: 32, color: 'var(--primary, #fcd535)' }} />
           </div>
-          <h1 className="login-title">FCom Web Trading</h1>
+          <h1 className="login-title">SACT Web Trading</h1>
           <p className="login-subtitle">Hệ Thống Giao Dịch Phái Sinh Hàng Hóa Chuyên Nghiệp</p>
         </div>
 
@@ -107,11 +115,11 @@ export default function LoginPage() {
             </div>
           </div>
 
-          <div className="flex justify-between items-center text-xs my-2">
-            <Link href="/forgot-password" className="text-[#fcd535] hover:underline">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12, margin: '8px 0' }}>
+            <Link href="/forgot-password" style={{ color: 'var(--primary, #fcd535)', textDecoration: 'none' }}>
               {t('forgotPassword')}
             </Link>
-            <Link href="/open-account" className="text-[#929aa5] hover:text-white hover:underline">
+            <Link href="/open-account" style={{ color: 'var(--text-muted-strong, #929aa5)', textDecoration: 'none' }}>
               {t('openAccount')}
             </Link>
           </div>

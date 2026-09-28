@@ -75,6 +75,16 @@ const initialCustomers: Customer[] = [
   },
 ];
 
+const tdStyle: React.CSSProperties = { padding: '14px 16px' };
+
+function pillStyle(bg: string, fg: string, border: string): React.CSSProperties {
+  return {
+    display: 'inline-block', padding: '2px 10px', fontSize: 12, fontWeight: 600,
+    borderRadius: 'var(--radius-sm, 4px)', background: bg, color: fg,
+    border: `1px solid ${border}`,
+  };
+}
+
 export default function BackofficeCustomersPage() {
   const [customers, setCustomers] = useState<Customer[]>(initialCustomers);
   const [searchQuery, setSearchQuery] = useState('');
@@ -154,169 +164,215 @@ export default function BackofficeCustomersPage() {
   const getStatusBadge = (status: CustomerStatus) => {
     switch (status) {
       case 'ACTIVE':
-        return <span className="px-2.5 py-1 text-xs font-semibold rounded bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">ĐÃ KÍCH HOẠT</span>;
+        return <span style={pillStyle('var(--trading-up-bg, rgba(14,203,129,0.12))', 'var(--trading-up, #0ecb81)', 'rgba(14,203,129,0.3)')}>ĐÃ KÍCH HOẠT</span>;
       case 'PENDING_KYC':
       case 'PENDING':
-        return <span className="px-2.5 py-1 text-xs font-semibold rounded bg-amber-500/20 text-amber-400 border border-amber-500/30">CHỜ DUYỆT KYC</span>;
+        return <span style={pillStyle('rgba(252,213,53,0.12)', 'var(--primary, #fcd535)', 'rgba(252,213,53,0.3)')}>CHỜ DUYỆT KYC</span>;
       case 'REJECTED':
-        return <span className="px-2.5 py-1 text-xs font-semibold rounded bg-rose-500/20 text-rose-400 border border-rose-500/30">BỊ TỪ CHỐI</span>;
+        return <span style={pillStyle('var(--trading-down-bg, rgba(246,70,93,0.12))', 'var(--trading-down, #f6465d)', 'rgba(246,70,93,0.3)')}>BỊ TỪ CHỐI</span>;
       case 'CLOSED':
-        return <span className="px-2.5 py-1 text-xs font-semibold rounded bg-slate-500/20 text-slate-400 border border-slate-500/30">ĐÃ ĐÓNG</span>;
+        return <span style={pillStyle('var(--surface-elevated-dark, #2b3139)', 'var(--text-muted, #707a8a)', 'var(--hairline-on-dark, #2b3139)')}>ĐÃ ĐÓNG</span>;
     }
   };
 
+  const filterInput: React.CSSProperties = {
+    padding: '8px 12px',
+    background: 'var(--canvas-dark, #0b0e11)',
+    border: '1px solid var(--hairline-on-dark, #2b3139)',
+    borderRadius: 'var(--radius-lg, 8px)', fontSize: 14,
+    color: 'var(--text-on-dark, #ffffff)',
+  };
+
+  const statCard = (accentBorder: string): React.CSSProperties => ({
+    padding: 16, borderRadius: 'var(--radius-xl, 12px)',
+    background: 'var(--surface-card-dark, #1e2329)',
+    border: `1px solid ${accentBorder}`,
+  });
+
+  const pendingCount = customers.filter((c) => c.status === 'PENDING_KYC' || c.status === 'PENDING').length;
+  const activeCount = customers.filter((c) => c.status === 'ACTIVE').length;
+  const rejectedCount = customers.filter((c) => c.status === 'REJECTED' || c.status === 'CLOSED').length;
+
   return (
-    <div className="space-y-6">
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-100">Quản lý Khách hàng & Hồ sơ KYC</h1>
-          <p className="text-sm text-slate-400">
-            HDSD Mục 2.3 - Mở hồ sơ khách hàng, kiểm soát Maker-Checker, phân quyền SoD & đăng ký dịch vụ giao dịch MXV
-          </p>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
+          <div>
+            <h1 style={{ fontSize: 24, fontWeight: 700, color: 'var(--text-on-dark, #ffffff)', letterSpacing: '-0.3px' }}>Quản lý Khách hàng & Hồ sơ KYC</h1>
+            <p style={{ fontSize: 14, color: 'var(--text-muted, #707a8a)' }}>
+              HDSD Mục 2.3 - Mở hồ sơ khách hàng, kiểm soát Maker-Checker, phân quyền SoD & đăng ký dịch vụ giao dịch MXV
+            </p>
+          </div>
+          <Link
+            href="/backoffice/customers/create"
+            style={{
+              display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 8,
+              padding: '10px 16px', background: 'var(--primary, #fcd535)',
+              color: 'var(--on-primary, #181a20)', fontWeight: 700, fontSize: 14,
+              borderRadius: 'var(--radius-lg, 8px)', textDecoration: 'none',
+            }}
+          >
+            <svg style={{ width: 20, height: 20 }} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
+            </svg>
+            Mở hồ sơ Khách hàng mới
+          </Link>
         </div>
-        <Link
-          href="/backoffice/customers/create"
-          className="inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-yellow-500 hover:bg-yellow-400 text-slate-950 font-bold text-sm rounded-lg transition-colors shadow-lg shadow-yellow-500/10"
-        >
-          <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
-          </svg>
-          Mở hồ sơ Khách hàng mới
-        </Link>
       </div>
 
       {/* Summary Stats Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="p-4 rounded-xl bg-slate-900 border border-slate-800">
-          <div className="text-xs font-medium text-slate-400">TỔNG KHÁCH HÀNG</div>
-          <div className="text-2xl font-bold text-slate-100 tabular-nums mt-1">{customers.length}</div>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 16 }}>
+        <div style={statCard('var(--hairline-on-dark, #2b3139)')}>
+          <div style={{ fontSize: 12, fontWeight: 500, color: 'var(--text-muted, #707a8a)' }}>TỔNG KHÁCH HÀNG</div>
+          <div className="tabular-nums" style={{ fontSize: 24, fontWeight: 700, color: 'var(--text-on-dark, #ffffff)', fontFamily: 'var(--font-mono)', marginTop: 4 }}>{customers.length}</div>
         </div>
-        <div className="p-4 rounded-xl bg-slate-900 border border-amber-500/30">
-          <div className="text-xs font-medium text-amber-400">HỒ SƠ CHỜ DUYỆT (MAKER-CHECKER)</div>
-          <div className="text-2xl font-bold text-amber-400 tabular-nums mt-1">
-            {customers.filter((c) => c.status === 'PENDING_KYC' || c.status === 'PENDING').length}
+        <div style={statCard('rgba(252,213,53,0.3)')}>
+          <div style={{ fontSize: 12, fontWeight: 500, color: 'var(--primary, #fcd535)' }}>HỒ SƠ CHỜ DUYỆT (MAKER-CHECKER)</div>
+          <div className="tabular-nums" style={{ fontSize: 24, fontWeight: 700, color: 'var(--primary, #fcd535)', fontFamily: 'var(--font-mono)', marginTop: 4 }}>
+            {pendingCount}
           </div>
         </div>
-        <div className="p-4 rounded-xl bg-slate-900 border border-emerald-500/30">
-          <div className="text-xs font-medium text-emerald-400">ĐÃ HOÀN TẤT KÍCH HOẠT</div>
-          <div className="text-2xl font-bold text-emerald-400 tabular-nums mt-1">
-            {customers.filter((c) => c.status === 'ACTIVE').length}
+        <div style={statCard('rgba(14,203,129,0.3)')}>
+          <div style={{ fontSize: 12, fontWeight: 500, color: 'var(--trading-up, #0ecb81)' }}>ĐÃ HOÀN TẤT KÍCH HOẠT</div>
+          <div className="tabular-nums" style={{ fontSize: 24, fontWeight: 700, color: 'var(--trading-up, #0ecb81)', fontFamily: 'var(--font-mono)', marginTop: 4 }}>
+            {activeCount}
           </div>
         </div>
-        <div className="p-4 rounded-xl bg-slate-900 border border-rose-500/30">
-          <div className="text-xs font-medium text-rose-400">TỪ CHỐI / HUỶ HỒ SƠ</div>
-          <div className="text-2xl font-bold text-rose-400 tabular-nums mt-1">
-            {customers.filter((c) => c.status === 'REJECTED' || c.status === 'CLOSED').length}
+        <div style={statCard('rgba(246,70,93,0.3)')}>
+          <div style={{ fontSize: 12, fontWeight: 500, color: 'var(--trading-down, #f6465d)' }}>TỪ CHỐI / HUỶ HỒ SƠ</div>
+          <div className="tabular-nums" style={{ fontSize: 24, fontWeight: 700, color: 'var(--trading-down, #f6465d)', fontFamily: 'var(--font-mono)', marginTop: 4 }}>
+            {rejectedCount}
           </div>
         </div>
       </div>
 
       {/* Filter Bar */}
-      <div className="p-4 rounded-xl bg-slate-900 border border-slate-800 flex flex-col md:flex-row gap-4 justify-between items-center">
-        <div className="w-full md:w-96 relative">
-          <input
-            type="text"
-            placeholder="Tìm theo Mã TK, Họ tên, CCCD/MST, Email..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full px-4 py-2 bg-slate-950 border border-slate-700 rounded-lg text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:border-yellow-500"
-          />
-        </div>
-        <div className="flex flex-wrap items-center gap-3 w-full md:w-auto">
-          <div>
-            <select
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
-              className="px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-sm text-slate-200 focus:outline-none focus:border-yellow-500"
-            >
-              <option value="ALL">Tất cả Trạng thái</option>
-              <option value="PENDING_KYC">Chờ duyệt KYC</option>
-              <option value="ACTIVE">Đã kích hoạt</option>
-              <option value="REJECTED">Bị từ chối</option>
-            </select>
+      <div style={{
+        padding: 16, borderRadius: 'var(--radius-xl, 12px)',
+        background: 'var(--surface-card-dark, #1e2329)',
+        border: '1px solid var(--hairline-on-dark, #2b3139)',
+        display: 'flex', flexDirection: 'column', gap: 16,
+      }}>
+        <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between' }}>
+          <div style={{ width: '100%', maxWidth: 384 }}>
+            <input
+              type="text"
+              placeholder="Tìm theo Mã TK, Họ tên, CCCD/MST, Email..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              style={{ ...filterInput, width: '100%' }}
+            />
           </div>
-          <div>
-            <select
-              value={typeFilter}
-              onChange={(e) => setTypeFilter(e.target.value)}
-              className="px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-sm text-slate-200 focus:outline-none focus:border-yellow-500"
-            >
-              <option value="ALL">Tất cả Loại KH</option>
-              <option value="INDIVIDUAL">Cá nhân</option>
-              <option value="CORPORATE">Doanh nghiệp</option>
-            </select>
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 12 }}>
+            <div>
+              <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} style={filterInput}>
+                <option value="ALL">Tất cả Trạng thái</option>
+                <option value="PENDING_KYC">Chờ duyệt KYC</option>
+                <option value="ACTIVE">Đã kích hoạt</option>
+                <option value="REJECTED">Bị từ chối</option>
+              </select>
+            </div>
+            <div>
+              <select value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)} style={filterInput}>
+                <option value="ALL">Tất cả Loại KH</option>
+                <option value="INDIVIDUAL">Cá nhân</option>
+                <option value="CORPORATE">Doanh nghiệp</option>
+              </select>
+            </div>
           </div>
         </div>
       </div>
 
       {/* Table */}
-      <div className="rounded-xl bg-slate-900 border border-slate-800 overflow-x-auto">
-        <table className="w-full text-left text-sm text-slate-300">
-          <thead className="bg-slate-950 text-xs text-slate-400 uppercase tracking-wider border-b border-slate-800">
+      <div style={{ borderRadius: 'var(--radius-xl, 12px)', background: 'var(--surface-card-dark, #1e2329)', border: '1px solid var(--hairline-on-dark, #2b3139)', overflowX: 'auto' }}>
+        <table style={{ width: '100%', textAlign: 'left', fontSize: 14, color: 'var(--text-body, #eaecef)', borderCollapse: 'collapse' }}>
+          <thead style={{
+            background: 'var(--canvas-dark, #0b0e11)',
+            fontSize: 12, color: 'var(--text-muted, #707a8a)',
+            textTransform: 'uppercase', letterSpacing: '0.5px',
+            borderBottom: '1px solid var(--hairline-on-dark, #2b3139)',
+          }}>
             <tr>
-              <th className="px-4 py-3.5">Mã Khách Hàng</th>
-              <th className="px-4 py-3.5">Tên Khách Hàng</th>
-              <th className="px-4 py-3.5">Loại KH</th>
-              <th className="px-4 py-3.5">Số Giấy Tờ / MST</th>
-              <th className="px-4 py-3.5">Liên hệ</th>
-              <th className="px-4 py-3.5">Trạng thái</th>
-              <th className="px-4 py-3.5">Maker / Checker</th>
-              <th className="px-4 py-3.5 text-right">Thao tác</th>
+              <th style={tdStyle}>Mã Khách Hàng</th>
+              <th style={tdStyle}>Tên Khách Hàng</th>
+              <th style={tdStyle}>Loại KH</th>
+              <th style={tdStyle}>Số Giấy Tờ / MST</th>
+              <th style={tdStyle}>Liên hệ</th>
+              <th style={tdStyle}>Trạng thái</th>
+              <th style={tdStyle}>Maker / Checker</th>
+              <th style={{ ...tdStyle, textAlign: 'right' }}>Thao tác</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-800/60">
+          <tbody className="tabular-nums" style={{ fontFamily: 'var(--font-mono)' }}>
             {filteredCustomers.length === 0 ? (
               <tr>
-                <td colSpan={8} className="text-center py-8 text-slate-500">
+                <td colSpan={8} style={{ textAlign: 'center', padding: 32, color: 'var(--text-muted, #707a8a)' }}>
                   Không tìm thấy hồ sơ khách hàng thỏa mãn điều kiện lọc.
                 </td>
               </tr>
             ) : (
               filteredCustomers.map((c) => (
-                <tr key={c.customer_id} className="hover:bg-slate-800/40 transition-colors">
-                  <td className="px-4 py-3.5 font-mono font-bold text-yellow-500">{c.customer_code}</td>
-                  <td className="px-4 py-3.5 font-medium text-slate-100">{c.full_name}</td>
-                  <td className="px-4 py-3.5 text-xs">
+                <tr key={c.customer_id} style={{ borderBottom: '1px solid var(--hairline-on-dark, #2b3139)' }}>
+                  <td style={{ ...tdStyle, fontWeight: 700, color: 'var(--primary, #fcd535)' }}>{c.customer_code}</td>
+                  <td style={{ ...tdStyle, fontWeight: 500, color: 'var(--text-on-dark, #ffffff)' }}>{c.full_name}</td>
+                  <td style={{ ...tdStyle, fontSize: 12 }}>
                     {c.customer_type === 'INDIVIDUAL' ? (
-                      <span className="px-2 py-0.5 rounded bg-blue-500/20 text-blue-400 border border-blue-500/30">Cá nhân</span>
+                      <span style={pillStyle('rgba(59,130,246,0.12)', 'var(--info, #3b82f6)', 'rgba(59,130,246,0.3)')}>Cá nhân</span>
                     ) : (
-                      <span className="px-2 py-0.5 rounded bg-purple-500/20 text-purple-400 border border-purple-500/30">Doanh nghiệp</span>
+                      <span style={pillStyle('rgba(199,125,255,0.12)', 'var(--color-ceiling, #c77dff)', 'rgba(199,125,255,0.3)')}>Doanh nghiệp</span>
                     )}
                   </td>
-                  <td className="px-4 py-3.5 font-mono text-slate-300">{c.id_number}</td>
-                  <td className="px-4 py-3.5 text-xs">
+                  <td style={{ ...tdStyle, color: 'var(--text-body, #eaecef)' }}>{c.id_number}</td>
+                  <td style={{ ...tdStyle, fontSize: 12 }}>
                     <div>{c.phone_number}</div>
-                    <div className="text-slate-500">{c.email}</div>
+                    <div style={{ color: 'var(--text-muted, #707a8a)' }}>{c.email}</div>
                   </td>
-                  <td className="px-4 py-3.5">{getStatusBadge(c.status)}</td>
-                  <td className="px-4 py-3.5 text-xs text-slate-400">
+                  <td style={tdStyle}>{getStatusBadge(c.status)}</td>
+                  <td style={{ ...tdStyle, fontSize: 12, color: 'var(--text-muted, #707a8a)' }}>
                     <div>Maker: #{c.maker_id || 'N/A'}</div>
                     <div>Checker: #{c.checker_id || 'Chưa duyệt'}</div>
                   </td>
-                  <td className="px-4 py-3.5 text-right space-x-2">
-                    <Link
-                      href={`/backoffice/customers/${c.customer_id}`}
-                      className="px-2.5 py-1 text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 rounded border border-slate-700 transition-colors"
-                    >
-                      Chi tiết
-                    </Link>
-                    {(c.status === 'PENDING_KYC' || c.status === 'PENDING') && (
-                      <>
-                        <button
-                          onClick={() => handleOpenActionModal(c, 'APPROVE')}
-                          className="px-2.5 py-1 text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white rounded transition-colors"
-                        >
-                          Duyệt
-                        </button>
-                        <button
-                          onClick={() => handleOpenActionModal(c, 'REJECT')}
-                          className="px-2.5 py-1 text-xs font-semibold bg-rose-600 hover:bg-rose-500 text-white rounded transition-colors"
-                        >
-                          Từ chối
-                        </button>
-                      </>
-                    )}
+                  <td style={{ ...tdStyle, textAlign: 'right' }}>
+                    <span style={{ display: 'inline-flex', gap: 8 }}>
+                      <Link
+                        href={`/backoffice/customers/${c.customer_id}`}
+                        style={{
+                          padding: '4px 10px', fontSize: 12, fontWeight: 600,
+                          background: 'var(--surface-elevated-dark, #2b3139)',
+                          color: 'var(--text-body, #eaecef)',
+                          borderRadius: 'var(--radius-sm, 4px)',
+                          border: '1px solid var(--hairline-on-dark, #2b3139)',
+                          textDecoration: 'none',
+                        }}
+                      >
+                        Chi tiết
+                      </Link>
+                      {(c.status === 'PENDING_KYC' || c.status === 'PENDING') && (
+                        <>
+                          <button
+                            onClick={() => handleOpenActionModal(c, 'APPROVE')}
+                            style={{
+                              padding: '4px 10px', fontSize: 12, fontWeight: 600,
+                              background: 'var(--trading-up, #0ecb81)', color: '#ffffff',
+                              borderRadius: 'var(--radius-sm, 4px)',
+                            }}
+                          >
+                            Duyệt
+                          </button>
+                          <button
+                            onClick={() => handleOpenActionModal(c, 'REJECT')}
+                            style={{
+                              padding: '4px 10px', fontSize: 12, fontWeight: 600,
+                              background: 'var(--trading-down, #f6465d)', color: '#ffffff',
+                              borderRadius: 'var(--radius-sm, 4px)',
+                            }}
+                          >
+                            Từ chối
+                          </button>
+                        </>
+                      )}
+                    </span>
                   </td>
                 </tr>
               ))
@@ -327,40 +383,55 @@ export default function BackofficeCustomersPage() {
 
       {/* Maker-Checker & SoD Action Modal */}
       {selectedCust && actionType && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-lg overflow-hidden shadow-2xl">
-            <div className="p-6 border-b border-slate-800 flex justify-between items-center">
-              <h3 className="text-lg font-bold text-slate-100">
+        <div style={{
+          position: 'fixed', inset: 0, zIndex: 50, backgroundColor: 'rgba(0,0,0,0.75)',
+          display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16, overflowY: 'auto',
+        }}>
+          <div style={{
+            background: 'var(--surface-card-dark, #1e2329)',
+            border: '1px solid var(--hairline-on-dark, #2b3139)',
+            borderRadius: 16, width: '100%', maxWidth: 512, overflow: 'hidden',
+          }}>
+            <div style={{
+              padding: 24, borderBottom: '1px solid var(--hairline-on-dark, #2b3139)',
+              display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+            }}>
+              <h3 style={{ fontSize: 18, fontWeight: 700, color: 'var(--text-on-dark, #ffffff)' }}>
                 {actionType === 'APPROVE' ? 'Duyệt Hồ Sơ Khách Hàng (Checker Approval)' : 'Từ Chối Hồ Sơ Khách Hàng'}
               </h3>
-              <button onClick={() => setSelectedCust(null)} className="text-slate-400 hover:text-slate-200">
+              <button onClick={() => setSelectedCust(null)} style={{ background: 'transparent', border: 'none', color: 'var(--text-muted, #707a8a)', cursor: 'pointer', fontSize: 16 }} aria-label="Đóng">
                 ✕
               </button>
             </div>
 
-            <div className="p-6 space-y-4">
-              <div className="p-3 bg-slate-950 border border-slate-800 rounded-lg text-xs space-y-1">
+            <div style={{ padding: 24, display: 'flex', flexDirection: 'column', gap: 16 }}>
+              <div style={{
+                padding: 12, background: 'var(--canvas-dark, #0b0e11)',
+                border: '1px solid var(--hairline-on-dark, #2b3139)',
+                borderRadius: 'var(--radius-lg, 8px)', fontSize: 12,
+                display: 'flex', flexDirection: 'column', gap: 4,
+              }}>
                 <div>
-                  <span className="text-slate-400">Khách hàng:</span> <strong className="text-slate-100">{selectedCust.full_name}</strong>
+                  <span style={{ color: 'var(--text-muted, #707a8a)' }}>Khách hàng:</span> <strong style={{ color: 'var(--text-on-dark, #ffffff)' }}>{selectedCust.full_name}</strong>
                 </div>
                 <div>
-                  <span className="text-slate-400">Mã lưu ký:</span> <strong className="text-yellow-500">{selectedCust.customer_code}</strong>
+                  <span style={{ color: 'var(--text-muted, #707a8a)' }}>Mã lưu ký:</span> <strong style={{ color: 'var(--primary, #fcd535)' }}>{selectedCust.customer_code}</strong>
                 </div>
                 <div>
-                  <span className="text-slate-400">Maker tạo hồ sơ:</span> <strong className="text-slate-200">User #{selectedCust.maker_id}</strong>
+                  <span style={{ color: 'var(--text-muted, #707a8a)' }}>Maker tạo hồ sơ:</span> <strong style={{ color: 'var(--text-body, #eaecef)' }}>User #{selectedCust.maker_id}</strong>
                 </div>
               </div>
 
               {/* Simulated Checker Actor Selection to test SoD */}
               <div>
-                <label className="block text-xs font-medium text-slate-400 mb-1">Thực hiện bởi Checker (User ID):</label>
+                <label style={{ display: 'block', fontSize: 12, fontWeight: 500, color: 'var(--text-muted, #707a8a)', marginBottom: 4 }}>Thực hiện bởi Checker (User ID):</label>
                 <select
                   value={currentActorID}
                   onChange={(e) => {
                     setCurrentActorID(e.target.value);
                     setErrorMessage('');
                   }}
-                  className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-sm text-slate-100 focus:outline-none focus:border-yellow-500"
+                  style={{ ...filterInput, width: '100%' }}
                 >
                   <option value="1002">User #1002 (Kiểm soát viên hợp lệ)</option>
                   <option value="1001">User #1001 (Kiểm soát viên trùng Maker #1001 - Thử nghiệm SoD Error)</option>
@@ -370,36 +441,51 @@ export default function BackofficeCustomersPage() {
 
               {actionType === 'REJECT' && (
                 <div>
-                  <label className="block text-xs font-medium text-slate-400 mb-1">Lý do từ chối hồ sơ (*):</label>
+                  <label style={{ display: 'block', fontSize: 12, fontWeight: 500, color: 'var(--text-muted, #707a8a)', marginBottom: 4 }}>Lý do từ chối hồ sơ (*):</label>
                   <textarea
                     rows={3}
                     placeholder="Nhập lý do cụ thể (vd: Ảnh giấy tờ bị mờ, Sai số CCCD...)"
                     value={rejectReason}
                     onChange={(e) => setRejectReason(e.target.value)}
-                    className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-sm text-slate-100 focus:outline-none focus:border-yellow-500"
+                    style={{ ...filterInput, width: '100%', fontFamily: 'inherit', resize: 'vertical' }}
                   />
                 </div>
               )}
 
               {errorMessage && (
-                <div className="p-3 bg-rose-500/10 border border-rose-500/30 rounded-lg text-xs font-medium text-rose-400">
+                <div style={{
+                  padding: 12, background: 'var(--trading-down-bg, rgba(246,70,93,0.12))',
+                  border: '1px solid rgba(246,70,93,0.3)',
+                  borderRadius: 'var(--radius-lg, 8px)', fontSize: 12, fontWeight: 500,
+                  color: 'var(--trading-down, #f6465d)',
+                }}>
                   {errorMessage}
                 </div>
               )}
             </div>
 
-            <div className="p-4 bg-slate-950 border-t border-slate-800 flex justify-end gap-3">
+            <div style={{
+              padding: 16, background: 'var(--canvas-dark, #0b0e11)',
+              borderTop: '1px solid var(--hairline-on-dark, #2b3139)',
+              display: 'flex', justifyContent: 'flex-end', gap: 12,
+            }}>
               <button
                 onClick={() => setSelectedCust(null)}
-                className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 text-sm font-semibold rounded-lg"
+                style={{
+                  padding: '8px 16px', background: 'var(--surface-elevated-dark, #2b3139)',
+                  color: 'var(--text-muted-strong, #929aa5)',
+                  fontSize: 14, fontWeight: 600, borderRadius: 'var(--radius-lg, 8px)',
+                }}
               >
                 Hủy
               </button>
               <button
                 onClick={handleConfirmAction}
-                className={`px-4 py-2 text-sm font-semibold text-white rounded-lg transition-colors ${
-                  actionType === 'APPROVE' ? 'bg-emerald-600 hover:bg-emerald-500' : 'bg-rose-600 hover:bg-rose-500'
-                }`}
+                style={{
+                  padding: '8px 16px', fontSize: 14, fontWeight: 600, color: '#ffffff',
+                  borderRadius: 'var(--radius-lg, 8px)',
+                  background: actionType === 'APPROVE' ? 'var(--trading-up, #0ecb81)' : 'var(--trading-down, #f6465d)',
+                }}
               >
                 {actionType === 'APPROVE' ? 'Xác Nhận Duyệt' : 'Xác Nhận Từ Chối'}
               </button>

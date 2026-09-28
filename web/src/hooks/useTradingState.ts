@@ -284,20 +284,39 @@ const INITIAL_CONTRACTS: Contract[] = [
   },
 ];
 
+// Seeded PRNG (UAT-005): render-path generators phải deterministic để SSR HTML
+// === first client render. Tick engine live (useEffect) giữ Math.random() vì
+// post-hydration nên vô hại.
+const HYDRATION_SEED = 20260927;
+
+function mulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
 function generateCandles(basePrice: number, tickSize: number, count = 50): CandleData[] {
   const candles: CandleData[] = [];
   let currentPrice = basePrice;
   const now = Math.floor(Date.now() / 1000);
   const alignedNow = now - (now % 900);
+  // Seeded PRNG (UAT-005): render-path phải deterministic để SSR HTML ===
+  // first client render. KHÔNG dùng Math.random() ở đây.
+  const rand = mulberry32(HYDRATION_SEED);
 
   for (let i = count; i >= 0; i--) {
     const time = alignedNow - i * 900;
-    const variation = (Math.random() - 0.49) * tickSize * 8;
+    const variation = (rand() - 0.49) * tickSize * 8;
     const open = currentPrice;
     const close = +(open + variation).toFixed(2);
-    const high = +(Math.max(open, close) + Math.random() * tickSize * 4).toFixed(2);
-    const low = +(Math.min(open, close) - Math.random() * tickSize * 4).toFixed(2);
-    const volume = Math.floor(Math.random() * 500) + 50;
+    const high = +(Math.max(open, close) + rand() * tickSize * 4).toFixed(2);
+    const low = +(Math.min(open, close) - rand() * tickSize * 4).toFixed(2);
+    const volume = Math.floor(rand() * 500) + 50;
 
     candles.push({ time, open, high, low, close, volume });
     currentPrice = close;
@@ -310,10 +329,13 @@ function generateOrderBook(lastPrice: number, tickSize: number): OrderBookData {
   const asks: OrderBookLevel[] = [];
   let accBid = 0;
   let accAsk = 0;
+  // Seeded PRNG (UAT-005): xem chú thích ở generateCandles. Seed khác để
+  // 2 dãy không tương quan.
+  const rand = mulberry32(HYDRATION_SEED ^ 0x9e37);
 
   for (let i = 1; i <= 6; i++) {
     const bidPrice = +(lastPrice - i * tickSize).toFixed(2);
-    const bidQty = Math.floor(Math.random() * 20) + 3;
+    const bidQty = Math.floor(rand() * 20) + 3;
     accBid += bidQty;
     bids.push({
       price: bidPrice,
@@ -323,7 +345,7 @@ function generateOrderBook(lastPrice: number, tickSize: number): OrderBookData {
     });
 
     const askPrice = +(lastPrice + i * tickSize).toFixed(2);
-    const askQty = Math.floor(Math.random() * 20) + 3;
+    const askQty = Math.floor(rand() * 20) + 3;
     accAsk += askQty;
     asks.push({
       price: askPrice,

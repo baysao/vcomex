@@ -10,6 +10,33 @@ interface BankTransferFormProps {
   onSubmitTransfer: (req: Partial<FundTransferRequest>) => void;
 }
 
+const cardStyle: React.CSSProperties = {
+  background: 'var(--surface-card-dark, #1e2329)',
+  border: '1px solid var(--hairline-on-dark, #2b3139)',
+  borderRadius: 'var(--radius-lg, 8px)', padding: 20,
+  color: 'var(--text-on-dark, #ffffff)', maxWidth: 576, margin: '0 auto',
+};
+
+const fieldLabel: React.CSSProperties = {
+  display: 'block', color: 'var(--text-body, #eaecef)',
+  marginBottom: 4, fontWeight: 500, fontSize: 12,
+};
+
+const textInput: React.CSSProperties = {
+  width: '100%', padding: '8px 12px', fontSize: 13,
+  color: 'var(--text-on-dark, #ffffff)',
+  background: 'var(--canvas-dark, #0b0e11)',
+  border: '1px solid var(--hairline-on-dark, #2b3139)',
+  borderRadius: 'var(--radius-md, 6px)',
+};
+
+const bannerStyle = (accent: string, bg: string): React.CSSProperties => ({
+  marginBottom: 16, padding: 12, background: bg,
+  border: `1px solid ${accent}`, borderRadius: 'var(--radius-md, 6px)',
+  color: accent, fontSize: 12,
+  display: 'flex', alignItems: 'center', gap: 8,
+});
+
 export default function BankTransferForm({
   balance,
   bankAccounts,
@@ -56,12 +83,12 @@ export default function BankTransferForm({
       return;
     }
     if (amount < 50000) {
-      setErrorMsg('Số tiền rút tối thiểu là 50,000 VND.');
+      setErrorMsg('Số tiền rút tối thiểu là 50.000 VND.');
       return;
     }
     if (amount > maxWithdrawable) {
       setErrorMsg(
-        `Số tiền rút vượt quá hạn mức khả dụng (${maxWithdrawable.toLocaleString()} VND).`
+        `Số tiền rút vượt quá hạn mức khả dụng (${maxWithdrawable.toLocaleString('vi-VN')} VND).`
       );
       return;
     }
@@ -93,7 +120,7 @@ export default function BankTransferForm({
     });
 
     setSuccessMsg(
-      `Đã khởi tạo lệnh rút ${amount.toLocaleString()} VND về tài khoản ${selectedBank?.bankName} (${selectedBank?.accountNo}) thành công!`
+      `Đã khởi tạo lệnh rút ${amount.toLocaleString('vi-VN')} VND về tài khoản ${selectedBank?.bankName} (${selectedBank?.accountNo}) thành công!`
     );
     setShowOtpStep(false);
     setAmountStr('');
@@ -102,98 +129,120 @@ export default function BankTransferForm({
   };
 
   return (
-    <div className="bg-[#1e2329] border border-[#2b3139] rounded-lg p-5 text-white shadow-xl max-w-xl mx-auto">
-      <div className="flex items-center space-x-2 border-b border-[#2b3139] pb-3 mb-4">
-        <Building2 className="w-5 h-5 text-[#fcd535]" />
-        <h2 className="text-sm font-bold text-white uppercase tracking-wider">
+    <div style={cardStyle}>
+      <div style={{
+        display: 'flex', alignItems: 'center', gap: 8,
+        borderBottom: '1px solid var(--hairline-on-dark, #2b3139)',
+        paddingBottom: 12, marginBottom: 16,
+      }}>
+        <Building2 style={{ width: 20, height: 20, color: 'var(--primary, #fcd535)' }} />
+        <h2 style={{ fontSize: 14, fontWeight: 700, color: 'var(--text-on-dark, #ffffff)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
           Rút Tiền Ra Ngân Hàng Liên Kết (HDSD 3.3.1)
         </h2>
       </div>
 
       {successMsg && (
-        <div className="mb-4 p-3 bg-[rgba(14,203,129,0.1)] border border-[#0ecb81] rounded text-[#0ecb81] text-xs flex items-center space-x-2">
-          <CheckCircle2 className="w-4 h-4 flex-shrink-0" />
+        <div style={bannerStyle('var(--trading-up, #0ecb81)', 'var(--trading-up-bg, rgba(14,203,129,0.12))')}>
+          <CheckCircle2 style={{ width: 16, height: 16, flexShrink: 0 }} />
           <span>{successMsg}</span>
         </div>
       )}
 
       {errorMsg && (
-        <div className="mb-4 p-3 bg-[rgba(246,70,93,0.1)] border border-[#f6465d] rounded text-[#f6465d] text-xs flex items-center space-x-2">
-          <AlertCircle className="w-4 h-4 flex-shrink-0" />
+        <div style={bannerStyle('var(--trading-down, #f6465d)', 'var(--trading-down-bg, rgba(246,70,93,0.12))')}>
+          <AlertCircle style={{ width: 16, height: 16, flexShrink: 0 }} />
           <span>{errorMsg}</span>
         </div>
       )}
 
       {/* Available Balance Summary */}
-      <div className="grid grid-cols-2 gap-3 p-3 bg-[#0b0e11] border border-[#2b3139] rounded mb-5 text-xs">
+      <div style={{
+        display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, padding: 12,
+        background: 'var(--canvas-dark, #0b0e11)',
+        border: '1px solid var(--hairline-on-dark, #2b3139)',
+        borderRadius: 'var(--radius-md, 6px)', marginBottom: 20, fontSize: 12,
+      }}>
         <div>
-          <span className="text-[#707a8a] block">Tiền mặt TVKD khả dụng:</span>
-          <span className="font-mono font-bold text-[#0ecb81] text-sm">
-            {balance.usableCashTVKDVND.toLocaleString()} VND
+          <span style={{ color: 'var(--text-muted, #707a8a)', display: 'block' }}>Tiền mặt TVKD khả dụng:</span>
+          <span className="tabular-nums" style={{ fontFamily: 'var(--font-mono)', fontWeight: 700, color: 'var(--trading-up, #0ecb81)', fontSize: 14 }}>
+            {balance.usableCashTVKDVND.toLocaleString('vi-VN')} VND
           </span>
         </div>
         <div>
-          <span className="text-[#707a8a] block">Hạn mức rút còn lại hôm nay:</span>
-          <span className="font-mono font-bold text-[#fcd535] text-sm">
-            {(balance.dailyLimitVND - balance.dailyWithdrawnVND).toLocaleString()} VND
+          <span style={{ color: 'var(--text-muted, #707a8a)', display: 'block' }}>Hạn mức rút còn lại hôm nay:</span>
+          <span className="tabular-nums" style={{ fontFamily: 'var(--font-mono)', fontWeight: 700, color: 'var(--primary, #fcd535)', fontSize: 14 }}>
+            {(balance.dailyLimitVND - balance.dailyWithdrawnVND).toLocaleString('vi-VN')} VND
           </span>
         </div>
       </div>
 
       {!showOtpStep ? (
-        <form onSubmit={handleNextStep} className="space-y-4 text-xs">
+        <form onSubmit={handleNextStep} style={{ display: 'flex', flexDirection: 'column', gap: 16, fontSize: 12 }}>
           {/* Sub-account selector */}
           <div>
-            <label className="block text-[#eaecef] mb-1 font-medium">Tiểu Khoản Nguồn</label>
+            <label style={fieldLabel}>Tiểu Khoản Nguồn</label>
             <input
               type="text"
               readOnly
               value={balance.subAccountNo}
-              className="w-full bg-[#0b0e11] border border-[#2b3139] rounded px-3 py-2 text-white font-mono font-bold outline-none"
+              style={{ ...textInput, fontFamily: 'var(--font-mono)', fontWeight: 700 }}
             />
           </div>
 
           {/* Bank selector */}
           <div>
-            <label className="block text-[#eaecef] mb-1 font-medium">Ngân Hàng Nhận Thụ Hưởng</label>
-            <div className="space-y-2">
-              {bankAccounts.map((bank) => (
-                <label
-                  key={bank.bankId}
-                  onClick={() => setSelectedBankId(bank.bankId)}
-                  className={`p-3 border rounded flex items-center justify-between cursor-pointer transition-colors ${
-                    selectedBankId === bank.bankId
-                      ? 'border-[#fcd535] bg-[rgba(252,213,53,0.08)]'
-                      : 'border-[#2b3139] bg-[#0b0e11] hover:border-[#707a8a]'
-                  }`}
-                >
-                  <div className="flex items-center space-x-3">
-                    <Building2 className="w-5 h-5 text-[#fcd535]" />
-                    <div>
-                      <div className="font-bold text-white">
-                        {bank.bankName} ({bank.bankCode})
-                      </div>
-                      <div className="text-[11px] text-[#707a8a]">
-                        STK: <span className="font-mono text-white">{bank.accountNo}</span> | CTK: {bank.accountName}
+            <label style={fieldLabel}>Ngân Hàng Nhận Thụ Hưởng</label>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {bankAccounts.map((bank) => {
+                const active = selectedBankId === bank.bankId;
+                return (
+                  <div
+                    key={bank.bankId}
+                    onClick={() => setSelectedBankId(bank.bankId)}
+                    style={{
+                      padding: 12, borderRadius: 'var(--radius-md, 6px)',
+                      display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+                      cursor: 'pointer',
+                      border: active
+                        ? '1px solid var(--primary, #fcd535)'
+                        : '1px solid var(--hairline-on-dark, #2b3139)',
+                      background: active
+                        ? 'rgba(252,213,53,0.08)'
+                        : 'var(--canvas-dark, #0b0e11)',
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                      <Building2 style={{ width: 20, height: 20, color: 'var(--primary, #fcd535)' }} />
+                      <div>
+                        <div style={{ fontWeight: 700, color: 'var(--text-on-dark, #ffffff)' }}>
+                          {bank.bankName} ({bank.bankCode})
+                        </div>
+                        <div style={{ fontSize: 11, color: 'var(--text-muted, #707a8a)' }}>
+                          STK: <span style={{ fontFamily: 'var(--font-mono)', color: 'var(--text-on-dark, #ffffff)' }}>{bank.accountNo}</span> | CTK: {bank.accountName}
+                        </div>
                       </div>
                     </div>
+                    {bank.isDefault && (
+                      <span style={{
+                        fontSize: 10, background: 'var(--surface-elevated-dark, #2b3139)',
+                        padding: '2px 8px', borderRadius: 'var(--radius-sm, 4px)',
+                        color: 'var(--primary, #fcd535)', fontWeight: 600,
+                      }}>
+                        Mặc định
+                      </span>
+                    )}
                   </div>
-                  {bank.isDefault && (
-                    <span className="text-[10px] bg-[#2b3139] px-2 py-0.5 rounded text-[#fcd535] font-semibold">
-                      Mặc định
-                    </span>
-                  )}
-                </label>
-              ))}
+                );
+              })}
             </div>
           </div>
 
           {/* Amount input & Quick percentage buttons */}
           <div>
-            <div className="flex justify-between items-center mb-1">
-              <label className="text-[#eaecef] font-medium">Số Tiền Rút (VND)</label>
-              <span className="text-[11px] text-[#707a8a]">
-                Tối đa: {maxWithdrawable.toLocaleString()} VND
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+              <label style={{ ...fieldLabel, marginBottom: 0 }}>Số Tiền Rút (VND)</label>
+              <span className="tabular-nums" style={{ fontSize: 11, color: 'var(--text-muted, #707a8a)' }}>
+                Tối đa: {maxWithdrawable.toLocaleString('vi-VN')} VND
               </span>
             </div>
             <input
@@ -201,11 +250,12 @@ export default function BankTransferForm({
               value={amountStr}
               onChange={handleAmountChange}
               placeholder="0 VND"
-              className="w-full bg-[#0b0e11] border border-[#2b3139] rounded px-3 py-2 text-white font-mono font-bold text-sm outline-none focus:border-[#fcd535]"
+              className="tabular-nums"
+              style={{ ...textInput, fontFamily: 'var(--font-mono)', fontWeight: 700, fontSize: 14 }}
             />
 
             {/* Quick Pickers */}
-            <div className="grid grid-cols-4 gap-2 mt-2">
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8, marginTop: 8 }}>
               {[
                 { label: '25%', pct: 0.25 },
                 { label: '50%', pct: 0.5 },
@@ -216,7 +266,11 @@ export default function BankTransferForm({
                   key={item.label}
                   type="button"
                   onClick={() => handleQuickPercent(item.pct)}
-                  className="py-1.5 bg-[#2b3139] hover:bg-[#363e47] text-white font-bold rounded text-[11px] transition-colors"
+                  style={{
+                    padding: '6px 0', background: 'var(--surface-elevated-dark, #2b3139)',
+                    color: 'var(--text-on-dark, #ffffff)', fontWeight: 700,
+                    borderRadius: 'var(--radius-sm, 4px)', fontSize: 11,
+                  }}
                 >
                   {item.label}
                 </button>
@@ -226,55 +280,74 @@ export default function BankTransferForm({
 
           {/* Note */}
           <div>
-            <label className="block text-[#eaecef] mb-1 font-medium">Nội Dung Chuyển Tiền</label>
+            <label style={fieldLabel}>Nội Dung Chuyển Tiền</label>
             <input
               type="text"
               value={note}
               onChange={(e) => setNote(e.target.value)}
-              className="w-full bg-[#0b0e11] border border-[#2b3139] rounded px-3 py-2 text-white outline-none focus:border-[#fcd535]"
+              style={textInput}
             />
           </div>
 
           {/* Fee & Calculation */}
-          <div className="p-3 bg-[#0b0e11] border border-[#2b3139] rounded space-y-1.5 text-xs">
-            <div className="flex justify-between">
-              <span className="text-[#707a8a]">Phí giao dịch ngân hàng:</span>
-              <span className="font-mono text-white">{feeVND.toLocaleString()} VND</span>
+          <div style={{
+            padding: 12, background: 'var(--canvas-dark, #0b0e11)',
+            border: '1px solid var(--hairline-on-dark, #2b3139)',
+            borderRadius: 'var(--radius-md, 6px)',
+            display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12,
+          }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+              <span style={{ color: 'var(--text-muted, #707a8a)' }}>Phí giao dịch ngân hàng:</span>
+              <span className="tabular-nums" style={{ fontFamily: 'var(--font-mono)', color: 'var(--text-on-dark, #ffffff)' }}>{feeVND.toLocaleString('vi-VN')} VND</span>
             </div>
-            <div className="flex justify-between pt-1 border-t border-[#2b3139]">
-              <span className="text-white font-bold">Số tiền thực nhận vào tài khoản NH:</span>
-              <span className="font-mono font-bold text-[#fcd535] text-sm">
-                {netReceived.toLocaleString()} VND
+            <div style={{
+              display: 'flex', justifyContent: 'space-between',
+              paddingTop: 4, borderTop: '1px solid var(--hairline-on-dark, #2b3139)',
+            }}>
+              <span style={{ color: 'var(--text-on-dark, #ffffff)', fontWeight: 700 }}>Số tiền thực nhận vào tài khoản NH:</span>
+              <span className="tabular-nums" style={{ fontFamily: 'var(--font-mono)', fontWeight: 700, color: 'var(--primary, #fcd535)', fontSize: 14 }}>
+                {netReceived.toLocaleString('vi-VN')} VND
               </span>
             </div>
           </div>
 
           <button
             type="submit"
-            className="w-full bg-[#fcd535] hover:bg-[#f0b90b] text-[#181a20] font-bold py-2.5 rounded transition-colors text-xs flex items-center justify-center space-x-1"
+            style={{
+              width: '100%', background: 'var(--primary, #fcd535)',
+              color: 'var(--on-primary, #181a20)', fontWeight: 700,
+              padding: '10px 0', borderRadius: 'var(--radius-md, 6px)', fontSize: 12,
+              display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4,
+            }}
           >
             <span>Tiếp Tục Xác Thực</span>
-            <ArrowRight className="w-4 h-4" />
+            <ArrowRight style={{ width: 16, height: 16 }} />
           </button>
         </form>
       ) : (
         /* OTP & Security PIN Verification Step */
-        <form onSubmit={handleConfirmSubmit} className="space-y-4 text-xs">
-          <div className="p-3 bg-[rgba(252,213,53,0.08)] border border-[#fcd535] rounded text-xs space-y-1">
-            <div className="font-bold text-[#fcd535] flex items-center">
-              <ShieldCheck className="w-4 h-4 mr-1" /> Xác Thực Giao Dịch Rút Tiền
+        <form onSubmit={handleConfirmSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 16, fontSize: 12 }}>
+          <div style={{
+            padding: 12, background: 'rgba(252,213,53,0.08)',
+            border: '1px solid var(--primary, #fcd535)',
+            borderRadius: 'var(--radius-md, 6px)',
+            display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12,
+          }}>
+            <div style={{ fontWeight: 700, color: 'var(--primary, #fcd535)', display: 'flex', alignItems: 'center' }}>
+              <ShieldCheck style={{ width: 16, height: 16, marginRight: 4 }} /> Xác Thực Giao Dịch Rút Tiền
             </div>
-            <div className="text-white">
-              Số tiền rút: <strong className="font-mono text-[#fcd535]">{amount.toLocaleString()} VND</strong>
+            <div style={{ color: 'var(--text-on-dark, #ffffff)' }}>
+              Số tiền rút:{' '}
+              <strong className="tabular-nums" style={{ fontFamily: 'var(--font-mono)', color: 'var(--primary, #fcd535)' }}>{amount.toLocaleString('vi-VN')} VND</strong>
             </div>
-            <div className="text-[#707a8a]">
+            <div style={{ color: 'var(--text-muted, #707a8a)' }}>
               Thụ hưởng: {selectedBank?.bankName} - {selectedBank?.accountNo} ({selectedBank?.accountName})
             </div>
           </div>
 
           <div>
-            <label className="block text-[#eaecef] mb-1 font-medium flex items-center">
-              <Lock className="w-3.5 h-3.5 mr-1 text-[#fcd535]" /> Mật Khẩu Giao Dịch (PIN 6 Số)
+            <label style={{ ...fieldLabel, display: 'flex', alignItems: 'center' }}>
+              <Lock style={{ width: 14, height: 14, marginRight: 4, color: 'var(--primary, #fcd535)' }} /> Mật Khẩu Giao Dịch (PIN 6 Số)
             </label>
             <input
               type="password"
@@ -282,16 +355,17 @@ export default function BankTransferForm({
               value={pin}
               onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))}
               placeholder="******"
-              className="w-full bg-[#0b0e11] border border-[#2b3139] rounded px-3 py-2 text-white font-mono text-center tracking-widest text-base font-bold outline-none focus:border-[#fcd535]"
+              className="tabular-nums"
+              style={{ ...textInput, fontFamily: 'var(--font-mono)', textAlign: 'center', letterSpacing: 4, fontSize: 16, fontWeight: 700 }}
             />
           </div>
 
           <div>
-            <div className="flex justify-between items-center mb-1">
-              <label className="text-[#eaecef] font-medium flex items-center">
-                <ShieldCheck className="w-3.5 h-3.5 mr-1 text-[#0ecb81]" /> Mã Xác Thực OTP (SMS/TOTP)
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+              <label style={{ ...fieldLabel, marginBottom: 0, display: 'flex', alignItems: 'center' }}>
+                <ShieldCheck style={{ width: 14, height: 14, marginRight: 4, color: 'var(--trading-up, #0ecb81)' }} /> Mã Xác Thực OTP (SMS/TOTP)
               </label>
-              <button type="button" className="text-[10px] text-[#fcd535] hover:underline">
+              <button type="button" style={{ background: 'transparent', border: 'none', fontSize: 10, color: 'var(--primary, #fcd535)', cursor: 'pointer' }}>
                 Gửi lại mã OTP
               </button>
             </div>
@@ -301,21 +375,30 @@ export default function BankTransferForm({
               value={otp}
               onChange={(e) => setOtp(e.target.value.replace(/\D/g, ''))}
               placeholder="000000"
-              className="w-full bg-[#0b0e11] border border-[#2b3139] rounded px-3 py-2 text-white font-mono text-center tracking-widest text-base font-bold outline-none focus:border-[#fcd535]"
+              className="tabular-nums"
+              style={{ ...textInput, fontFamily: 'var(--font-mono)', textAlign: 'center', letterSpacing: 4, fontSize: 16, fontWeight: 700 }}
             />
           </div>
 
-          <div className="flex space-x-3 pt-2">
+          <div style={{ display: 'flex', gap: 12, paddingTop: 8 }}>
             <button
               type="button"
               onClick={() => setShowOtpStep(false)}
-              className="w-1/3 bg-[#2b3139] hover:bg-[#363e47] text-white font-medium py-2.5 rounded transition-colors"
+              style={{
+                width: '33%', background: 'var(--surface-elevated-dark, #2b3139)',
+                color: 'var(--text-on-dark, #ffffff)', fontWeight: 500,
+                padding: '10px 0', borderRadius: 'var(--radius-md, 6px)', fontSize: 12,
+              }}
             >
               Quay lại
             </button>
             <button
               type="submit"
-              className="flex-1 bg-[#fcd535] hover:bg-[#f0b90b] text-[#181a20] font-bold py-2.5 rounded transition-colors"
+              style={{
+                flex: 1, background: 'var(--primary, #fcd535)',
+                color: 'var(--on-primary, #181a20)', fontWeight: 700,
+                padding: '10px 0', borderRadius: 'var(--radius-md, 6px)', fontSize: 12,
+              }}
             >
               Xác Nhận Rút Tiền
             </button>

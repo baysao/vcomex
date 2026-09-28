@@ -8,6 +8,25 @@ interface OrderHistoryTableProps {
   orders: OrderAuditRecord[];
 }
 
+const tdStyle: React.CSSProperties = { padding: 10 };
+
+function statusBadgeStyle(status: string): React.CSSProperties {
+  const base: React.CSSProperties = {
+    display: 'inline-block', padding: '2px 8px', borderRadius: 'var(--radius-sm, 4px)',
+    fontSize: 10, fontWeight: 700,
+  };
+  switch (status) {
+    case 'FILLED':
+      return { ...base, background: 'var(--trading-up-bg, rgba(14,203,129,0.12))', color: 'var(--trading-up, #0ecb81)' };
+    case 'PARTIAL':
+      return { ...base, background: 'rgba(252,213,53,0.12)', color: 'var(--primary, #fcd535)' };
+    case 'REJECTED':
+      return { ...base, background: 'var(--trading-down-bg, rgba(246,70,93,0.12))', color: 'var(--trading-down, #f6465d)' };
+    default:
+      return { ...base, background: 'var(--surface-elevated-dark, #2b3139)', color: 'var(--text-muted, #707a8a)' };
+  }
+}
+
 export default function OrderHistoryTable({ orders }: OrderHistoryTableProps) {
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [expandedOrderId, setExpandedOrderId] = useState<string | null>(null);
@@ -18,18 +37,13 @@ export default function OrderHistoryTable({ orders }: OrderHistoryTableProps) {
   });
 
   const getStatusBadge = (status: string) => {
-    switch (status) {
-      case 'FILLED':
-        return <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-[rgba(14,203,129,0.15)] text-[#0ecb81]">Đã Khớp</span>;
-      case 'PARTIAL':
-        return <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-[rgba(252,213,53,0.15)] text-[#fcd535]">Khớp Part</span>;
-      case 'CANCELLED':
-        return <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-[#2b3139] text-[#707a8a]">Đã Hủy</span>;
-      case 'REJECTED':
-        return <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-[rgba(246,70,93,0.15)] text-[#f6465d]">Từ Chối</span>;
-      default:
-        return <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-[#2b3139] text-[#707a8a]">{status}</span>;
-    }
+    const label =
+      status === 'FILLED' ? 'Đã Khớp'
+      : status === 'PARTIAL' ? 'Khớp Part'
+      : status === 'CANCELLED' ? 'Đã Hủy'
+      : status === 'REJECTED' ? 'Từ Chối'
+      : status;
+    return <span style={statusBadgeStyle(status)}>{label}</span>;
   };
 
   const toggleExpand = (id: string) => {
@@ -37,11 +51,20 @@ export default function OrderHistoryTable({ orders }: OrderHistoryTableProps) {
   };
 
   return (
-    <div className="bg-[#1e2329] border border-[#2b3139] rounded-lg p-5 text-white shadow-xl space-y-4">
-      <div className="flex items-center justify-between border-b border-[#2b3139] pb-3">
-        <div className="flex items-center space-x-2">
-          <ListFilter className="w-5 h-5 text-[#fcd535]" />
-          <h2 className="text-sm font-bold text-white uppercase tracking-wider">
+    <div style={{
+      background: 'var(--surface-card-dark, #1e2329)',
+      border: '1px solid var(--hairline-on-dark, #2b3139)',
+      borderRadius: 'var(--radius-lg, 8px)', padding: 20,
+      color: 'var(--text-on-dark, #ffffff)',
+      display: 'flex', flexDirection: 'column', gap: 16,
+    }}>
+      <div style={{
+        display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+        borderBottom: '1px solid var(--hairline-on-dark, #2b3139)', paddingBottom: 12,
+      }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <ListFilter style={{ width: 20, height: 20, color: 'var(--primary, #fcd535)' }} />
+          <h2 style={{ fontSize: 14, fontWeight: 700, color: 'var(--text-on-dark, #ffffff)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
             Lịch Sử Đặt Lệnh Chi Tiết (Order Audit History - HDSD 3.5.3)
           </h2>
         </div>
@@ -50,7 +73,13 @@ export default function OrderHistoryTable({ orders }: OrderHistoryTableProps) {
           <select
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
-            className="bg-[#0b0e11] border border-[#2b3139] rounded px-3 py-1.5 text-xs text-white outline-none focus:border-[#fcd535]"
+            style={{
+              padding: '6px 12px', fontSize: 12,
+              color: 'var(--text-on-dark, #ffffff)',
+              background: 'var(--canvas-dark, #0b0e11)',
+              border: '1px solid var(--hairline-on-dark, #2b3139)',
+              borderRadius: 'var(--radius-md, 6px)',
+            }}
           >
             <option value="ALL">Tất cả Trạng Thái Lệnh</option>
             <option value="FILLED">Đã Khớp Toàn Bộ</option>
@@ -61,75 +90,87 @@ export default function OrderHistoryTable({ orders }: OrderHistoryTableProps) {
         </div>
       </div>
 
-      <div className="overflow-x-auto">
-        <table className="w-full text-left text-xs border-collapse">
+      <div style={{ overflowX: 'auto' }}>
+        <table style={{ width: '100%', textAlign: 'left', fontSize: 12, borderCollapse: 'collapse' }}>
           <thead>
-            <tr className="bg-[#0b0e11] text-[#707a8a] border-b border-[#2b3139]">
-              <th className="p-2.5 w-8"></th>
-              <th className="p-2.5">MÃ LỆNH</th>
-              <th className="p-2.5">THỜI GIAN</th>
-              <th className="p-2.5">HỢP ĐỒNG</th>
-              <th className="p-2.5">CHIỀU</th>
-              <th className="p-2.5">LOẠI LỆNH</th>
-              <th className="p-2.5 text-right">GIÁ ĐẶT</th>
-              <th className="p-2.5 text-right">SL ĐẶT</th>
-              <th className="p-2.5 text-center">TRẠNG THÁI</th>
+            <tr style={{
+              background: 'var(--canvas-dark, #0b0e11)',
+              color: 'var(--text-muted, #707a8a)',
+              borderBottom: '1px solid var(--hairline-on-dark, #2b3139)',
+            }}>
+              <th style={{ ...tdStyle, width: 32 }}></th>
+              <th style={tdStyle}>MÃ LỆNH</th>
+              <th style={tdStyle}>THỜI GIAN</th>
+              <th style={tdStyle}>HỢP ĐỒNG</th>
+              <th style={tdStyle}>CHIỀU</th>
+              <th style={tdStyle}>LOẠI LỆNH</th>
+              <th style={{ ...tdStyle, textAlign: 'right' }}>GIÁ ĐẶT</th>
+              <th style={{ ...tdStyle, textAlign: 'right' }}>SL ĐẶT</th>
+              <th style={{ ...tdStyle, textAlign: 'center' }}>TRẠNG THÁI</th>
             </tr>
           </thead>
-          <tbody>
+          <tbody className="tabular-nums" style={{ fontFamily: 'var(--font-mono)' }}>
             {filtered.length === 0 ? (
               <tr>
-                <td colSpan={9} className="p-8 text-center text-[#707a8a]">
+                <td colSpan={9} style={{ padding: 32, textAlign: 'center', color: 'var(--text-muted, #707a8a)' }}>
                   Không tìm thấy lịch sử đặt lệnh nào.
                 </td>
               </tr>
             ) : (
               filtered.map((item) => {
                 const isExpanded = expandedOrderId === item.orderId;
+                const isBuy = item.side === 'BUY';
                 return (
                   <React.Fragment key={item.orderId}>
                     <tr
                       onClick={() => toggleExpand(item.orderId)}
-                      className="border-b border-[#2b3139] hover:bg-[#2b3139] cursor-pointer transition-colors tabular-nums"
+                      style={{
+                        borderBottom: '1px solid var(--hairline-on-dark, #2b3139)',
+                        cursor: 'pointer',
+                      }}
                     >
-                      <td className="p-2.5 text-center">
+                      <td style={{ ...tdStyle, textAlign: 'center' }}>
                         {isExpanded ? (
-                          <ChevronDown className="w-4 h-4 text-[#fcd535]" />
+                          <ChevronDown style={{ width: 16, height: 16, color: 'var(--primary, #fcd535)' }} />
                         ) : (
-                          <ChevronRight className="w-4 h-4 text-[#707a8a]" />
+                          <ChevronRight style={{ width: 16, height: 16, color: 'var(--text-muted, #707a8a)' }} />
                         )}
                       </td>
-                      <td className="p-2.5 font-mono font-bold text-white">{item.orderId}</td>
-                      <td className="p-2.5 text-[#707a8a] text-[11px]">{item.time}</td>
-                      <td className="p-2.5 font-bold text-white">{item.contractCode}</td>
-                      <td className="p-2.5 font-bold">
-                        <span className={item.side === 'BUY' ? 'text-[#0ecb81]' : 'text-[#f6465d]'}>
+                      <td style={{ ...tdStyle, fontWeight: 700, color: 'var(--text-on-dark, #ffffff)' }}>{item.orderId}</td>
+                      <td style={{ ...tdStyle, color: 'var(--text-muted, #707a8a)', fontSize: 11 }}>{item.time}</td>
+                      <td style={{ ...tdStyle, fontWeight: 700, color: 'var(--text-on-dark, #ffffff)' }}>{item.contractCode}</td>
+                      <td style={{ ...tdStyle, fontWeight: 700 }}>
+                        <span style={{ color: isBuy ? 'var(--trading-up, #0ecb81)' : 'var(--trading-down, #f6465d)' }}>
                           {item.side}
                         </span>
                       </td>
-                      <td className="p-2.5 font-semibold text-[#fcd535]">{item.orderType}</td>
-                      <td className="p-2.5 text-right font-mono font-bold text-white">
+                      <td style={{ ...tdStyle, fontWeight: 600, color: 'var(--primary, #fcd535)' }}>{item.orderType}</td>
+                      <td style={{ ...tdStyle, textAlign: 'right', fontWeight: 700, color: 'var(--text-on-dark, #ffffff)' }}>
                         {item.price.toFixed(1)}
                       </td>
-                      <td className="p-2.5 text-right font-mono text-white">{item.quantity}</td>
-                      <td className="p-2.5 text-center">{getStatusBadge(item.status)}</td>
+                      <td style={{ ...tdStyle, textAlign: 'right', color: 'var(--text-on-dark, #ffffff)' }}>{item.quantity}</td>
+                      <td style={{ ...tdStyle, textAlign: 'center' }}>{getStatusBadge(item.status)}</td>
                     </tr>
 
                     {/* Timeline Audit Detail Row */}
                     {isExpanded && (
-                      <tr className="bg-[#0b0e11] border-b border-[#2b3139]">
-                        <td colSpan={9} className="p-4 pl-12 space-y-2">
-                          <div className="text-xs font-bold text-[#fcd535] flex items-center mb-2">
-                            <Clock className="w-3.5 h-3.5 mr-1" /> Audit Trail Lịch Sử Lệnh: {item.orderId}
+                      <tr style={{ background: 'var(--canvas-dark, #0b0e11)', borderBottom: '1px solid var(--hairline-on-dark, #2b3139)' }}>
+                        <td colSpan={9} style={{ padding: '16px 16px 16px 48px', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                          <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--primary, #fcd535)', display: 'flex', alignItems: 'center', marginBottom: 8 }}>
+                            <Clock style={{ width: 14, height: 14, marginRight: 4 }} /> Audit Trail Lịch Sử Lệnh: {item.orderId}
                           </div>
-                          <div className="space-y-1.5 border-l-2 border-[#2b3139] pl-3">
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 6, borderLeft: '2px solid var(--hairline-on-dark, #2b3139)', paddingLeft: 12 }}>
                             {item.timeline.map((tl, idx) => (
-                              <div key={idx} className="flex items-center space-x-3 text-[11px]">
-                                <span className="font-mono text-[#707a8a]">{tl.time}</span>
-                                <span className="px-1.5 py-0.5 rounded bg-[#2b3139] font-bold text-white">
+                              <div key={idx} style={{ display: 'flex', alignItems: 'center', gap: 12, fontSize: 11 }}>
+                                <span style={{ fontFamily: 'var(--font-mono)', color: 'var(--text-muted, #707a8a)' }}>{tl.time}</span>
+                                <span style={{
+                                  padding: '2px 6px', borderRadius: 'var(--radius-sm, 4px)',
+                                  background: 'var(--surface-elevated-dark, #2b3139)',
+                                  fontWeight: 700, color: 'var(--text-on-dark, #ffffff)',
+                                }}>
                                   {tl.status}
                                 </span>
-                                <span className="text-[#eaecef]">{tl.note}</span>
+                                <span style={{ color: 'var(--text-body, #eaecef)' }}>{tl.note}</span>
                               </div>
                             ))}
                           </div>

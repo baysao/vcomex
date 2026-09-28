@@ -2,11 +2,13 @@
 
 import React, { useState } from 'react';
 import { CashLedgerEntry } from '@/types/report';
-import { FileText, Download, Calendar, Search } from 'lucide-react';
+import { FileText, Download, Search } from 'lucide-react';
 
 interface CashStatementTableProps {
   entries: CashLedgerEntry[];
 }
+
+const tdStyle: React.CSSProperties = { padding: 10 };
 
 export default function CashStatementTable({ entries }: CashStatementTableProps) {
   const [dateRange, setDateRange] = useState<string>('30_DAYS');
@@ -40,12 +42,30 @@ export default function CashStatementTable({ entries }: CashStatementTableProps)
     document.body.removeChild(link);
   };
 
+  const selectStyle: React.CSSProperties = {
+    width: '100%', padding: '8px 12px', fontSize: 13,
+    color: 'var(--text-on-dark, #ffffff)',
+    background: 'var(--canvas-dark, #0b0e11)',
+    border: '1px solid var(--hairline-on-dark, #2b3139)',
+    borderRadius: 'var(--radius-md, 6px)',
+  };
+
   return (
-    <div className="bg-[#1e2329] border border-[#2b3139] rounded-lg p-5 text-white shadow-xl space-y-4">
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-3 border-b border-[#2b3139] pb-3">
-        <div className="flex items-center space-x-2">
-          <FileText className="w-5 h-5 text-[#fcd535]" />
-          <h2 className="text-sm font-bold text-white uppercase tracking-wider">
+    <div style={{
+      background: 'var(--surface-card-dark, #1e2329)',
+      border: '1px solid var(--hairline-on-dark, #2b3139)',
+      borderRadius: 'var(--radius-lg, 8px)', padding: 20,
+      color: 'var(--text-on-dark, #ffffff)',
+      display: 'flex', flexDirection: 'column', gap: 16,
+    }}>
+      <div style={{
+        display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+        gap: 12, flexWrap: 'wrap',
+        borderBottom: '1px solid var(--hairline-on-dark, #2b3139)', paddingBottom: 12,
+      }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <FileText style={{ width: 20, height: 20, color: 'var(--primary, #fcd535)' }} />
+          <h2 style={{ fontSize: 14, fontWeight: 700, color: 'var(--text-on-dark, #ffffff)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
             Sao Kê Biến Động Số Dư Tiền (Cash Ledger Audit Trail - HDSD 3.5.2)
           </h2>
         </div>
@@ -53,32 +73,36 @@ export default function CashStatementTable({ entries }: CashStatementTableProps)
         <button
           type="button"
           onClick={handleExportCSV}
-          className="px-3 py-1.5 bg-[#2b3139] hover:bg-[#363e47] text-white text-xs font-bold rounded flex items-center space-x-1.5 transition-colors"
+          style={{
+            padding: '6px 12px', background: 'var(--surface-elevated-dark, #2b3139)',
+            color: 'var(--text-on-dark, #ffffff)', fontSize: 12, fontWeight: 700,
+            borderRadius: 'var(--radius-md, 6px)',
+            display: 'flex', alignItems: 'center', gap: 6,
+          }}
         >
-          <Download className="w-4 h-4 text-[#fcd535]" />
+          <Download style={{ width: 16, height: 16, color: 'var(--primary, #fcd535)' }} />
           <span>Xuất Báo Cáo CSV</span>
         </button>
       </div>
 
       {/* Filters */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
-        <div className="relative">
-          <Search className="w-4 h-4 absolute left-3 top-2.5 text-[#707a8a]" />
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 12, fontSize: 12 }}>
+        <div style={{ position: 'relative' }}>
+          <Search style={{
+            width: 16, height: 16, position: 'absolute', left: 12, top: 10,
+            color: 'var(--text-muted, #707a8a)',
+          }} />
           <input
             type="text"
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
             placeholder="Tìm theo Mã GD, diễn giải..."
-            className="w-full bg-[#0b0e11] border border-[#2b3139] rounded pl-9 pr-3 py-2 text-white outline-none focus:border-[#fcd535]"
+            style={{ ...selectStyle, paddingLeft: 36 }}
           />
         </div>
 
         <div>
-          <select
-            value={dateRange}
-            onChange={(e) => setDateRange(e.target.value)}
-            className="w-full bg-[#0b0e11] border border-[#2b3139] rounded px-3 py-2 text-white outline-none focus:border-[#fcd535]"
-          >
+          <select value={dateRange} onChange={(e) => setDateRange(e.target.value)} style={selectStyle}>
             <option value="TODAY">Hôm Nay</option>
             <option value="7_DAYS">7 Ngày Gần Nhất</option>
             <option value="30_DAYS">30 Ngày Gần Nhất</option>
@@ -88,48 +112,51 @@ export default function CashStatementTable({ entries }: CashStatementTableProps)
       </div>
 
       {/* Ledger Table */}
-      <div className="overflow-x-auto">
-        <table className="w-full text-left text-xs border-collapse">
+      <div style={{ overflowX: 'auto' }}>
+        <table style={{ width: '100%', textAlign: 'left', fontSize: 12, borderCollapse: 'collapse' }}>
           <thead>
-            <tr className="bg-[#0b0e11] text-[#707a8a] border-b border-[#2b3139]">
-              <th className="p-2.5">MÃ GD</th>
-              <th className="p-2.5">THỜI GIAN</th>
-              <th className="p-2.5">LOẠI GD</th>
-              <th className="p-2.5">DIỄN GIẢI / NỘI DUNG</th>
-              <th className="p-2.5 text-right">PHÁT SINH (VND)</th>
-              <th className="p-2.5 text-right">SỐ DƯ CUỐI (VND)</th>
+            <tr style={{
+              background: 'var(--canvas-dark, #0b0e11)',
+              color: 'var(--text-muted, #707a8a)',
+              borderBottom: '1px solid var(--hairline-on-dark, #2b3139)',
+            }}>
+              <th style={tdStyle}>MÃ GD</th>
+              <th style={tdStyle}>THỜI GIAN</th>
+              <th style={tdStyle}>LOẠI GD</th>
+              <th style={tdStyle}>DIỄN GIẢI / NỘI DUNG</th>
+              <th style={{ ...tdStyle, textAlign: 'right' }}>PHÁT SINH (VND)</th>
+              <th style={{ ...tdStyle, textAlign: 'right' }}>SỐ DƯ CUỐI (VND)</th>
             </tr>
           </thead>
-          <tbody>
+          <tbody className="tabular-nums" style={{ fontFamily: 'var(--font-mono)' }}>
             {filtered.length === 0 ? (
               <tr>
-                <td colSpan={6} className="p-8 text-center text-[#707a8a]">
+                <td colSpan={6} style={{ padding: 32, textAlign: 'center', color: 'var(--text-muted, #707a8a)' }}>
                   Không tìm thấy dữ liệu sao kê tiền nào.
                 </td>
               </tr>
             ) : (
-              filtered.map((item) => (
-                <tr
-                  key={item.transactionId}
-                  className="border-b border-[#2b3139] hover:bg-[#2b3139] transition-colors tabular-nums"
-                >
-                  <td className="p-2.5 font-mono font-bold text-white">{item.transactionId}</td>
-                  <td className="p-2.5 text-[#707a8a] text-[11px]">{item.timestamp}</td>
-                  <td className="p-2.5 font-semibold text-[#fcd535]">{item.transactionType}</td>
-                  <td className="p-2.5 text-[#eaecef]">{item.description}</td>
-                  <td
-                    className={`p-2.5 text-right font-mono font-bold ${
-                      item.amountVND >= 0 ? 'text-[#0ecb81]' : 'text-[#f6465d]'
-                    }`}
-                  >
-                    {item.amountVND >= 0 ? '+' : ''}
-                    {item.amountVND.toLocaleString()}
-                  </td>
-                  <td className="p-2.5 text-right font-mono font-bold text-white">
-                    {item.runningBalanceVND.toLocaleString()}
-                  </td>
-                </tr>
-              ))
+              filtered.map((item) => {
+                const positive = item.amountVND >= 0;
+                return (
+                  <tr key={item.transactionId} style={{ borderBottom: '1px solid var(--hairline-on-dark, #2b3139)' }}>
+                    <td style={{ ...tdStyle, fontWeight: 700, color: 'var(--text-on-dark, #ffffff)' }}>{item.transactionId}</td>
+                    <td style={{ ...tdStyle, color: 'var(--text-muted, #707a8a)', fontSize: 11 }}>{item.timestamp}</td>
+                    <td style={{ ...tdStyle, fontWeight: 600, color: 'var(--primary, #fcd535)' }}>{item.transactionType}</td>
+                    <td style={{ ...tdStyle, color: 'var(--text-body, #eaecef)' }}>{item.description}</td>
+                    <td style={{
+                      ...tdStyle, textAlign: 'right', fontWeight: 700,
+                      color: positive ? 'var(--trading-up, #0ecb81)' : 'var(--trading-down, #f6465d)',
+                    }}>
+                      {positive ? '+' : ''}
+                      {item.amountVND.toLocaleString('vi-VN')}
+                    </td>
+                    <td style={{ ...tdStyle, textAlign: 'right', fontWeight: 700, color: 'var(--text-on-dark, #ffffff)' }}>
+                      {item.runningBalanceVND.toLocaleString('vi-VN')}
+                    </td>
+                  </tr>
+                );
+              })
             )}
           </tbody>
         </table>

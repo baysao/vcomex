@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { User, ShieldCheck, Mail, Phone, Lock, AlertCircle, CheckCircle2 } from 'lucide-react';
+import { User, ShieldCheck, Mail, Phone } from 'lucide-react';
 
 export default function ProfileForm() {
   const [fullName] = useState<string>('NGUYỄN VĂN A');
@@ -28,75 +28,117 @@ export default function ProfileForm() {
     setOtp('');
   };
 
+  const textInput: React.CSSProperties = {
+    width: '100%', padding: '8px 12px', fontSize: 13,
+    color: 'var(--text-on-dark, #ffffff)',
+    background: 'var(--canvas-dark, #0b0e11)',
+    border: '1px solid var(--hairline-on-dark, #2b3139)',
+    borderRadius: 'var(--radius-md, 6px)',
+  };
+
   return (
-    <div className="bg-[#1e2329] border border-[#2b3139] rounded-lg p-5 text-white shadow-xl space-y-5">
-      <div className="flex items-center justify-between border-b border-[#2b3139] pb-3">
-        <div className="flex items-center space-x-2">
-          <User className="w-5 h-5 text-[#fcd535]" />
-          <h2 className="text-sm font-bold text-white uppercase tracking-wider">
+    <div style={{
+      background: 'var(--surface-card-dark, #1e2329)',
+      border: '1px solid var(--hairline-on-dark, #2b3139)',
+      borderRadius: 'var(--radius-lg, 8px)', padding: 20,
+      color: 'var(--text-on-dark, #ffffff)',
+      display: 'flex', flexDirection: 'column', gap: 20,
+    }}>
+      <div style={{
+        display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+        borderBottom: '1px solid var(--hairline-on-dark, #2b3139)', paddingBottom: 12,
+      }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <User style={{ width: 20, height: 20, color: 'var(--primary, #fcd535)' }} />
+          <h2 style={{ fontSize: 14, fontWeight: 700, color: 'var(--text-on-dark, #ffffff)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
             Hồ Sơ Cá Nhân &amp; Xác Thực KYC (HDSD 3.7.1)
           </h2>
         </div>
-        <span className="px-2.5 py-1 rounded text-xs font-bold bg-[rgba(14,203,129,0.15)] text-[#0ecb81] flex items-center">
-          <ShieldCheck className="w-3.5 h-3.5 mr-1" /> Đã Xác Thực KYC
+        <span style={{
+          display: 'inline-flex', alignItems: 'center', gap: 4,
+          padding: '4px 10px', borderRadius: 'var(--radius-sm, 4px)',
+          fontSize: 12, fontWeight: 700,
+          background: 'var(--trading-up-bg, rgba(14,203,129,0.12))',
+          color: 'var(--trading-up, #0ecb81)',
+        }}>
+          <ShieldCheck style={{ width: 14, height: 14, marginRight: 4 }} /> Đã Xác Thực KYC
         </span>
       </div>
 
       {successMsg && (
-        <div className="p-3 bg-[rgba(14,203,129,0.1)] border border-[#0ecb81] rounded text-[#0ecb81] text-xs flex items-center space-x-2">
-          <CheckCircle2 className="w-4 h-4 flex-shrink-0" />
+        <div style={{
+          padding: 12, background: 'var(--trading-up-bg, rgba(14,203,129,0.12))',
+          border: '1px solid var(--trading-up, #0ecb81)',
+          borderRadius: 'var(--radius-md, 6px)',
+          color: 'var(--trading-up, #0ecb81)', fontSize: 12,
+          display: 'flex', alignItems: 'center', gap: 8,
+        }}>
+          <ShieldCheck style={{ width: 16, height: 16, flexShrink: 0 }} />
           <span>{successMsg}</span>
         </div>
       )}
 
       {/* Readonly Identity Information */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 p-4 bg-[#0b0e11] border border-[#2b3139] rounded text-xs">
+      <div style={{
+        display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
+        gap: 16, padding: 16,
+        background: 'var(--canvas-dark, #0b0e11)',
+        border: '1px solid var(--hairline-on-dark, #2b3139)',
+        borderRadius: 'var(--radius-md, 6px)', fontSize: 12,
+      }}>
         <div>
-          <span className="text-[#707a8a] block mb-1">Họ và Tên Chủ Tài Khoản:</span>
-          <span className="font-bold text-white text-sm">{fullName}</span>
+          <span style={{ color: 'var(--text-muted, #707a8a)', display: 'block', marginBottom: 4 }}>Họ và Tên Chủ Tài Khoản:</span>
+          <span style={{ fontWeight: 700, color: 'var(--text-on-dark, #ffffff)', fontSize: 14 }}>{fullName}</span>
         </div>
         <div>
-          <span className="text-[#707a8a] block mb-1">Số CMND / CCCD:</span>
-          <span className="font-mono font-bold text-[#fcd535] text-sm">{identityCard}</span>
+          <span style={{ color: 'var(--text-muted, #707a8a)', display: 'block', marginBottom: 4 }}>Số CMND / CCCD:</span>
+          <span className="tabular-nums" style={{ fontFamily: 'var(--font-mono)', fontWeight: 700, color: 'var(--primary, #fcd535)', fontSize: 14 }}>{identityCard}</span>
         </div>
         <div>
-          <span className="text-[#707a8a] block mb-1">Ngày Cấp Căn Cước:</span>
-          <span className="font-mono text-white text-sm">{issueDate}</span>
+          <span style={{ color: 'var(--text-muted, #707a8a)', display: 'block', marginBottom: 4 }}>Ngày Cấp Căn Cước:</span>
+          <span className="tabular-nums" style={{ fontFamily: 'var(--font-mono)', color: 'var(--text-on-dark, #ffffff)', fontSize: 14 }}>{issueDate}</span>
         </div>
       </div>
 
       {/* Editable Contact Information Form */}
-      <form onSubmit={!showOtp ? handleSendOtp : handleSaveProfile} className="space-y-4 text-xs">
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <form onSubmit={!showOtp ? handleSendOtp : handleSaveProfile} style={{ display: 'flex', flexDirection: 'column', gap: 16, fontSize: 12 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 16 }}>
           <div>
-            <label className="block text-[#eaecef] mb-1 font-medium flex items-center">
-              <Phone className="w-3.5 h-3.5 mr-1 text-[#0ecb81]" /> Số Điện Thoại Đăng Ký OTP
+            <label style={{ display: 'flex', alignItems: 'center', color: 'var(--text-body, #eaecef)', marginBottom: 4, fontWeight: 500 }}>
+              <Phone style={{ width: 14, height: 14, marginRight: 4, color: 'var(--trading-up, #0ecb81)' }} /> Số Điện Thoại Đăng Ký OTP
             </label>
             <input
               type="text"
               value={phone}
               onChange={(e) => setPhone(e.target.value)}
-              className="w-full bg-[#0b0e11] border border-[#2b3139] rounded px-3 py-2 text-white font-mono font-bold outline-none focus:border-[#fcd535]"
+              className="tabular-nums"
+              style={{ ...textInput, fontFamily: 'var(--font-mono)', fontWeight: 700 }}
             />
           </div>
 
           <div>
-            <label className="block text-[#eaecef] mb-1 font-medium flex items-center">
-              <Mail className="w-3.5 h-3.5 mr-1 text-[#fcd535]" /> Địa Chỉ Email Nhận Báo Cáo
+            <label style={{ display: 'flex', alignItems: 'center', color: 'var(--text-body, #eaecef)', marginBottom: 4, fontWeight: 500 }}>
+              <Mail style={{ width: 14, height: 14, marginRight: 4, color: 'var(--primary, #fcd535)' }} /> Địa Chỉ Email Nhận Báo Cáo
             </label>
             <input
               type="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              className="w-full bg-[#0b0e11] border border-[#2b3139] rounded px-3 py-2 text-white font-mono outline-none focus:border-[#fcd535]"
+              className="tabular-nums"
+              style={{ ...textInput, fontFamily: 'var(--font-mono)' }}
             />
           </div>
         </div>
 
         {showOtp && (
-          <div className="p-3 bg-[#0b0e11] border border-[#fcd535] rounded space-y-2">
-            <label className="block text-[#eaecef] font-medium flex items-center">
-              <Lock className="w-3.5 h-3.5 mr-1 text-[#fcd535]" /> Nhập Mã OTP Xác Thực Gửi Đến SĐT
+          <div style={{
+            padding: 12, background: 'var(--canvas-dark, #0b0e11)',
+            border: '1px solid var(--primary, #fcd535)',
+            borderRadius: 'var(--radius-md, 6px)',
+            display: 'flex', flexDirection: 'column', gap: 8,
+          }}>
+            <label style={{ display: 'flex', alignItems: 'center', color: 'var(--text-body, #eaecef)', fontWeight: 500 }}>
+              <ShieldCheck style={{ width: 14, height: 14, marginRight: 4, color: 'var(--primary, #fcd535)' }} /> Nhập Mã OTP Xác Thực Gửi Đến SĐT
             </label>
             <input
               type="text"
@@ -104,15 +146,24 @@ export default function ProfileForm() {
               value={otp}
               onChange={(e) => setOtp(e.target.value.replace(/\D/g, ''))}
               placeholder="000000"
-              className="w-full bg-[#1e2329] border border-[#2b3139] rounded px-3 py-2 text-white font-mono text-center tracking-widest text-base font-bold outline-none focus:border-[#fcd535]"
+              className="tabular-nums"
+              style={{
+                ...textInput, background: 'var(--surface-elevated-dark, #2b3139)',
+                fontFamily: 'var(--font-mono)', textAlign: 'center',
+                letterSpacing: 4, fontSize: 16, fontWeight: 700,
+              }}
             />
           </div>
         )}
 
-        <div className="flex justify-end">
+        <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
           <button
             type="submit"
-            className="px-5 py-2.5 bg-[#fcd535] hover:bg-[#f0b90b] text-[#181a20] font-bold rounded transition-colors text-xs"
+            style={{
+              padding: '10px 20px', background: 'var(--primary, #fcd535)',
+              color: 'var(--on-primary, #181a20)', fontWeight: 700,
+              borderRadius: 'var(--radius-md, 6px)', fontSize: 12,
+            }}
           >
             {!showOtp ? 'Gửi OTP Cập Nhật Hồ Sơ' : 'Xác Nhận Lưu Thay Đổi'}
           </button>

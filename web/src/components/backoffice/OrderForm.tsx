@@ -7,6 +7,19 @@ interface OrderFormProps {
   isLoading?: boolean;
 }
 
+const labelStyle: React.CSSProperties = {
+  display: 'block', fontSize: 12, color: 'var(--text-muted, #707a8a)', marginBottom: 4,
+};
+
+const inputStyle: React.CSSProperties = {
+  width: '100%', padding: '8px 12px', fontSize: 13,
+  color: 'var(--text-on-dark, #ffffff)',
+};
+
+const inputMonoStyle: React.CSSProperties = {
+  ...inputStyle, fontFamily: 'var(--font-mono)',
+};
+
 export default function OrderForm({ onSubmit, isLoading }: OrderFormProps) {
   const [formData, setFormData] = useState({
     sub_account_no: '045C000123-1',
@@ -24,26 +37,33 @@ export default function OrderForm({ onSubmit, isLoading }: OrderFormProps) {
     onSubmit(formData);
   };
 
+  const isBuy = formData.side === 'BUY';
+
   return (
-    <form onSubmit={handleSubmit} className="bg-slate-900 border border-slate-800 rounded-lg p-6 space-y-4">
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+    <form onSubmit={handleSubmit} style={{
+      background: 'var(--surface-card-dark, #1e2329)',
+      border: '1px solid var(--hairline-on-dark, #2b3139)',
+      borderRadius: 'var(--radius-lg, 8px)', padding: 24,
+      display: 'flex', flexDirection: 'column', gap: 16,
+    }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 16 }}>
         <div>
-          <label className="block text-xs text-slate-400 mb-1">Số Tiểu Khoản</label>
+          <label style={labelStyle}>Số Tiểu Khoản</label>
           <input
             type="text"
             value={formData.sub_account_no}
             onChange={(e) => setFormData({ ...formData, sub_account_no: e.target.value })}
-            className="w-full bg-slate-800 border border-slate-700 rounded px-3 py-2 text-sm text-white focus:outline-none focus:border-amber-500 font-mono"
+            style={inputMonoStyle}
             required
           />
         </div>
 
         <div>
-          <label className="block text-xs text-slate-400 mb-1">Chiều Giao Dịch</label>
+          <label style={labelStyle}>Chiều Giao Dịch</label>
           <select
             value={formData.side}
             onChange={(e) => setFormData({ ...formData, side: e.target.value })}
-            className="w-full bg-slate-800 border border-slate-700 rounded px-3 py-2 text-sm text-white focus:outline-none focus:border-amber-500"
+            style={inputStyle}
           >
             <option value="BUY">MUA (BUY)</option>
             <option value="SELL">BÁN (SELL)</option>
@@ -51,11 +71,11 @@ export default function OrderForm({ onSubmit, isLoading }: OrderFormProps) {
         </div>
 
         <div>
-          <label className="block text-xs text-slate-400 mb-1">Loại Lệnh</label>
+          <label style={labelStyle}>Loại Lệnh</label>
           <select
             value={formData.order_type}
             onChange={(e) => setFormData({ ...formData, order_type: e.target.value })}
-            className="w-full bg-slate-800 border border-slate-700 rounded px-3 py-2 text-sm text-white focus:outline-none focus:border-amber-500"
+            style={inputStyle}
           >
             <option value="LO">LO - Giới Hạn (Limit)</option>
             <option value="MKT">MKT - Thị Trường (Market)</option>
@@ -65,38 +85,40 @@ export default function OrderForm({ onSubmit, isLoading }: OrderFormProps) {
         </div>
 
         <div>
-          <label className="block text-xs text-slate-400 mb-1">Mã Hợp Đồng</label>
+          <label style={labelStyle}>Mã Hợp Đồng</label>
           <input
             type="text"
             value={formData.contract_code}
             onChange={(e) => setFormData({ ...formData, contract_code: e.target.value.toUpperCase() })}
-            className="w-full bg-slate-800 border border-slate-700 rounded px-3 py-2 text-sm text-white focus:outline-none focus:border-amber-500 font-mono"
+            style={inputMonoStyle}
             placeholder="VD: ZCEU26"
             required
           />
         </div>
 
         <div>
-          <label className="block text-xs text-slate-400 mb-1">Khối Lượng (Lô)</label>
+          <label style={labelStyle}>Khối Lượng (Lô)</label>
           <input
             type="number"
             min="1"
             value={formData.quantity}
             onChange={(e) => setFormData({ ...formData, quantity: parseInt(e.target.value) || 1 })}
-            className="w-full bg-slate-800 border border-slate-700 rounded px-3 py-2 text-sm text-white focus:outline-none focus:border-amber-500 font-mono tabular-nums"
+            style={inputMonoStyle}
+            className="tabular-nums"
             required
           />
         </div>
 
         {formData.order_type !== 'MKT' && (
           <div>
-            <label className="block text-xs text-slate-400 mb-1">Giá Đặt</label>
+            <label style={labelStyle}>Giá Đặt</label>
             <input
               type="number"
               step="0.25"
               value={formData.price}
               onChange={(e) => setFormData({ ...formData, price: parseFloat(e.target.value) || 0 })}
-              className="w-full bg-slate-800 border border-slate-700 rounded px-3 py-2 text-sm text-white focus:outline-none focus:border-amber-500 font-mono tabular-nums"
+              style={inputMonoStyle}
+              className="tabular-nums"
               required={formData.order_type === 'LO' || formData.order_type === 'STL'}
             />
           </div>
@@ -104,30 +126,36 @@ export default function OrderForm({ onSubmit, isLoading }: OrderFormProps) {
 
         {(formData.order_type === 'STP' || formData.order_type === 'STL') && (
           <div>
-            <label className="block text-xs text-slate-400 mb-1">Giá Dừng (Stop Price)</label>
+            <label style={labelStyle}>Giá Dừng (Stop Price)</label>
             <input
               type="number"
               step="0.25"
               value={formData.stop_price}
               onChange={(e) => setFormData({ ...formData, stop_price: parseFloat(e.target.value) || 0 })}
-              className="w-full bg-slate-800 border border-slate-700 rounded px-3 py-2 text-sm text-white focus:outline-none focus:border-amber-500 font-mono tabular-nums"
+              style={inputMonoStyle}
+              className="tabular-nums"
               required
             />
           </div>
         )}
       </div>
 
-      <div className="pt-4 flex justify-end">
+      <div style={{ paddingTop: 16, display: 'flex', justifyContent: 'flex-end' }}>
         <button
           type="submit"
           disabled={isLoading}
-          className={`px-6 py-2 rounded font-medium text-sm transition-all ${
-            formData.side === 'BUY'
-              ? 'bg-emerald-600 hover:bg-emerald-500 text-white'
-              : 'bg-rose-600 hover:bg-rose-500 text-white'
-          }`}
+          style={{
+            padding: '8px 24px', borderRadius: 'var(--radius-md, 6px)',
+            fontSize: 14, fontWeight: 600, color: '#ffffff',
+            background: isLoading
+              ? 'var(--text-muted, #707a8a)'
+              : isBuy
+                ? 'var(--trading-up, #0ecb81)'
+                : 'var(--trading-down, #f6465d)',
+            cursor: isLoading ? 'not-allowed' : 'pointer',
+          }}
         >
-          {isLoading ? 'Đang Xử Lý...' : `Tạo Lệnh Môi Giới ${formData.side === 'BUY' ? 'MUA' : 'BÁN'}`}
+          {isLoading ? 'Đang Xử Lý...' : `Tạo Lệnh Môi Giới ${isBuy ? 'MUA' : 'BÁN'}`}
         </button>
       </div>
     </form>

@@ -11,6 +11,21 @@ interface OrderModifyModalProps {
   onConfirm: (orderId: string, newPrice: number, newQuantity: number) => void;
 }
 
+const stepBtn: React.CSSProperties = {
+  padding: '8px 12px', background: 'var(--surface-elevated-dark, #2b3139)',
+  color: 'var(--text-on-dark, #ffffff)', fontWeight: 700,
+  borderRadius: 'var(--radius-md, 6px)', fontSize: 14,
+};
+
+const numInput: React.CSSProperties = {
+  flex: 1, padding: '8px 12px', fontSize: 13, textAlign: 'center',
+  color: 'var(--text-on-dark, #ffffff)',
+  background: 'var(--canvas-dark, #0b0e11)',
+  border: '1px solid var(--hairline-on-dark, #2b3139)',
+  borderRadius: 'var(--radius-md, 6px)',
+  fontFamily: 'var(--font-mono)', fontWeight: 700,
+};
+
 export default function OrderModifyModal({
   order,
   contract,
@@ -42,43 +57,53 @@ export default function OrderModifyModal({
     onClose();
   };
 
+  const isBuy = order.side === 'BUY';
+
   return (
     <div className="modal-overlay">
-      <div className="modal-card max-w-md w-full p-5 bg-[#1e2329] border border-[#2b3139] rounded-lg text-white shadow-2xl">
-        <div className="flex items-center justify-between border-b border-[#2b3139] pb-3 mb-4">
-          <div className="flex items-center space-x-2 text-[#fcd535]">
-            <Edit3 className="w-5 h-5" />
-            <h3 className="text-sm font-bold text-white">Sửa Lệnh Chờ (Order Amendment)</h3>
+      <div className="modal-card" style={{ color: 'var(--text-on-dark, #ffffff)' }}>
+        <div style={{
+          display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+          borderBottom: '1px solid var(--hairline-on-dark, #2b3139)',
+          paddingBottom: 12, marginBottom: 16,
+        }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: 'var(--primary, #fcd535)' }}>
+            <Edit3 style={{ width: 20, height: 20 }} />
+            <h3 style={{ fontSize: 14, fontWeight: 700, color: 'var(--text-on-dark, #ffffff)' }}>Sửa Lệnh Chờ (Order Amendment)</h3>
           </div>
-          <button onClick={onClose} className="text-[#707a8a] hover:text-white">
-            <X className="w-4 h-4" />
+          <button onClick={onClose} style={{ background: 'transparent', border: 'none', color: 'var(--text-muted, #707a8a)', cursor: 'pointer' }} aria-label="Đóng">
+            <X style={{ width: 16, height: 16 }} />
           </button>
         </div>
 
         {/* Order Details Header */}
-        <div className="p-3 bg-[#0b0e11] border border-[#2b3139] rounded mb-4 text-xs space-y-1">
-          <div className="flex justify-between">
-            <span className="text-[#929aa5]">Mã Lệnh / Hợp Đồng:</span>
-            <span className="font-bold text-white">{order.orderId} ({order.symbol})</span>
+        <div style={{
+          padding: 12, background: 'var(--canvas-dark, #0b0e11)',
+          border: '1px solid var(--hairline-on-dark, #2b3139)',
+          borderRadius: 'var(--radius-md, 6px)', marginBottom: 16, fontSize: 12,
+          display: 'flex', flexDirection: 'column', gap: 4,
+        }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+            <span style={{ color: 'var(--text-muted-strong, #929aa5)' }}>Mã Lệnh / Hợp Đồng:</span>
+            <span style={{ fontWeight: 700, color: 'var(--text-on-dark, #ffffff)' }}>{order.orderId} ({order.symbol})</span>
           </div>
-          <div className="flex justify-between">
-            <span className="text-[#929aa5]">Chiều &amp; Loại Lệnh:</span>
-            <span className={order.side === 'BUY' ? 'text-[#0ecb81] font-bold' : 'text-[#f6465d] font-bold'}>
+          <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+            <span style={{ color: 'var(--text-muted-strong, #929aa5)' }}>Chiều &amp; Loại Lệnh:</span>
+            <span style={{
+              fontWeight: 700,
+              color: isBuy ? 'var(--trading-up, #0ecb81)' : 'var(--trading-down, #f6465d)',
+            }}>
               {order.side} - {order.orderType}
             </span>
           </div>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-4 text-xs">
+        <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 16, fontSize: 12 }}>
           {/* Price Adjustment */}
           <div>
-            <label className="block text-[#eaecef] mb-1 font-medium">Giá Đặt Mới (Price)</label>
-            <div className="flex items-center space-x-1">
-              <button
-                type="button"
-                onClick={() => handlePriceStep(-1)}
-                className="px-3 py-2 bg-[#2b3139] hover:bg-[#363e47] text-white font-bold rounded"
-              >
+            <label style={{ display: 'block', color: 'var(--text-body, #eaecef)', marginBottom: 4, fontWeight: 500 }}>Giá Đặt Mới (Price)</label>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+              <button type="button" onClick={() => handlePriceStep(-1)} style={stepBtn} aria-label="Giảm giá">
                 -
               </button>
               <input
@@ -86,28 +111,21 @@ export default function OrderModifyModal({
                 step={tickSize}
                 value={newPrice}
                 onChange={(e) => setNewPrice(parseFloat(e.target.value) || 0)}
-                className="flex-1 bg-[#0b0e11] border border-[#2b3139] rounded px-3 py-2 text-white font-mono text-center font-bold outline-none focus:border-[#fcd535]"
+                style={numInput}
+                className="tabular-nums"
               />
-              <button
-                type="button"
-                onClick={() => handlePriceStep(1)}
-                className="px-3 py-2 bg-[#2b3139] hover:bg-[#363e47] text-white font-bold rounded"
-              >
+              <button type="button" onClick={() => handlePriceStep(1)} style={stepBtn} aria-label="Tăng giá">
                 +
               </button>
             </div>
-            <div className="text-[10px] text-[#707a8a] mt-1">Giá cũ: {order.price} | Bước giá: {tickSize}</div>
+            <div className="tabular-nums" style={{ fontSize: 10, color: 'var(--text-muted, #707a8a)', marginTop: 4 }}>Giá cũ: {order.price} | Bước giá: {tickSize}</div>
           </div>
 
           {/* Quantity Adjustment */}
           <div>
-            <label className="block text-[#eaecef] mb-1 font-medium">Khối Lượng Mới (Lot)</label>
-            <div className="flex items-center space-x-1">
-              <button
-                type="button"
-                onClick={() => handleQtyStep(-1)}
-                className="px-3 py-2 bg-[#2b3139] hover:bg-[#363e47] text-white font-bold rounded"
-              >
+            <label style={{ display: 'block', color: 'var(--text-body, #eaecef)', marginBottom: 4, fontWeight: 500 }}>Khối Lượng Mới (Lot)</label>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+              <button type="button" onClick={() => handleQtyStep(-1)} style={stepBtn} aria-label="Giảm khối lượng">
                 -
               </button>
               <input
@@ -115,41 +133,54 @@ export default function OrderModifyModal({
                 min={1}
                 value={newQuantity}
                 onChange={(e) => setNewQuantity(parseInt(e.target.value) || 1)}
-                className="flex-1 bg-[#0b0e11] border border-[#2b3139] rounded px-3 py-2 text-white font-mono text-center font-bold outline-none focus:border-[#fcd535]"
+                style={numInput}
+                className="tabular-nums"
               />
-              <button
-                type="button"
-                onClick={() => handleQtyStep(1)}
-                className="px-3 py-2 bg-[#2b3139] hover:bg-[#363e47] text-white font-bold rounded"
-              >
+              <button type="button" onClick={() => handleQtyStep(1)} style={stepBtn} aria-label="Tăng khối lượng">
                 +
               </button>
             </div>
-            <div className="text-[10px] text-[#707a8a] mt-1">Khối lượng cũ: {order.quantity} lot</div>
+            <div style={{ fontSize: 10, color: 'var(--text-muted, #707a8a)', marginTop: 4 }}>Khối lượng cũ: {order.quantity} lot</div>
           </div>
 
           {/* Margin impact notice */}
           {imDiff !== 0 && (
-            <div className="p-3 bg-[rgba(252,213,53,0.1)] border border-[#fcd535] rounded text-[#fcd535] text-[11px] flex items-start space-x-2">
-              <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
+            <div style={{
+              padding: 12, background: 'rgba(252,213,53,0.1)',
+              border: '1px solid var(--primary, #fcd535)',
+              borderRadius: 'var(--radius-md, 6px)',
+              color: 'var(--primary, #fcd535)', fontSize: 11,
+              display: 'flex', alignItems: 'flex-start', gap: 8,
+            }}>
+              <AlertCircle style={{ width: 16, height: 16, flexShrink: 0, marginTop: 2 }} />
               <div>
-                <span className="font-bold">Thay đổi ký quỹ yêu cầu:</span>{' '}
-                {imDiff > 0 ? `+${imDiff.toLocaleString()} VND (Tăng ký quỹ)` : `${imDiff.toLocaleString()} VND (Giảm ký quỹ)`}
+                <span style={{ fontWeight: 700 }}>Thay đổi ký quỹ yêu cầu:</span>{' '}
+                <span className="tabular-nums">
+                  {imDiff > 0 ? `+${imDiff.toLocaleString('vi-VN')} VND (Tăng ký quỹ)` : `${imDiff.toLocaleString('vi-VN')} VND (Giảm ký quỹ)`}
+                </span>
               </div>
             </div>
           )}
 
-          <div className="flex space-x-3 pt-2">
+          <div style={{ display: 'flex', gap: 12, paddingTop: 8 }}>
             <button
               type="button"
               onClick={onClose}
-              className="w-1/3 bg-[#2b3139] hover:bg-[#363e47] text-white font-medium py-2 rounded transition-colors"
+              style={{
+                width: '33%', background: 'var(--surface-elevated-dark, #2b3139)',
+                color: 'var(--text-on-dark, #ffffff)', fontWeight: 500,
+                padding: '8px 0', borderRadius: 'var(--radius-md, 6px)', fontSize: 12,
+              }}
             >
               Hủy bỏ
             </button>
             <button
               type="submit"
-              className="flex-1 bg-[#fcd535] hover:bg-[#f0b90b] text-[#181a20] font-bold py-2 rounded transition-colors"
+              style={{
+                flex: 1, background: 'var(--primary, #fcd535)',
+                color: 'var(--on-primary, #181a20)', fontWeight: 700,
+                padding: '8px 0', borderRadius: 'var(--radius-md, 6px)', fontSize: 12,
+              }}
             >
               Xác Nhận Sửa Lệnh
             </button>

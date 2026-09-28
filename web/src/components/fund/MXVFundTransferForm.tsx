@@ -9,6 +9,26 @@ interface MXVFundTransferFormProps {
   onSubmitTransfer: (req: Partial<FundTransferRequest>) => void;
 }
 
+const cardStyle: React.CSSProperties = {
+  background: 'var(--surface-card-dark, #1e2329)',
+  border: '1px solid var(--hairline-on-dark, #2b3139)',
+  borderRadius: 'var(--radius-lg, 8px)', padding: 20,
+  color: 'var(--text-on-dark, #ffffff)', maxWidth: 576, margin: '0 auto',
+};
+
+const fieldLabel: React.CSSProperties = {
+  display: 'block', color: 'var(--text-body, #eaecef)',
+  marginBottom: 4, fontWeight: 500, fontSize: 12,
+};
+
+const textInput: React.CSSProperties = {
+  width: '100%', padding: '8px 12px', fontSize: 13,
+  color: 'var(--text-on-dark, #ffffff)',
+  background: 'var(--canvas-dark, #0b0e11)',
+  border: '1px solid var(--hairline-on-dark, #2b3139)',
+  borderRadius: 'var(--radius-md, 6px)',
+};
+
 export default function MXVFundTransferForm({
   balance,
   onSubmitTransfer,
@@ -40,12 +60,12 @@ export default function MXVFundTransferForm({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (amount < 100000) {
-      setErrorMsg('Số tiền nộp/rút tối thiểu là 100,000 VND.');
+      setErrorMsg('Số tiền nộp/rút tối thiểu là 100.000 VND.');
       return;
     }
     if (amount > maxAvailable) {
       setErrorMsg(
-        `Số tiền vượt quá số dư khả dụng (${maxAvailable.toLocaleString()} VND).`
+        `Số tiền vượt quá số dư khả dụng (${maxAvailable.toLocaleString('vi-VN')} VND).`
       );
       return;
     }
@@ -69,24 +89,41 @@ export default function MXVFundTransferForm({
 
     setSuccessMsg(
       isDeposit
-        ? `Đã nộp ${amount.toLocaleString()} VND vào tài khoản giao dịch MXV thành công! Sức mua khả dụng đã tăng.`
-        : `Đã rút ${amount.toLocaleString()} VND từ tài khoản MXV về Tiền mặt TVKD thành công!`
+        ? `Đã nộp ${amount.toLocaleString('vi-VN')} VND vào tài khoản giao dịch MXV thành công! Sức mua khả dụng đã tăng.`
+        : `Đã rút ${amount.toLocaleString('vi-VN')} VND từ tài khoản MXV về Tiền mặt TVKD thành công!`
     );
     setAmountStr('');
     setPin('');
   };
 
+  const tabStyle = (active: boolean, activeBg: string): React.CSSProperties => ({
+    padding: '8px 0', fontSize: 12, fontWeight: 700,
+    borderRadius: 'var(--radius-md, 6px)',
+    background: active ? activeBg : 'transparent',
+    color: active ? 'var(--on-primary, #181a20)' : 'var(--text-muted, #707a8a)',
+    cursor: 'pointer', border: 'none', flex: 1,
+  });
+
   return (
-    <div className="bg-[#1e2329] border border-[#2b3139] rounded-lg p-5 text-white shadow-xl max-w-xl mx-auto">
-      <div className="flex items-center space-x-2 border-b border-[#2b3139] pb-3 mb-4">
-        <ArrowDownUp className="w-5 h-5 text-[#fcd535]" />
-        <h2 className="text-sm font-bold text-white uppercase tracking-wider">
+    <div style={cardStyle}>
+      <div style={{
+        display: 'flex', alignItems: 'center', gap: 8,
+        borderBottom: '1px solid var(--hairline-on-dark, #2b3139)',
+        paddingBottom: 12, marginBottom: 16,
+      }}>
+        <ArrowDownUp style={{ width: 20, height: 20, color: 'var(--primary, #fcd535)' }} />
+        <h2 style={{ fontSize: 14, fontWeight: 700, color: 'var(--text-on-dark, #ffffff)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
           Nộp / Rút Tiền Ký Quỹ MXV (HDSD 3.3.2)
         </h2>
       </div>
 
       {/* Tabs */}
-      <div className="grid grid-cols-2 gap-2 mb-4 p-1 bg-[#0b0e11] border border-[#2b3139] rounded">
+      <div style={{
+        display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 16,
+        padding: 4, background: 'var(--canvas-dark, #0b0e11)',
+        border: '1px solid var(--hairline-on-dark, #2b3139)',
+        borderRadius: 'var(--radius-md, 6px)',
+      }}>
         <button
           type="button"
           onClick={() => {
@@ -94,11 +131,7 @@ export default function MXVFundTransferForm({
             setErrorMsg('');
             setSuccessMsg('');
           }}
-          className={`py-2 text-xs font-bold rounded transition-colors ${
-            isDeposit
-              ? 'bg-[#0ecb81] text-[#181a20]'
-              : 'text-[#707a8a] hover:text-white'
-          }`}
+          style={tabStyle(isDeposit, 'var(--trading-up, #0ecb81)')}
         >
           1. Nộp Tiền Sang MXV (Tăng Sức Mua)
         </button>
@@ -109,57 +142,75 @@ export default function MXVFundTransferForm({
             setErrorMsg('');
             setSuccessMsg('');
           }}
-          className={`py-2 text-xs font-bold rounded transition-colors ${
-            !isDeposit
-              ? 'bg-[#f6465d] text-white'
-              : 'text-[#707a8a] hover:text-white'
-          }`}
+          style={{
+            ...tabStyle(!isDeposit, 'var(--trading-down, #f6465d)'),
+            color: !isDeposit ? '#ffffff' : 'var(--text-muted, #707a8a)',
+          }}
         >
           2. Rút Tiền Từ MXV (Về Tiền Mặt)
         </button>
       </div>
 
       {successMsg && (
-        <div className="mb-4 p-3 bg-[rgba(14,203,129,0.1)] border border-[#0ecb81] rounded text-[#0ecb81] text-xs flex items-center space-x-2">
-          <CheckCircle2 className="w-4 h-4 flex-shrink-0" />
+        <div style={{
+          marginBottom: 16, padding: 12,
+          background: 'var(--trading-up-bg, rgba(14,203,129,0.12))',
+          border: '1px solid var(--trading-up, #0ecb81)',
+          borderRadius: 'var(--radius-md, 6px)',
+          color: 'var(--trading-up, #0ecb81)', fontSize: 12,
+          display: 'flex', alignItems: 'center', gap: 8,
+        }}>
+          <CheckCircle2 style={{ width: 16, height: 16, flexShrink: 0 }} />
           <span>{successMsg}</span>
         </div>
       )}
 
       {errorMsg && (
-        <div className="mb-4 p-3 bg-[rgba(246,70,93,0.1)] border border-[#f6465d] rounded text-[#f6465d] text-xs flex items-center space-x-2">
-          <AlertCircle className="w-4 h-4 flex-shrink-0" />
+        <div style={{
+          marginBottom: 16, padding: 12,
+          background: 'var(--trading-down-bg, rgba(246,70,93,0.12))',
+          border: '1px solid var(--trading-down, #f6465d)',
+          borderRadius: 'var(--radius-md, 6px)',
+          color: 'var(--trading-down, #f6465d)', fontSize: 12,
+          display: 'flex', alignItems: 'center', gap: 8,
+        }}>
+          <AlertCircle style={{ width: 16, height: 16, flexShrink: 0 }} />
           <span>{errorMsg}</span>
         </div>
       )}
 
       {/* Balance Flow Visualizer */}
-      <div className="p-3 bg-[#0b0e11] border border-[#2b3139] rounded mb-5 text-xs space-y-2">
-        <div className="flex justify-between items-center">
+      <div style={{
+        padding: 12, background: 'var(--canvas-dark, #0b0e11)',
+        border: '1px solid var(--hairline-on-dark, #2b3139)',
+        borderRadius: 'var(--radius-md, 6px)', marginBottom: 20, fontSize: 12,
+        display: 'flex', flexDirection: 'column', gap: 8,
+      }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <div>
-            <span className="text-[#707a8a] block">Tiền mặt TVKD khả dụng:</span>
-            <span className="font-mono font-bold text-white text-sm">
-              {balance.usableCashTVKDVND.toLocaleString()} VND
+            <span style={{ color: 'var(--text-muted, #707a8a)', display: 'block' }}>Tiền mặt TVKD khả dụng:</span>
+            <span className="tabular-nums" style={{ fontFamily: 'var(--font-mono)', fontWeight: 700, color: 'var(--text-on-dark, #ffffff)', fontSize: 14 }}>
+              {balance.usableCashTVKDVND.toLocaleString('vi-VN')} VND
             </span>
           </div>
-          <ArrowRight className="w-4 h-4 text-[#fcd535]" />
-          <div className="text-right">
-            <span className="text-[#707a8a] block">Ký quỹ MXV khả dụng:</span>
-            <span className="font-mono font-bold text-[#0ecb81] text-sm">
-              {balance.usableMarginMXVVND.toLocaleString()} VND
+          <ArrowRight style={{ width: 16, height: 16, color: 'var(--primary, #fcd535)' }} />
+          <div style={{ textAlign: 'right' }}>
+            <span style={{ color: 'var(--text-muted, #707a8a)', display: 'block' }}>Ký quỹ MXV khả dụng:</span>
+            <span className="tabular-nums" style={{ fontFamily: 'var(--font-mono)', fontWeight: 700, color: 'var(--trading-up, #0ecb81)', fontSize: 14 }}>
+              {balance.usableMarginMXVVND.toLocaleString('vi-VN')} VND
             </span>
           </div>
         </div>
       </div>
 
-      <form onSubmit={handleSubmit} className="space-y-4 text-xs">
+      <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 16, fontSize: 12 }}>
         <div>
-          <div className="flex justify-between items-center mb-1">
-            <label className="text-[#eaecef] font-medium">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+            <label style={{ ...fieldLabel, marginBottom: 0 }}>
               {isDeposit ? 'Số Tiền Nộp Sang MXV (VND)' : 'Số Tiền Rút Từ MXV (VND)'}
             </label>
-            <span className="text-[11px] text-[#707a8a]">
-              Tối đa: {maxAvailable.toLocaleString()} VND
+            <span className="tabular-nums" style={{ fontSize: 11, color: 'var(--text-muted, #707a8a)' }}>
+              Tối đa: {maxAvailable.toLocaleString('vi-VN')} VND
             </span>
           </div>
           <input
@@ -167,11 +218,12 @@ export default function MXVFundTransferForm({
             value={amountStr}
             onChange={handleAmountChange}
             placeholder="0 VND"
-            className="w-full bg-[#0b0e11] border border-[#2b3139] rounded px-3 py-2 text-white font-mono font-bold text-sm outline-none focus:border-[#fcd535]"
+            className="tabular-nums"
+            style={{ ...textInput, fontFamily: 'var(--font-mono)', fontWeight: 700, fontSize: 14 }}
           />
 
           {/* Quick Pickers */}
-          <div className="grid grid-cols-4 gap-2 mt-2">
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8, marginTop: 8 }}>
             {[
               { label: '25%', pct: 0.25 },
               { label: '50%', pct: 0.5 },
@@ -182,7 +234,11 @@ export default function MXVFundTransferForm({
                 key={item.label}
                 type="button"
                 onClick={() => handleQuickPercent(item.pct)}
-                className="py-1.5 bg-[#2b3139] hover:bg-[#363e47] text-white font-bold rounded text-[11px] transition-colors"
+                style={{
+                  padding: '6px 0', background: 'var(--surface-elevated-dark, #2b3139)',
+                  color: 'var(--text-on-dark, #ffffff)', fontWeight: 700,
+                  borderRadius: 'var(--radius-sm, 4px)', fontSize: 11,
+                }}
               >
                 {item.label}
               </button>
@@ -192,8 +248,8 @@ export default function MXVFundTransferForm({
 
         {/* Transaction Security PIN */}
         <div>
-          <label className="block text-[#eaecef] mb-1 font-medium flex items-center">
-            <Lock className="w-3.5 h-3.5 mr-1 text-[#fcd535]" /> Mật Khẩu Giao Dịch (PIN 6 Số)
+          <label style={{ ...fieldLabel, display: 'flex', alignItems: 'center' }}>
+            <Lock style={{ width: 14, height: 14, marginRight: 4, color: 'var(--primary, #fcd535)' }} /> Mật Khẩu Giao Dịch (PIN 6 Số)
           </label>
           <input
             type="password"
@@ -201,17 +257,20 @@ export default function MXVFundTransferForm({
             value={pin}
             onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))}
             placeholder="******"
-            className="w-full bg-[#0b0e11] border border-[#2b3139] rounded px-3 py-2 text-white font-mono text-center tracking-widest text-base font-bold outline-none focus:border-[#fcd535]"
+            className="tabular-nums"
+            style={{ ...textInput, fontFamily: 'var(--font-mono)', textAlign: 'center', letterSpacing: 4, fontSize: 16, fontWeight: 700 }}
           />
         </div>
 
         <button
           type="submit"
-          className={`w-full font-bold py-2.5 rounded transition-colors text-xs flex items-center justify-center space-x-1 ${
-            isDeposit
-              ? 'bg-[#0ecb81] hover:bg-[#0baf6f] text-[#181a20]'
-              : 'bg-[#f6465d] hover:bg-[#d9384d] text-white'
-          }`}
+          style={{
+            width: '100%', fontWeight: 700, padding: '10px 0',
+            borderRadius: 'var(--radius-md, 6px)', fontSize: 12,
+            display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4,
+            background: isDeposit ? 'var(--trading-up, #0ecb81)' : 'var(--trading-down, #f6465d)',
+            color: isDeposit ? 'var(--on-primary, #181a20)' : '#ffffff',
+          }}
         >
           <span>{isDeposit ? 'Xác Nhận Nộp Tiền Ký Quỹ MXV' : 'Xác Nhận Rút Tiền Về TVKD'}</span>
         </button>

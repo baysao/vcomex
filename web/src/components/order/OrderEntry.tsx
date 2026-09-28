@@ -337,13 +337,13 @@ export const OrderEntry: React.FC<OrderEntryProps> = ({
           <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '3px' }}>
             <span style={{ color: 'var(--text-muted)' }}>Ký quỹ ban đầu:</span>
             <span style={{ fontWeight: 600, color: isMarginExceeded ? 'var(--trading-down)' : 'var(--text-on-dark)' }} className="tabular-nums">
-              {totalIMRequired.toLocaleString()} VND
+              {totalIMRequired.toLocaleString('vi-VN')} VND
             </span>
           </div>
           <div style={{ display: 'flex', justifyContent: 'space-between' }}>
             <span style={{ color: 'var(--text-muted)' }}>Khả dụng còn lại:</span>
             <span style={{ fontWeight: 600, color: remainingUsableMargin < 0 ? 'var(--trading-down)' : 'var(--text-muted-strong)' }} className="tabular-nums">
-              {Math.max(0, remainingUsableMargin).toLocaleString()} VND
+              {Math.max(0, remainingUsableMargin).toLocaleString('vi-VN')} VND
             </span>
           </div>
         </div>
@@ -437,7 +437,7 @@ export const OrderEntry: React.FC<OrderEntryProps> = ({
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                 <span style={{ color: 'var(--text-muted)' }}>Tổng ký quỹ yêu cầu:</span>
-                <strong style={{ color: 'var(--primary)' }}>{totalIMRequired.toLocaleString()} VND</strong>
+                <strong style={{ color: 'var(--primary)' }}>{totalIMRequired.toLocaleString('vi-VN')} VND</strong>
               </div>
             </div>
 
