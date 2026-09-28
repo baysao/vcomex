@@ -19,9 +19,11 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"os/signal"
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/shopspring/decimal"
@@ -291,15 +293,44 @@ func main() {
 	// `orderHandler`/`writeErr` o tren van dung `{success, data}`.
 	loanHandler.Register(mux)
 
+	// Health endpoints (Phase 17 / EPC-14, 17-01) cho K8s probes của 17-03.
+	// Đi qua cùng middleware như mọi route — không bypass.
+	mux.HandleFunc("GET /health/liveness", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"status":"ok"}`))
+	})
+	// TODO(17-x): readiness phải kiểm tra Postgres/Redis/Kafka khi adapter hạ
+	// tầng landing. Hiện tại app còn in-memory nên readiness = serving.
+	mux.HandleFunc("GET /health/readiness", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"status":"ready"}`))
+	})
+
 	addr := ":" + port
 	log.Printf("FCOM dev/load-test server listening on %s (ws://localhost%s/ws?sub=...&symbol=ZLEK25, POST %s/orders)", addr, addr, addr)
 	log.Printf("WS: max_connections=%d stream_interval=%dms throttle=>10 reconnect/s -> 429 (TC-WS-THR-01)", wsMaxConns, streamIntervalMS)
 	log.Printf("FRD-03: %d subs seeded; order spam guard 50/5s -> 429 + Risk alert (15m ban)", len(subs))
 	log.Printf("Loan: POST/GET %s/api/v1/backoffice/loans[/{id}[/approve|/reject|/disburse|/repay|/settle-early]] | GET .../loans/risk/{exposure|portfolio}", addr)
 
-	if err := http.ListenAndServe(addr, appsec.SecurityHeadersMiddleware(mux)); err != nil && !errors.Is(err, http.ErrServerClosed) {
+	srv := &http.Server{Addr: addr, Handler: appsec.SecurityHeadersMiddleware(mux)}
+
+	// Graceful shutdown (Phase 17 / EPC-14, 17-01) cho chiến lược
+	// zero-downtime: ngừng nhận mới, chờ in-flight xong (tối đa 20s).
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	go func() {
+		<-ctx.Done()
+		log.Printf("shutdown signal received: draining in-flight requests (timeout 20s)")
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		if err := srv.Shutdown(shutdownCtx); err != nil {
+			log.Printf("graceful shutdown error: %v", err)
+		}
+	}()
+	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatalf("server error: %v", err)
 	}
+	log.Printf("server stopped cleanly")
 }
 
 func envOr(key, def string) string {

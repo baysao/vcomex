@@ -1,0 +1,33 @@
+# Phase 17 / EPC-14 (17-03) — Ingress tối thiểu cho order-engine API.
+# CHỈ route tới Service đã định nghĩa (fcom-order-engine-svc). Spec route thêm
+# ws.*/trade.* tới fcom-websocket-svc/fcom-web-trading-svc CHƯA TỒN TẠI —
+# thêm là lỗi apply, nên không copy. WS host + timeout riêng sẽ có khi Service
+# thật landing (plan sau). Timeout giữ default NGINX (KHÔNG copy 7d của spec).
+# PREREQUISITE (cluster-admin, ngoài scope): ingress-nginx controller +
+# cert-manager + ClusterIssuer letsencrypt-prod.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: fcom-ingress
+  namespace: fcom-trading
+  annotations:
+    kubernetes.io/ingress.class: "nginx"
+    cert-manager.io/cluster-issuer: "letsencrypt-prod"
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/limit-rps: "100"
+spec:
+  tls:
+    - hosts:
+        - api.fcomtrading.vn
+      secretName: fcom-tls-cert
+  rules:
+    - host: api.fcomtrading.vn
+      http:
+        paths:
+          - path: /api/v1/orders
+            pathType: Prefix
+            backend:
+              service:
+                name: fcom-order-engine-svc
+                port:
+                  number: 8080

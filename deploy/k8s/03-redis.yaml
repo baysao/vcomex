@@ -1,0 +1,104 @@
+# Phase 17 / EPC-14 (17-04) — Redis cluster trên K8s.
+# Khác spec ở đúng 1 điểm quyết định: Job bootstrap idempotent. Spec bật
+# `--cluster-enabled yes` nhưng không tạo cluster => 6 node standalone mãi mãi.
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis-cluster
+  namespace: fcom-trading
+  labels:
+    app: redis-cluster
+spec:
+  clusterIP: None # headless — StatefulSet cần DNS từng pod
+  ports:
+    - port: 6379
+      name: client
+    - port: 16379
+      name: gossip
+  selector:
+    app: redis-cluster
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: redis-cluster
+  namespace: fcom-trading
+spec:
+  serviceName: redis-cluster
+  replicas: 6
+  selector:
+    matchLabels:
+      app: redis-cluster
+  template:
+    metadata:
+      labels:
+        app: redis-cluster
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999 # uid redis của image redis:7.2-alpine
+      containers:
+        - name: redis
+          image: redis:7.2-alpine
+          ports:
+            - containerPort: 6379
+              name: client
+            - containerPort: 16379
+              name: gossip
+          command:
+            - redis-server
+            - --appendonly
+            - "yes"
+            - --cluster-enabled
+            - "yes"
+            - --cluster-config-file
+            - nodes.conf
+            - --requirepass
+            - $(REDIS_PASSWORD)
+          env:
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: fcom-secrets # 17-03, placeholder-only
+                  key: REDIS_PASSWORD
+          resources:
+            requests:
+              cpu: "250m"
+              memory: "512Mi"
+            limits:
+              cpu: "1000m"
+              memory: "2Gi"
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: redis-cluster-bootstrap
+  namespace: fcom-trading
+spec:
+  backoffLimit: 3
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: bootstrap
+          image: redis:7.2-alpine
+          env:
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: fcom-secrets
+                  key: REDIS_PASSWORD
+          command:
+            - sh
+            - -c
+            - |
+              if redis-cli -h redis-cluster-0.redis-cluster -a "$REDIS_PASSWORD" cluster info 2>/dev/null | grep -q cluster_state:ok; then
+                echo "cluster already formed — no-op"
+                exit 0
+              fi
+              echo "creating cluster (3 master + 3 replica)"
+              redis-cli --cluster create \
+                redis-cluster-0.redis-cluster:6379 redis-cluster-1.redis-cluster:6379 \
+                redis-cluster-2.redis-cluster:6379 redis-cluster-3.redis-cluster:6379 \
+                redis-cluster-4.redis-cluster:6379 redis-cluster-5.redis-cluster:6379 \
+                --cluster-replicas 1 --cluster-yes -a "$REDIS_PASSWORD"

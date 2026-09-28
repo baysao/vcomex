@@ -1,0 +1,40 @@
+# Phase 17 / EPC-14 (17-03) — namespace + cấu hình chung + secret.
+# Secret 100% placeholder. Đường production: Vault hoặc external-secrets-operator
+# đồng bộ vào Secret `fcom-secrets` — KHÔNG BAO GIỜ commit giá trị thật.
+# (Spec §4.1 lộ 1 password thật — đã loại, không copy vào đây.)
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: fcom-trading
+  labels:
+    environment: production
+    app.kubernetes.io/name: fcom
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: fcom-common-config
+  namespace: fcom-trading
+data:
+  APP_ENV: "production"
+  LOG_LEVEL: "info"
+  # Placeholder chờ infra thật (Bitnami release hoặc managed DB). Đổi host khi
+  # biết tên Service/endpoint thật — không hardcode IP.
+  DB_HOST: "postgres-postgresql.database.svc.cluster.local"
+  DB_PORT: "5432"
+  DB_NAME: "fcom_prod"
+  REDIS_HOST: "redis-cluster.fcom-trading.svc.cluster.local"
+  REDIS_PORT: "6379"
+  KAFKA_BROKERS: "fcom-kafka-cluster-kafka-bootstrap.fcom-trading.svc.cluster.local:9092"
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: fcom-secrets
+  namespace: fcom-trading
+type: Opaque
+stringData:
+  DB_USER: "<REPLACE_WITH_VAULT_SECRET>"
+  DB_PASSWORD: "<REPLACE_WITH_VAULT_SECRET>"
+  REDIS_PASSWORD: "<REPLACE_WITH_VAULT_SECRET>"
+  JWT_SECRET: "<REPLACE_WITH_VAULT_SECRET>"

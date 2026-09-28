@@ -1,0 +1,127 @@
+# Phase 17 / EPC-14 (17-03) — order-engine workload.
+# Khác spec ở 5 điểm đã chứng minh (xem 17-03-SUMMARY §3):
+#  1. probes trỏ /health/* tồn tại thật (17-01), không còn giả định;
+#  2. KHÔNG preStop hook dạng shell — image scratch không có shell, app tự
+#     drain qua SIGTERM (17-01) + terminationGracePeriodSeconds: 30;
+#  3. image tag placeholder chờ CI thay bằng SHA, imagePullPolicy Always;
+#  4. imagePullSecrets placeholder (registry private — thiếu là ImagePullBackOff);
+#  5. KHÔNG expose port 9090 (endpoint metrics chưa tồn tại).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fcom-order-engine
+  namespace: fcom-trading
+  labels:
+    app: fcom-order-engine
+    tier: backend
+spec:
+  replicas: 4
+  revisionHistoryLimit: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 25%
+      maxUnavailable: 0 # zero-downtime: không hạ pod cũ trước khi pod mới ready
+  selector:
+    matchLabels:
+      app: fcom-order-engine
+  template:
+    metadata:
+      labels:
+        app: fcom-order-engine
+        tier: backend
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001 # khớp user Dockerfile.backend (17-02)
+      imagePullSecrets:
+        - name: fcom-registry-cred # tạo thủ công per-cluster, không commit credential
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                labelSelector:
+                  matchExpressions:
+                    - key: app
+                      operator: In
+                      values:
+                        - fcom-order-engine
+                topologyKey: "kubernetes.io/hostname"
+      terminationGracePeriodSeconds: 30 # > drain 20s của app (17-01)
+      containers:
+        - name: order-engine
+          # Placeholder: CI (17-05) thay bằng SHA-tag. Cấm tag trôi nổi.
+          image: harbor.fcomtrading.vn/fcom/order-engine:0.0.0-ci-replaced
+          imagePullPolicy: Always
+          ports:
+            - containerPort: 8080
+              name: http
+          envFrom:
+            - configMapRef:
+                name: fcom-common-config
+            - secretRef:
+                name: fcom-secrets
+          resources: # đúng bảng §1.2 của spec
+            requests:
+              cpu: "500m"
+              memory: "512Mi"
+            limits:
+              cpu: "2000m"
+              memory: "2Gi"
+          livenessProbe:
+            httpGet:
+              path: /health/liveness
+              port: 8080
+            initialDelaySeconds: 15
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /health/readiness
+              port: 8080
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            timeoutSeconds: 2
+            successThreshold: 1
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: fcom-order-engine-svc
+  namespace: fcom-trading
+spec:
+  type: ClusterIP
+  ports:
+    - port: 8080
+      targetPort: 8080
+      name: http
+  selector:
+    app: fcom-order-engine
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: fcom-order-engine-hpa
+  namespace: fcom-trading
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: fcom-order-engine
+  minReplicas: 4
+  maxReplicas: 20
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70
+    - type: Resource
+      resource:
+        name: memory
+        target:
+          type: Utilization
+          averageUtilization: 80

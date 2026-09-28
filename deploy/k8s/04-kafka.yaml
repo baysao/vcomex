@@ -1,0 +1,40 @@
+# Phase 17 / EPC-14 (17-04) — Kafka qua Strimzi operator (giữ spec §7.3).
+# PREREQUISITE (cluster-admin, thủ công, ngoài scope plan):
+#   kubectl create namespace kafka   # nếu operator đặt namespace riêng
+#   kubectl apply -f <strimzi-bundle> -n kafka   # xem https://strimzi.io/quickstarts
+# Plan này KHÔNG cài operator — chỉ khai báo custom resource.
+# Version note: spec §1 ghi Kafka 3.6 nhưng manifest dùng 3.7.0 — chốt 3.7.0
+# theo manifest (mới hơn, operator hỗ trợ), ghi nhận để UNIFY không tưởng lệch.
+apiVersion: kafka.strimzi.io/v1beta2
+kind: Kafka
+metadata:
+  name: fcom-kafka-cluster
+  namespace: fcom-trading
+spec:
+  kafka:
+    version: 3.7.0
+    replicas: 3
+    listeners:
+      - name: plain
+        port: 9092
+        type: internal
+        tls: false
+      - name: tls
+        port: 9093
+        type: internal
+        tls: true
+    config:
+      offsets.topic.replication.factor: 3
+      transaction.state.log.replication.factor: 3
+      default.replication.factor: 3
+    storage:
+      type: persistent-claim
+      size: 100Gi
+  zookeeper:
+    replicas: 3
+    storage:
+      type: persistent-claim
+      size: 20Gi
+  entityOperator:
+    topicOperator: {}
+    userOperator: {}

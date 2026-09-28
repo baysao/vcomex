@@ -1,0 +1,80 @@
+# Phase 17 / EPC-14 (17-04) — backup DB nightly trong cluster.
+# THAY THẾ script exec-trực-tiếp vào container của spec §6.2 (chỉ chạy trên
+# compose, vô dụng trên production K8s). Giữ đúng chính sách spec: custom format + compress 9 +
+# retention 30 ngày.
+# GIẢ ĐỊNH (ghi thành văn, không ngầm định): cụm Postgres production nằm ngoài
+# scope (tham chiếu host của ConfigMap 17-03 — Bitnami chart hoặc managed DB do
+# cluster-admin dựng). Job này chỉ backup ĐẾN ĐƯỢC nó qua DNS trong cluster.
+# Restore tương ứng:
+#   kubectl exec -n fcom-trading <pg-pod> -- pg_restore -U "$DB_USER" -d "$DB_NAME" \
+#     --clean --if-exists /backups/fcom_db_YYYYMMDD_HHMMSS.dump
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: postgres-backup
+  namespace: fcom-trading
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: postgres-backup
+  namespace: fcom-trading
+spec:
+  schedule: "0 0 * * *" # nightly 00:00 cluster-local; đổi timezone bằng timeZone nếu K8s >= 1.27
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        spec:
+          restartPolicy: OnFailure
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 70 # uid postgres của image postgres:16-alpine
+          containers:
+            - name: pg-dump
+              image: postgres:16-alpine
+              env:
+                - name: PGHOST
+                  valueFrom:
+                    configMapKeyRef:
+                      name: fcom-common-config # 17-03
+                      key: DB_HOST
+                - name: PGPORT
+                  valueFrom:
+                    configMapKeyRef:
+                      name: fcom-common-config
+                      key: DB_PORT
+                - name: PGDATABASE
+                  value: fcom_prod # khớp DB_NAME của ConfigMap 17-03, không hardcode user/pass
+                - name: PGUSER
+                  valueFrom:
+                    secretKeyRef:
+                      name: fcom-secrets # 17-03, placeholder-only
+                      key: DB_USER
+                - name: PGPASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: fcom-secrets
+                      key: DB_PASSWORD
+              command:
+                - sh
+                - -c
+                - |
+                  DATE=$(date +%Y%m%d_%H%M%S)
+                  pg_dump --format=custom --compress=9 -f /backups/fcom_db_"$DATE".dump
+                  find /backups -type f -name "*.dump" -mtime +30 -delete
+              volumeMounts:
+                - name: backups
+                  mountPath: /backups
+          volumes:
+            - name: backups
+              persistentVolumeClaim:
+                claimName: postgres-backup
