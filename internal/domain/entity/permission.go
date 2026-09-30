@@ -25,13 +25,13 @@ const (
 
 // Const enums cho FunctionCode
 const (
-	FuncCustomerMgmt  = "CUSTOMER_MGMT"
-	FuncCashMgmt      = "CASH_MGMT"
-	FuncOrderMgmt     = "ORDER_MGMT"
-	FuncRiskMgmt      = "RISK_MGMT"
-	FuncAdmin         = "ADMIN"
+	FuncCustomerMgmt   = "CUSTOMER_MGMT"
+	FuncCashMgmt       = "CASH_MGMT"
+	FuncOrderMgmt      = "ORDER_MGMT"
+	FuncRiskMgmt       = "RISK_MGMT"
+	FuncAdmin          = "ADMIN"
 	FuncReconciliation = "RECONCILIATION"
-	FuncSystem        = "SYSTEM"
+	FuncSystem         = "SYSTEM"
 )
 
 // Status constants
@@ -51,18 +51,18 @@ const (
 
 // FunctionalGroup đại diện cho nhóm quyền chức năng (HDSD Section 2.9.1)
 type FunctionalGroup struct {
-	ID          string    `db:"id" json:"id"`
-	GroupCode   string    `db:"group_code" json:"group_code"`
-	GroupName   string    `db:"group_name" json:"group_name"`
-	Description string    `db:"description" json:"description"`
-	Status      string    `db:"status" json:"status"` // PENDING, ACTIVE, REJECTED, INACTIVE
-	MakerID     string    `db:"maker_id" json:"maker_id"`
-	CheckerID   *string   `db:"checker_id" json:"checker_id,omitempty"`
+	ID          string     `db:"id" json:"id"`
+	GroupCode   string     `db:"group_code" json:"group_code"`
+	GroupName   string     `db:"group_name" json:"group_name"`
+	Description string     `db:"description" json:"description"`
+	Status      string     `db:"status" json:"status"` // PENDING, ACTIVE, REJECTED, INACTIVE
+	MakerID     string     `db:"maker_id" json:"maker_id"`
+	CheckerID   *string    `db:"checker_id" json:"checker_id,omitempty"`
 	ApprovedAt  *time.Time `db:"approved_at" json:"approved_at,omitempty"`
 	RejectedAt  *time.Time `db:"rejected_at" json:"rejected_at,omitempty"`
-	CreatedAt   time.Time `db:"created_at" json:"created_at"`
-	UpdatedAt   time.Time `db:"updated_at" json:"updated_at"`
-	VersionID   int64     `db:"version_id" json:"version_id"`
+	CreatedAt   time.Time  `db:"created_at" json:"created_at"`
+	UpdatedAt   time.Time  `db:"updated_at" json:"updated_at"`
+	VersionID   int64      `db:"version_id" json:"version_id"`
 }
 
 // FunctionalPermission đại diện cho phân quyền của nhóm đối với chức năng & hành động
@@ -90,14 +90,19 @@ type CarebyGroup struct {
 
 // BackofficeUser đại diện cho thông tin tài khoản người dùng quản trị (HDSD Section 2.9.3)
 type BackofficeUser struct {
-	ID               string     `db:"id" json:"id"`
-	Username         string     `db:"username" json:"username"`
-	FullName         string     `db:"full_name" json:"full_name"`
-	Email            string     `db:"email" json:"email"`
-	Phone            string     `db:"phone" json:"phone"`
-	Role             string     `db:"role" json:"role"` // ADMIN, RISK_MANAGER, CHECKER, MAKER
-	Status           string     `db:"status" json:"status"` // ACTIVE, INACTIVE, LOCKED
-	PasswordHash     string     `db:"password_hash" json:"-"`
+	ID           string `db:"id" json:"id"`
+	Username     string `db:"username" json:"username"`
+	FullName     string `db:"full_name" json:"full_name"`
+	Email        string `db:"email" json:"email"`
+	Phone        string `db:"phone" json:"phone"`
+	Role         string `db:"role" json:"role"`     // ADMIN, RISK_MANAGER, CHECKER, MAKER
+	Status       string `db:"status" json:"status"` // ACTIVE, INACTIVE, LOCKED
+	PasswordHash string `db:"password_hash" json:"-"`
+	// 09-13: 4 cột UI từ `permissions/users/page.tsx` (nullable, omitempty).
+	StaffCode        string     `db:"staff_code" json:"staff_code,omitempty"`     // Mã cán bộ
+	AccountCode      string     `db:"account_code" json:"account_code,omitempty"` // Mã TK (0002/000001/...)
+	Department       string     `db:"department" json:"department,omitempty"`     // Phòng ban
+	CCCD             string     `db:"cccd" json:"cccd,omitempty"`                 // CCCD
 	LastLoginAt      *time.Time `db:"last_login_at" json:"last_login_at,omitempty"`
 	FailedLoginCount int        `db:"failed_login_count" json:"failed_login_count"`
 	LockedUntil      *time.Time `db:"locked_until" json:"locked_until,omitempty"`
@@ -117,11 +122,11 @@ type UserFunctionalGroup struct {
 
 // UserCarebyGroup mapping giữa người dùng và nhóm careby
 type UserCarebyGroup struct {
-	ID             string    `db:"id" json:"id"`
-	UserID         string    `db:"user_id" json:"user_id"`
-	CarebyGroupID  string    `db:"careby_group_id" json:"careby_group_id"`
-	AssignedBy     string    `db:"assigned_by" json:"assigned_by"`
-	AssignedAt     time.Time `db:"assigned_at" json:"assigned_at"`
+	ID            string    `db:"id" json:"id"`
+	UserID        string    `db:"user_id" json:"user_id"`
+	CarebyGroupID string    `db:"careby_group_id" json:"careby_group_id"`
+	AssignedBy    string    `db:"assigned_by" json:"assigned_by"`
+	AssignedAt    time.Time `db:"assigned_at" json:"assigned_at"`
 }
 
 // UserPermissionOverride ghi đè quyền cấp người dùng

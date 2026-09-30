@@ -36,6 +36,7 @@ type PermissionRepository interface {
 	// Users (Người sử dụng)
 	CreateUser(ctx context.Context, user *entity.BackofficeUser) error
 	UpdateUser(ctx context.Context, user *entity.BackofficeUser) error
+	DeleteUser(ctx context.Context, id string) error
 	GetUserByID(ctx context.Context, id string) (*entity.BackofficeUser, error)
 	GetUserByUsername(ctx context.Context, username string) (*entity.BackofficeUser, error)
 	ListUsers(ctx context.Context) ([]*entity.BackofficeUser, error)
@@ -64,27 +65,27 @@ type PermissionRepository interface {
 type InMemPermissionRepository struct {
 	mu sync.RWMutex
 
-	funcGroups     map[string]*entity.FunctionalGroup            // id -> group
-	funcGroupCodes map[string]string                            // code -> id
-	funcPerms      map[string][]entity.FunctionalPermission     // group_id -> []perms
+	funcGroups     map[string]*entity.FunctionalGroup       // id -> group
+	funcGroupCodes map[string]string                        // code -> id
+	funcPerms      map[string][]entity.FunctionalPermission // group_id -> []perms
 
-	carebyGroups     map[string]*entity.CarebyGroup              // id -> group
-	carebyGroupCodes map[string]string                          // code -> id
+	carebyGroups     map[string]*entity.CarebyGroup // id -> group
+	carebyGroupCodes map[string]string              // code -> id
 
-	users         map[string]*entity.BackofficeUser              // id -> user
-	userUsernames map[string]string                            // username -> id
+	users         map[string]*entity.BackofficeUser // id -> user
+	userUsernames map[string]string                 // username -> id
 
 	userFuncGroups   map[string]map[string]entity.UserFunctionalGroup // user_id -> group_id -> mapping
 	userCarebyGroups map[string]map[string]entity.UserCarebyGroup     // user_id -> group_id -> mapping
 
-	userOverrides map[string][]entity.UserPermissionOverride     // user_id -> []override
+	userOverrides map[string][]entity.UserPermissionOverride // user_id -> []override
 }
 
 func NewInMemPermissionRepository() *InMemPermissionRepository {
 	return &InMemPermissionRepository{
 		funcGroups:       make(map[string]*entity.FunctionalGroup),
-		funcGroupCodes:  make(map[string]string),
-		funcPerms:       make(map[string][]entity.FunctionalPermission),
+		funcGroupCodes:   make(map[string]string),
+		funcPerms:        make(map[string][]entity.FunctionalPermission),
 		carebyGroups:     make(map[string]*entity.CarebyGroup),
 		carebyGroupCodes: make(map[string]string),
 		users:            make(map[string]*entity.BackofficeUser),
@@ -312,10 +313,35 @@ func (r *InMemPermissionRepository) UpdateUser(ctx context.Context, user *entity
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	if _, exists := r.users[user.ID]; !exists {
+	existing, exists := r.users[user.ID]
+	if !exists {
 		return fmt.Errorf("user %s not found", user.ID)
 	}
+	// Giữ index username đúng khi đổi username; username mới trùng người khác → lỗi.
+	if user.Username != existing.Username {
+		if otherID, taken := r.userUsernames[user.Username]; taken && otherID != user.ID {
+			return fmt.Errorf("username %s already exists", user.Username)
+		}
+		delete(r.userUsernames, existing.Username)
+		r.userUsernames[user.Username] = user.ID
+	}
 	r.users[user.ID] = user
+	return nil
+}
+
+func (r *InMemPermissionRepository) DeleteUser(ctx context.Context, id string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	u, exists := r.users[id]
+	if !exists {
+		return fmt.Errorf("user %s not found", id)
+	}
+	delete(r.userUsernames, u.Username)
+	delete(r.users, id)
+	delete(r.userFuncGroups, id)
+	delete(r.userCarebyGroups, id)
+	delete(r.userOverrides, id)
 	return nil
 }
 

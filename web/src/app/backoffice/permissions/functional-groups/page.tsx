@@ -1,65 +1,45 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useBackoffice } from '../../context';
 import { GroupForm, GroupFormData } from '@/components/backoffice/GroupForm';
+import {
+  approveGroup,
+  assignGroupUsers,
+  createGroup,
+  deleteGroup,
+  getGroupUserIds,
+  listGroups,
+  rejectGroup,
+  toGroupItem,
+  updateGroup,
+  type FuncGroupItem,
+} from '@/lib/groupsApi';
+import { UsersApiError, listUsers } from '@/lib/usersApi';
 
-interface FuncGroupItem {
+interface DirectoryUser {
   id: string;
-  group_code: string;
-  group_name: string;
-  description: string;
-  status: 'PENDING' | 'ACTIVE' | 'REJECTED' | 'INACTIVE';
-  maker_id: string;
-  checker_id?: string;
-  user_count: number;
+  staff_code: string;
+  username: string;
+  name: string;
 }
 
-const INITIAL_GROUPS: FuncGroupItem[] = [
-  {
-    id: 'fg_01',
-    group_code: 'GRP_TRADING_OPS',
-    group_name: 'Nhóm Vận Hành Giao Dịch',
-    description: 'Có quyền xem sổ lệnh và đặt lệnh môi giới',
-    status: 'ACTIVE',
-    maker_id: 'maker_01',
-    checker_id: 'checker_01',
-    user_count: 5,
-  },
-  {
-    id: 'fg_02',
-    group_code: 'GRP_CASH_OPS',
-    group_name: 'Nhóm Kế Toán Nộp Rút Tiền',
-    description: 'Có quyền lập lệnh nộp/rút tiền và kiểm soát dòng tiền',
-    status: 'PENDING',
-    maker_id: 'maker_02',
-    user_count: 2,
-  },
-  {
-    id: 'fg_03',
-    group_code: 'GRP_RISK_MGT',
-    group_name: 'Nhóm Quản Trị Rủi Ro',
-    description: 'Quyền xem trạng thái ký quỹ & kích hoạt cưỡng chế',
-    status: 'ACTIVE',
-    maker_id: 'maker_01',
-    checker_id: 'checker_01',
-    user_count: 3,
-  },
-];
-
-const MOCK_USERS = [
-  { id: 'usr_01', staff_code: '00001', username: 'gdv_an', name: 'Nguyễn Văn An' },
-  { id: 'usr_02', staff_code: '00002', username: 'ksv_binh', name: 'Trần Văn Bình' },
-  { id: 'usr_03', staff_code: '00003', username: 'risk_cuong', name: 'Lê Văn Cường' },
-];
+function errText(err: unknown): string {
+  if (err instanceof UsersApiError) return err.traceId ? `${err.message} (trace ${err.traceId})` : err.message;
+  return err instanceof Error ? err.message : 'Lỗi không xác định';
+}
 
 export default function FunctionalGroupsPage() {
   const { currentRole, currentUserId } = useBackoffice();
-  const [groups, setGroups] = useState<FuncGroupItem[]>(INITIAL_GROUPS);
+  void currentRole;
+  // 09-16: nguồn thật từ API thay cho INITIAL_GROUPS/MOCK_USERS mock (đã xóa).
+  const [groups, setGroups] = useState<FuncGroupItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [allUsers, setAllUsers] = useState<DirectoryUser[]>([]);
   const [showCreateForm, setShowCreateForm] = useState(false);
   const [selectedGroupPerms, setSelectedGroupPerms] = useState<FuncGroupItem | null>(null);
   const [selectedGroupUsers, setSelectedGroupUsers] = useState<FuncGroupItem | null>(null);
-  const [assignedUsers, setAssignedUsers] = useState<string[]>(['usr_01']);
   const [assignDraft, setAssignDraft] = useState<string[]>([]);
   const [assignSearchLeft, setAssignSearchLeft] = useState('');
   const [assignSearchRight, setAssignSearchRight] = useState('');
@@ -101,63 +81,107 @@ export default function FunctionalGroupsPage() {
     });
   };
 
-  const handleCreateGroup = (data: GroupFormData) => {
-    const newGroup: FuncGroupItem = {
-      id: `fg_${Date.now()}`,
-      group_code: data.groupCode,
-      group_name: data.groupName,
-      description: data.description,
-      status: 'PENDING',
-      maker_id: currentUserId,
-      user_count: 0,
-    };
-    setGroups([newGroup, ...groups]);
-    setShowCreateForm(false);
-    setMessage({ text: `Đã tạo nhóm ${data.groupCode} ở trạng thái Chờ Duyệt (Maker: ${currentUserId})`, type: 'success' });
-  };
-
-  const handleApprove = (id: string) => {
-    const group = groups.find((g) => g.id === id);
-    if (!group) return;
-
-    if (group.maker_id === currentUserId) {
-      setMessage({ text: `Vi phạm Bất Kiêm Nhiệm (SoD): Checker ${currentUserId} không được duyệt nhóm do chính mình tạo (Maker: ${group.maker_id})`, type: 'error' });
-      return;
+  const refresh = async () => {
+    try {
+      const [list, { users }] = await Promise.all([
+        listGroups({}, currentUserId),
+        listUsers({ limit: 200 }, currentUserId),
+      ]);
+      setAllUsers(users.map((u) => ({
+        id: u.id,
+        staff_code: u.staff_code ?? '',
+        username: u.username,
+        name: u.full_name,
+      })));
+      // user_count theo từng nhóm (danh mục nhỏ — Promise.all, ghi nhận N+1 có chủ đích).
+      const counts = await Promise.all(list.map((g) => getGroupUserIds(g.id, currentUserId)));
+      setGroups(list.map((g, i) => toGroupItem(g, counts[i].length)));
+      setLoadError(null);
+    } catch (err) {
+      setLoadError(errText(err));
+    } finally {
+      setLoading(false);
     }
-
-    setGroups(groups.map((g) => (g.id === id ? { ...g, status: 'ACTIVE', checker_id: currentUserId } : g)));
-    setMessage({ text: `Đã duyệt thành công nhóm ${group.group_code}`, type: 'success' });
   };
 
-  const handleReject = (id: string) => {
-    const group = groups.find((g) => g.id === id);
-    if (!group) return;
+  useEffect(() => {
+    void refresh();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
-    if (group.maker_id === currentUserId) {
-      setMessage({ text: `Vi phạm Bất Kiêm Nhiệm (SoD): Checker ${currentUserId} không được từ chối nhóm do chính mình tạo`, type: 'error' });
-      return;
+  const handleCreateGroup = async (data: GroupFormData) => {
+    try {
+      await createGroup(
+        { group_code: data.groupCode, group_name: data.groupName, description: data.description },
+        currentUserId,
+      );
+      setShowCreateForm(false);
+      setMessage({ text: `Đã tạo nhóm ${data.groupCode} ở trạng thái Chờ Duyệt (Maker: ${currentUserId})`, type: 'success' });
+      await refresh();
+    } catch (err) {
+      setMessage({ text: errText(err), type: 'error' });
     }
-
-    setGroups(groups.map((g) => (g.id === id ? { ...g, status: 'REJECTED', checker_id: currentUserId } : g)));
-    setMessage({ text: `Đã từ chối nhóm ${group.group_code}`, type: 'success' });
   };
 
-  const handleUpdateGroup = (data: GroupFormData) => {
-    setGroups(groups.map((g) => (g.group_code === data.groupCode ? { ...g, group_name: data.groupName, description: data.description } : g)));
-    setEditingGroup(null);
-    setMessage({ text: `Đã cập nhật nhóm ${data.groupCode}`, type: 'success' });
+  const handleApprove = async (id: string) => {
+    // Không check SoD ở client nữa — server 422 là nguồn thật (09-15).
+    try {
+      const g = await approveGroup(id, currentUserId);
+      setMessage({ text: `Đã duyệt thành công nhóm ${g.group_code}`, type: 'success' });
+      await refresh();
+    } catch (err) {
+      setMessage({ text: errText(err), type: 'error' });
+    }
   };
 
-  const handleDeleteGroup = () => {
+  const handleReject = async (id: string) => {
+    try {
+      const g = await rejectGroup(id, currentUserId);
+      setMessage({ text: `Đã từ chối nhóm ${g.group_code}`, type: 'success' });
+      await refresh();
+    } catch (err) {
+      setMessage({ text: errText(err), type: 'error' });
+    }
+  };
+
+  const handleUpdateGroup = async (data: GroupFormData) => {
+    if (!editingGroup) return;
+    try {
+      await updateGroup(
+        editingGroup.id,
+        { group_name: data.groupName, description: data.description },
+        currentUserId,
+      );
+      setEditingGroup(null);
+      setMessage({ text: `Đã cập nhật nhóm ${data.groupCode}`, type: 'success' });
+      await refresh();
+    } catch (err) {
+      setMessage({ text: errText(err), type: 'error' });
+    }
+  };
+
+  const handleDeleteGroup = async () => {
     if (!deletingGroup) return;
-    setGroups(groups.filter((g) => g.id !== deletingGroup.id));
-    setDeletingGroup(null);
-    setMessage({ text: `Đã xóa nhóm ${deletingGroup.group_code}`, type: 'success' });
+    try {
+      await deleteGroup(deletingGroup.id, currentUserId);
+      setDeletingGroup(null);
+      setMessage({ text: `Đã xóa nhóm ${deletingGroup.group_code}`, type: 'success' });
+      await refresh();
+    } catch (err) {
+      setMessage({ text: errText(err), type: 'error' });
+    }
   };
 
-  const openAssignUsers = (g: FuncGroupItem) => {
-    setSelectedGroupUsers(g);
-    setAssignDraft([...assignedUsers]);
+  const openAssignUsers = async (g: FuncGroupItem) => {
+    // Draft từ server để khớp backend (thay assignedUsers mock toàn cục).
+    try {
+      const ids = await getGroupUserIds(g.id, currentUserId);
+      setSelectedGroupUsers(g);
+      setAssignDraft(ids);
+    } catch {
+      setSelectedGroupUsers(g);
+      setAssignDraft([]);
+    }
     setAssignSearchLeft('');
     setAssignSearchRight('');
     setAssignPage(1);
@@ -166,12 +190,16 @@ export default function FunctionalGroupsPage() {
     setAssignCheckRight([]);
   };
 
-  const saveAssignUsers = () => {
+  const saveAssignUsers = async () => {
     if (!selectedGroupUsers) return;
-    setAssignedUsers(assignDraft);
-    setGroups(groups.map((g) => (g.id === selectedGroupUsers.id ? { ...g, user_count: assignDraft.length } : g)));
-    setMessage({ text: `Đã gán ${assignDraft.length} người dùng vào nhóm ${selectedGroupUsers.group_code}`, type: 'success' });
-    setSelectedGroupUsers(null);
+    try {
+      await assignGroupUsers(selectedGroupUsers.id, assignDraft, currentUserId);
+      setMessage({ text: `Đã gán ${assignDraft.length} người dùng vào nhóm ${selectedGroupUsers.group_code}`, type: 'success' });
+      setSelectedGroupUsers(null);
+      await refresh();
+    } catch (err) {
+      setMessage({ text: errText(err), type: 'error' });
+    }
   };
 
   return (
@@ -191,6 +219,7 @@ export default function FunctionalGroupsPage() {
         </div>
         <button
           onClick={() => setShowCreateForm(true)}
+          disabled={loading}
           style={{
             padding: '8px 16px',
             background: '#fcd535',
@@ -200,11 +229,40 @@ export default function FunctionalGroupsPage() {
             fontWeight: 600,
             cursor: 'pointer',
             fontSize: 13,
+            opacity: loading ? 0.5 : 1,
           }}
         >
           + Tạo Nhóm Quyền Mới
         </button>
       </div>
+
+      {loading && (
+        <div style={{ padding: '24px', textAlign: 'center', fontSize: 13, color: '#848e9c' }}>
+          Đang tải danh mục nhóm quyền…
+        </div>
+      )}
+
+      {loadError && !loading && (
+        <div style={{
+          padding: '10px 14px',
+          borderRadius: 4,
+          background: 'rgba(246,70,93,0.15)',
+          border: '1px solid #f6465d',
+          color: '#f6465d',
+          fontSize: 13,
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+        }}>
+          <span>{loadError}</span>
+          <button
+            onClick={() => { setLoading(true); void refresh(); }}
+            style={{ padding: '4px 12px', background: 'transparent', border: '1px solid #f6465d', color: '#f6465d', borderRadius: 4, fontSize: 12, cursor: 'pointer' }}
+          >
+            Thử lại
+          </button>
+        </div>
+      )}
 
       {message && (
         <div style={{
@@ -279,6 +337,9 @@ export default function FunctionalGroupsPage() {
                 ))}
               </div>
             </div>
+            <div className="bo-micro" style={{ marginTop: 8 }}>
+              Cây phân quyền hiện lưu tạm trên trình duyệt — chưa đồng bộ server (chờ taxonomy label↔enum).
+            </div>
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 16 }}>
               <button
                 onClick={() => setSelectedGroupPerms(null)}
@@ -289,7 +350,7 @@ export default function FunctionalGroupsPage() {
               <button
                 onClick={() => {
                   setSelectedGroupPerms(null);
-                  setMessage({ text: `Đã lưu phân quyền cây chức năng cho nhóm ${selectedGroupPerms.group_code}`, type: 'success' });
+                  setMessage({ text: `Đã ghi nhận phân quyền local cho nhóm ${selectedGroupPerms.group_code} (chưa lưu server)`, type: 'success' });
                 }}
                 style={{ padding: '8px 20px', background: '#fcd535', border: 'none', color: '#0b0e11', fontWeight: 600, borderRadius: 4, cursor: 'pointer' }}
               >
@@ -331,11 +392,11 @@ export default function FunctionalGroupsPage() {
       {/* Modal Assign Users (dual-list) */}
       {selectedGroupUsers && (() => {
         const q = (s: string) => s.toLowerCase();
-        const leftAll = MOCK_USERS.filter((u) =>
+        const leftAll = allUsers.filter((u) =>
           !assignDraft.includes(u.id) &&
           (!assignSearchLeft || q(u.username).includes(q(assignSearchLeft)) || q(u.name).includes(q(assignSearchLeft)))
         );
-        const rightAll = MOCK_USERS.filter((u) =>
+        const rightAll = allUsers.filter((u) =>
           assignDraft.includes(u.id) &&
           (!assignSearchRight || q(u.username).includes(q(assignSearchRight)) || q(u.name).includes(q(assignSearchRight)))
         );

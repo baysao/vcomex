@@ -3,6 +3,7 @@ package permission
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"fcom-trading-platform/internal/domain/entity"
@@ -32,12 +33,51 @@ type CreateCarebyGroupRequest struct {
 }
 
 type CreateUserRequest struct {
-	Username  string `json:"username"`
-	FullName  string `json:"full_name"`
-	Email     string `json:"email"`
-	Phone     string `json:"phone"`
-	Role      string `json:"role"`
-	CreatorID string `json:"creator_id"`
+	Username    string `json:"username"`
+	FullName    string `json:"full_name"`
+	Email       string `json:"email"`
+	Phone       string `json:"phone"`
+	Role        string `json:"role"`
+	Status      string `json:"status"`
+	StaffCode   string `json:"staff_code"`
+	AccountCode string `json:"account_code"`
+	Department  string `json:"department"`
+	CCCD        string `json:"cccd"`
+	CreatorID   string `json:"creator_id"`
+}
+
+// UpdateUserRequest cập nhật hồ sơ user. ActorID là người thực hiện — dùng cho
+// guard chống tự khóa/tự xóa chính mình.
+type UpdateUserRequest struct {
+	ID          string `json:"id"`
+	FullName    string `json:"full_name"`
+	Email       string `json:"email"`
+	Phone       string `json:"phone"`
+	Role        string `json:"role"`
+	Status      string `json:"status"`
+	StaffCode   string `json:"staff_code"`
+	AccountCode string `json:"account_code"`
+	Department  string `json:"department"`
+	CCCD        string `json:"cccd"`
+	ActorID     string `json:"actor_id"`
+}
+
+// validateUserFields kiểm tra role/status/email theo enum của entity.
+func validateUserFields(role, status, email string) error {
+	switch role {
+	case entity.UserRoleAdmin, entity.UserRoleRiskManager, entity.UserRoleChecker, entity.UserRoleMaker:
+	default:
+		return fmt.Errorf("invalid role %q: must be ADMIN/RISK_MANAGER/CHECKER/MAKER", role)
+	}
+	switch status {
+	case entity.StatusActive, entity.StatusInactive, entity.StatusLocked:
+	default:
+		return fmt.Errorf("invalid status %q: must be ACTIVE/INACTIVE/LOCKED", status)
+	}
+	if !strings.Contains(email, "@") {
+		return fmt.Errorf("invalid email %q: must contain @", email)
+	}
+	return nil
 }
 
 type PermissionService struct {
@@ -121,6 +161,27 @@ func (s *PermissionService) GetFunctionalGroup(ctx context.Context, id string) (
 	return s.repo.GetFunctionalGroupByID(ctx, id)
 }
 
+// UpdateFunctionalGroup đổi tên/mô tả nhóm. Giữ nguyên code/maker/status —
+// đổi code là đổi định danh mà cây phân quyền và mapping đang bám vào.
+func (s *PermissionService) UpdateFunctionalGroup(ctx context.Context, id string, groupName string, description string) (*entity.FunctionalGroup, error) {
+	if id == "" {
+		return nil, fmt.Errorf("invalid request: id is required")
+	}
+	g, err := s.repo.GetFunctionalGroupByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(groupName) != "" {
+		g.GroupName = strings.TrimSpace(groupName)
+	}
+	g.Description = description
+	g.UpdatedAt = time.Now().UTC()
+	if err := s.repo.UpdateFunctionalGroup(ctx, g); err != nil {
+		return nil, err
+	}
+	return g, nil
+}
+
 func (s *PermissionService) DeleteFunctionalGroup(ctx context.Context, id string) error {
 	return s.repo.DeleteFunctionalGroup(ctx, id)
 }
@@ -198,6 +259,13 @@ func (s *PermissionService) CreateUser(ctx context.Context, req CreateUserReques
 	if role == "" {
 		role = entity.UserRoleMaker
 	}
+	status := req.Status
+	if status == "" {
+		status = entity.StatusActive
+	}
+	if err := validateUserFields(role, status, req.Email); err != nil {
+		return nil, err
+	}
 
 	user := &entity.BackofficeUser{
 		ID:           fmt.Sprintf("usr_%d", time.Now().UnixNano()),
@@ -206,8 +274,12 @@ func (s *PermissionService) CreateUser(ctx context.Context, req CreateUserReques
 		Email:        req.Email,
 		Phone:        req.Phone,
 		Role:         role,
-		Status:       entity.StatusActive,
+		Status:       status,
 		PasswordHash: "hashed_default_pwd",
+		StaffCode:    req.StaffCode,
+		AccountCode:  req.AccountCode,
+		Department:   req.Department,
+		CCCD:         req.CCCD,
 		CreatorID:    req.CreatorID,
 		CreatedAt:    time.Now().UTC(),
 		UpdatedAt:    time.Now().UTC(),
@@ -225,6 +297,99 @@ func (s *PermissionService) ListUsers(ctx context.Context) ([]*entity.Backoffice
 
 func (s *PermissionService) GetUser(ctx context.Context, id string) (*entity.BackofficeUser, error) {
 	return s.repo.GetUserByID(ctx, id)
+}
+
+// UpdateUser cập nhật hồ sơ user. Guard: không tự khóa/deactivate chính mình.
+func (s *PermissionService) UpdateUser(ctx context.Context, req UpdateUserRequest) (*entity.BackofficeUser, error) {
+	if req.ID == "" {
+		return nil, fmt.Errorf("invalid request: id is required")
+	}
+	u, err := s.repo.GetUserByID(ctx, req.ID)
+	if err != nil {
+		return nil, err
+	}
+	if req.FullName != "" {
+		u.FullName = req.FullName
+	}
+	if req.Email != "" {
+		u.Email = req.Email
+	}
+	if req.Phone != "" {
+		u.Phone = req.Phone
+	}
+	if req.Role != "" {
+		u.Role = req.Role
+	}
+	if req.Status != "" {
+		if req.ActorID != "" && req.ActorID == req.ID && req.Status != entity.StatusActive {
+			return nil, fmt.Errorf("cannot deactivate/lock own account")
+		}
+		u.Status = req.Status
+	}
+	if err := validateUserFields(u.Role, u.Status, u.Email); err != nil {
+		return nil, err
+	}
+	u.StaffCode = req.StaffCode
+	u.AccountCode = req.AccountCode
+	u.Department = req.Department
+	u.CCCD = req.CCCD
+	u.UpdatedAt = time.Now().UTC()
+	if err := s.repo.UpdateUser(ctx, u); err != nil {
+		return nil, err
+	}
+	return u, nil
+}
+
+// DeleteUser xóa user. Guard: không tự xóa chính mình; không xóa ADMIN
+// ACTIVE cuối cùng của hệ.
+func (s *PermissionService) DeleteUser(ctx context.Context, id string, actorID string) error {
+	if id == "" {
+		return fmt.Errorf("invalid request: id is required")
+	}
+	if actorID != "" && actorID == id {
+		return fmt.Errorf("cannot delete own account")
+	}
+	target, err := s.repo.GetUserByID(ctx, id)
+	if err != nil {
+		return err
+	}
+	if target.Role == entity.UserRoleAdmin && target.Status == entity.StatusActive {
+		users, err := s.repo.ListUsers(ctx)
+		if err != nil {
+			return err
+		}
+		activeAdmins := 0
+		for _, u := range users {
+			if u.Role == entity.UserRoleAdmin && u.Status == entity.StatusActive {
+				activeAdmins++
+			}
+		}
+		if activeAdmins <= 1 {
+			return fmt.Errorf("cannot delete the last active ADMIN")
+		}
+	}
+	return s.repo.DeleteUser(ctx, id)
+}
+
+// AssignUserGroups gán tập nhóm chức năng cho user (thay thế toàn bộ).
+// Validate: mọi group phải tồn tại và ACTIVE; idempotent qua repo reset.
+func (s *PermissionService) AssignUserGroups(ctx context.Context, userID string, groupIDs []string, assignedBy string) error {
+	if userID == "" {
+		return fmt.Errorf("invalid request: userID is required")
+	}
+	if _, err := s.repo.GetUserByID(ctx, userID); err != nil {
+		return err
+	}
+	for _, gid := range groupIDs {
+		g, err := s.repo.GetFunctionalGroupByID(ctx, gid)
+		if err != nil {
+			return fmt.Errorf("functional group %s: %w", gid, err)
+		}
+		if g.Status != entity.StatusActive {
+			return fmt.Errorf("functional group %s is not ACTIVE (status=%s)", gid, g.Status)
+		}
+	}
+	return s.repo.AssignFunctionalGroupsToUser(ctx, userID, groupIDs, assignedBy)
 }
 
 func (s *PermissionService) AssignFunctionalGroupsToUser(ctx context.Context, userID string, groupIDs []string, adminID string) error {

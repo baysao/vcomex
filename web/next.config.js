@@ -25,6 +25,16 @@ const nextConfig = {
         source: '/api/v1/backoffice/loans/:path*',
         destination: `${apiOrigin}/api/v1/backoffice/loans/:path*`,
       },
+      // 09-14: cùng lý do CORS như loans — proxy users + permission-groups
+      // sang máy Go, giữ cùng origin, không cần CORS middleware ở binary DEV.
+      {
+        source: '/api/v1/backoffice/users/:path*',
+        destination: `${apiOrigin}/api/v1/backoffice/users/:path*`,
+      },
+      {
+        source: '/api/v1/backoffice/permission-groups/:path*',
+        destination: `${apiOrigin}/api/v1/backoffice/permission-groups/:path*`,
+      },
     ];
   },
 };

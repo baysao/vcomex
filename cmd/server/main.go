@@ -32,11 +32,13 @@ import (
 	deliveryhttp "fcom-trading-platform/internal/delivery/http"
 	"fcom-trading-platform/internal/delivery/ws"
 	"fcom-trading-platform/internal/domain/entity"
+	"fcom-trading-platform/internal/infrastructure/persistence"
 	"fcom-trading-platform/internal/infrastructure/security"
 	appsec "fcom-trading-platform/internal/security"
 	"fcom-trading-platform/internal/usecase/customer"
 	"fcom-trading-platform/internal/usecase/loan"
 	"fcom-trading-platform/internal/usecase/order"
+	"fcom-trading-platform/internal/usecase/permission"
 )
 
 // ---------- Dev-only adapters (khong phai production) ----------
@@ -114,6 +116,38 @@ func seedContract(contractRepo *inmemory.InMemoryContractRepository) {
 		SettlementPrice: decimal.RequireFromString("1040.5000"),
 		Status:          "ACTIVE",
 		CreatedAt:       time.Now(),
+	})
+}
+
+// seedPermissionBasics nap 1 group ACTIVE + 1 admin cho dev-server (09-13).
+//
+// Day KHONG phai du lieu san xuat: giong INITIAL_USERS của frontend — mở lên
+// là có gì để bấm. DB thật là nơi lưu bản ghi chính thức (09_08 + 09_13).
+func seedPermissionBasics(svc *permission.PermissionService) {
+	ctx := context.Background()
+	g, err := svc.CreateFunctionalGroup(ctx, permission.CreateFunctionalGroupRequest{
+		GroupCode: "GRP_TRADING_OPS", GroupName: "Vận hành giao dịch (dev)",
+		Description: "Nhóm mẫu cho dev-server", MakerID: "DEV-MAKER-01",
+	})
+	if err != nil {
+		return
+	}
+	_ = svc.ApproveFunctionalGroup(ctx, g.ID, "DEV-CHECKER-01")
+	u, err := svc.CreateUser(ctx, permission.CreateUserRequest{
+		Username: "gdv_an", FullName: "Nguyen Van An", Email: "an.nguyen@fcom.vn",
+		Phone: "0901234567", Role: entity.UserRoleMaker,
+		StaffCode: "NV001", AccountCode: "0002", CCCD: "45045", CreatorID: "DEV-MAKER-01",
+	})
+	if err != nil {
+		return
+	}
+	_ = svc.AssignFunctionalGroupsToUser(ctx, u.ID, []string{g.ID}, "DEV-CHECKER-01")
+	// 09-15: thêm 1 group PENDING để UI có nút Duyệt/Từ chối mà bấm.
+	// Ngủ 2ms: ID sinh từ đồng hồ, tránh trùng tick với group trên (dev-only).
+	time.Sleep(2 * time.Millisecond)
+	_, _ = svc.CreateFunctionalGroup(ctx, permission.CreateFunctionalGroupRequest{
+		GroupCode: "GRP_CASH_OPS", GroupName: "Vận hành tiền (dev)",
+		Description: "Nhóm mẫu chờ duyệt", MakerID: "DEV-MAKER-01",
 	})
 }
 
@@ -280,6 +314,15 @@ func main() {
 		loan.NewCreditRiskService(loanFacilityRepo, loanTxRepo),
 	)
 
+	// Users (Phase 9 / EPC-06, 09-13) — PermissionService có sẵn, repo in-memory
+	// dev (chưa DB thật). Seed 1 group ACTIVE + 1 admin để dev-server mở lên
+	// là có dữ liệu mẫu như INITIAL_USERS của frontend.
+	permRepo := persistence.NewInMemPermissionRepository()
+	permService := permission.NewPermissionService(permRepo, security.NewRBACGuard(nil))
+	seedPermissionBasics(permService)
+	userHandler := deliveryhttp.NewUserHandler(permService)
+	groupsHandler := deliveryhttp.NewGroupsHandler(permService)
+
 	// WS Gateway
 	throttle := ws.NewReconnectThrottle()
 	wsGateway := ws.NewGateway(wsMaxConns, throttle, subs)
@@ -292,6 +335,10 @@ func main() {
 	// Loan dung envelope chuan cua fcom-api-endpoints-v2.md §1.3 — KHAC voi
 	// `orderHandler`/`writeErr` o tren van dung `{success, data}`.
 	loanHandler.Register(mux)
+	// Users (09-13) dung cùng envelope chuẩn.
+	userHandler.Register(mux)
+	// Groups (09-15) cùng prefix permission-groups, cùng envelope.
+	groupsHandler.Register(mux)
 
 	// Health endpoints (Phase 17 / EPC-14, 17-01) cho K8s probes của 17-03.
 	// Đi qua cùng middleware như mọi route — không bypass.

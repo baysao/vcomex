@@ -1,76 +1,34 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useBackoffice } from '../../context';
 import { UserForm, UserFormData } from '@/components/backoffice/UserForm';
+import {
+  UsersApiError,
+  assignGroups,
+  createUser,
+  deleteUser,
+  getUser,
+  listGroups,
+  listUsers,
+  toListItem,
+  updateUser,
+  type FunctionalGroupRef,
+  type UserListItem,
+} from '@/lib/usersApi';
 
-interface UserListItem {
-  id: string;
-  username: string;
-  full_name: string;
-  email: string;
-  phone: string;
-  role: string;
-  status: string;
-  account_code: string;
-  department: string;
-  cccd: string;
-  func_groups: string[];
-  careby_groups: string[];
-  last_login?: string;
+function errText(err: unknown): string {
+  if (err instanceof UsersApiError) return err.traceId ? `${err.message} (trace ${err.traceId})` : err.message;
+  return err instanceof Error ? err.message : 'Lỗi không xác định';
 }
-
-const INITIAL_USERS: UserListItem[] = [
-  {
-    id: 'usr_01',
-    username: 'gdv_an',
-    full_name: 'Nguyễn Văn An',
-    email: 'an.nguyen@fcom.vn',
-    phone: '0901234567',
-    role: 'MAKER',
-    status: 'ACTIVE',
-    account_code: '0002',
-    department: '',
-    cccd: '45045',
-    func_groups: ['GRP_TRADING_OPS'],
-    careby_groups: ['CB_HN_VIP'],
-    last_login: '2026-09-25 14:30:00',
-  },
-  {
-    id: 'usr_02',
-    username: 'ksv_binh',
-    full_name: 'Trần Văn Bình',
-    email: 'binh.tran@fcom.vn',
-    phone: '0907654321',
-    role: 'CHECKER',
-    status: 'ACTIVE',
-    account_code: '000001',
-    department: '',
-    cccd: '135003113',
-    func_groups: ['GRP_CASH_OPS', 'GRP_TRADING_OPS'],
-    careby_groups: ['CB_HCM_INSTITUTIONAL'],
-    last_login: '2026-09-25 15:45:12',
-  },
-  {
-    id: 'usr_03',
-    username: 'risk_cuong',
-    full_name: 'Lê Văn Cường',
-    email: 'cuong.le@fcom.vn',
-    phone: '0911223344',
-    role: 'RISK_MANAGER',
-    status: 'ACTIVE',
-    account_code: '000003',
-    department: '',
-    cccd: '',
-    func_groups: ['GRP_RISK_MGT'],
-    careby_groups: [],
-    last_login: '2026-09-25 10:12:05',
-  },
-];
 
 export default function UserManagementPage() {
   const { currentUserId } = useBackoffice();
-  const [users, setUsers] = useState<UserListItem[]>(INITIAL_USERS);
+  // 09-14: nguồn thật từ API thay cho INITIAL_USERS mock (đã xóa).
+  const [users, setUsers] = useState<UserListItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [groupsDir, setGroupsDir] = useState<FunctionalGroupRef[]>([]);
   const [showCreateForm, setShowCreateForm] = useState(false);
   const [editingUser, setEditingUser] = useState<UserListItem | null>(null);
   const [deletingUser, setDeletingUser] = useState<UserListItem | null>(null);
@@ -82,61 +40,119 @@ export default function UserManagementPage() {
   const PAGE_SIZE = 10;
   const [message, setMessage] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
 
-  const handleCreateUser = (data: UserFormData) => {
-    const newUser: UserListItem = {
-      id: `usr_${Date.now()}`,
-      username: data.username,
-      full_name: data.fullName,
-      email: data.email,
-      phone: data.phone,
-      role: data.role,
-      status: data.status,
-      account_code: data.accountCode || `00${users.length + 10}`,
-      department: data.department || '',
-      cccd: data.cccd || '',
-      func_groups: [],
-      careby_groups: [],
-    };
-    setUsers([newUser, ...users]);
-    setShowCreateForm(false);
-    setMessage({ text: `Đã khởi tạo tài khoản người dùng ${data.username}`, type: 'success' });
+  const refresh = async () => {
+    try {
+      const [dir, { users: list }] = await Promise.all([
+        listGroups(currentUserId),
+        listUsers({ limit: 200 }, currentUserId),
+      ]);
+      setGroupsDir(dir);
+      // Nhóm của từng user lấy ở modal Gán (getUser) để tránh N+1 lúc load bảng.
+      setUsers(list.map((u) => toListItem(u)));
+      setLoadError(null);
+    } catch (err) {
+      setLoadError(errText(err));
+    } finally {
+      setLoading(false);
+    }
   };
 
-  const handleUpdateUser = (data: UserFormData) => {
+  useEffect(() => {
+    void refresh();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const handleCreateUser = async (data: UserFormData) => {
+    try {
+      await createUser(
+        {
+          username: data.username,
+          full_name: data.fullName,
+          email: data.email,
+          phone: data.phone,
+          role: data.role,
+          status: data.status,
+          account_code: data.accountCode,
+          department: data.department,
+          cccd: data.cccd,
+        },
+        currentUserId,
+      );
+      setShowCreateForm(false);
+      setMessage({ text: `Đã khởi tạo tài khoản người dùng ${data.username}`, type: 'success' });
+      await refresh();
+    } catch (err) {
+      setMessage({ text: errText(err), type: 'error' });
+    }
+  };
+
+  const handleUpdateUser = async (data: UserFormData) => {
     if (!editingUser) return;
-    setUsers(users.map((u) => (u.id === editingUser.id ? {
-      ...u,
-      full_name: data.fullName,
-      email: data.email,
-      phone: data.phone,
-      role: data.role,
-      status: data.status,
-    } : u)));
-    setEditingUser(null);
-    setMessage({ text: `Đã cập nhật người dùng ${data.username}`, type: 'success' });
+    try {
+      await updateUser(
+        editingUser.id,
+        {
+          full_name: data.fullName,
+          email: data.email,
+          phone: data.phone,
+          role: data.role,
+          status: data.status,
+          account_code: data.accountCode,
+          department: data.department,
+          cccd: data.cccd,
+        },
+        currentUserId,
+      );
+      setEditingUser(null);
+      setMessage({ text: `Đã cập nhật người dùng ${data.username}`, type: 'success' });
+      await refresh();
+    } catch (err) {
+      setMessage({ text: errText(err), type: 'error' });
+    }
   };
 
-  const handleDeleteUser = () => {
+  const handleDeleteUser = async () => {
     if (!deletingUser) return;
-    setUsers(users.filter((u) => u.id !== deletingUser.id));
-    setMessage({ text: `Đã xóa người dùng ${deletingUser.username}`, type: 'success' });
-    setDeletingUser(null);
+    try {
+      await deleteUser(deletingUser.id, currentUserId);
+      setMessage({ text: `Đã xóa người dùng ${deletingUser.username}`, type: 'success' });
+      setDeletingUser(null);
+      await refresh();
+    } catch (err) {
+      setMessage({ text: errText(err), type: 'error' });
+    }
   };
 
-  const openAssignGroups = (u: UserListItem) => {
-    setAssigningUser(u);
-    setAssignGroupsDraft([...u.func_groups]);
+  const openAssignGroups = async (u: UserListItem) => {
+    // Nạp nhóm thật từ server để draft khớp backend (tránh mock cũ).
+    try {
+      const detail = await getUser(u.id, currentUserId);
+      setAssigningUser(toListItem(detail.user, detail.groups));
+      setAssignGroupsDraft(detail.groups.map((g) => g.group_code));
+    } catch {
+      setAssigningUser(u);
+      setAssignGroupsDraft([...u.func_groups]);
+    }
     setAssignDropOpen(false);
   };
 
-  const saveAssignGroups = () => {
+  const saveAssignGroups = async () => {
     if (!assigningUser) return;
-    setUsers(users.map((u) => (u.id === assigningUser.id ? { ...u, func_groups: assignGroupsDraft } : u)));
-    setMessage({ text: `Đã gán ${assignGroupsDraft.length} nhóm quyền cho ${assigningUser.username}`, type: 'success' });
-    setAssigningUser(null);
+    try {
+      const codeToId = new Map(groupsDir.map((g) => [g.group_code, g.id]));
+      const ids = assignGroupsDraft
+        .map((code) => codeToId.get(code))
+        .filter((id): id is string => !!id);
+      await assignGroups(assigningUser.id, ids, currentUserId);
+      setMessage({ text: `Đã gán ${assignGroupsDraft.length} nhóm quyền cho ${assigningUser.username}`, type: 'success' });
+      setAssigningUser(null);
+      await refresh();
+    } catch (err) {
+      setMessage({ text: errText(err), type: 'error' });
+    }
   };
 
-  const FUNC_GROUP_CODES = ['GRP_TRADING_OPS', 'GRP_CASH_OPS', 'GRP_RISK_MGT'];
+  const FUNC_GROUP_CODES = groupsDir.map((g) => g.group_code);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
@@ -155,6 +171,7 @@ export default function UserManagementPage() {
         </div>
         <button
           onClick={() => setShowCreateForm(true)}
+          disabled={loading}
           style={{
             padding: '8px 16px',
             background: '#fcd535',
@@ -162,7 +179,8 @@ export default function UserManagementPage() {
             borderRadius: 4,
             color: '#0b0e11',
             fontWeight: 600,
-            cursor: 'pointer',
+            cursor: loading ? 'not-allowed' : 'pointer',
+            opacity: loading ? 0.5 : 1,
             fontSize: 13,
           }}
         >
@@ -174,12 +192,40 @@ export default function UserManagementPage() {
         <div style={{
           padding: '10px 14px',
           borderRadius: 4,
-          background: 'rgba(14,203,129,0.15)',
-          border: '1px solid #0ecb81',
-          color: '#0ecb81',
+          background: message.type === 'success' ? 'rgba(14,203,129,0.15)' : 'rgba(246,70,93,0.15)',
+          border: message.type === 'success' ? '1px solid #0ecb81' : '1px solid #f6465d',
+          color: message.type === 'success' ? '#0ecb81' : '#f6465d',
           fontSize: 13,
         }}>
           {message.text}
+        </div>
+      )}
+
+      {loading && (
+        <div style={{ padding: '24px', textAlign: 'center', fontSize: 13, color: '#848e9c' }}>
+          Đang tải danh sách người dùng…
+        </div>
+      )}
+
+      {loadError && !loading && (
+        <div style={{
+          padding: '10px 14px',
+          borderRadius: 4,
+          background: 'rgba(246,70,93,0.15)',
+          border: '1px solid #f6465d',
+          color: '#f6465d',
+          fontSize: 13,
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+        }}>
+          <span>{loadError}</span>
+          <button
+            onClick={() => { setLoading(true); void refresh(); }}
+            style={{ padding: '4px 12px', background: 'transparent', border: '1px solid #f6465d', color: '#f6465d', borderRadius: 4, fontSize: 12, cursor: 'pointer' }}
+          >
+            Thử lại
+          </button>
         </div>
       )}
 
