@@ -70,7 +70,7 @@ export default function SystemParamsPage() {
           <div className="bo-crumb">
             <span>Tham số hệ thống</span>
             <span>/</span>
-            <span className="bo-sub-sm">Tham Số Hệ Thống (2.2.5)</span>
+            <span className="bo-sub-sm">Tham Số Hệ Thống</span>
           </div>
           <h1 style={{ fontSize: 20, fontWeight: 700, color: 'var(--text-on-dark, #ffffff)', margin: 0 }}>⚙️ HDSD 2.2.5 - Tham Số Hệ Thống</h1>
           <p style={{ fontSize: 13, color: '#848e9c', margin: '4px 0 0' }}>Khai báo và quản lý tham số vận hành toàn hệ thống SACT Backoffice</p>

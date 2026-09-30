@@ -15,6 +15,7 @@ function SystemStatusContent() {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [pendingStatus, setPendingStatus] = useState<'OPEN' | 'CLOSED'>('CLOSED');
   const [password, setPassword] = useState('');
+  const [loginName, setLoginName] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
 
   // Deep-link từ submenu ("Đóng/Mở Cửa Hệ Thống"): ?action=close|open mở sẵn
@@ -42,9 +43,15 @@ function SystemStatusContent() {
     setPendingStatus(newStatus);
     setIsModalOpen(true);
     setErrorMsg('');
+    setLoginName(currentUserId);
+    setPassword('');
   };
 
   const handleConfirmChange = () => {
+    if (!loginName.trim()) {
+      setErrorMsg('Vui lòng nhập tên đăng nhập Admin');
+      return;
+    }
     if (!password) {
       setErrorMsg('Vui lòng nhập mật khẩu xác nhận Admin');
       return;
@@ -60,6 +67,7 @@ function SystemStatusContent() {
 
     setIsModalOpen(false);
     setPassword('');
+    setLoginName('');
   };
 
   return (
@@ -114,6 +122,23 @@ function SystemStatusContent() {
               <div style={{ color: '#f6465d', fontSize: 12, marginBottom: 12 }}>{errorMsg}</div>
             )}
 
+            <input
+              type="text"
+              placeholder="Tên đăng nhập Admin..."
+              value={loginName}
+              onChange={(e) => setLoginName(e.target.value)}
+              style={{
+                width: '100%',
+                padding: '10px 12px',
+                borderRadius: 'var(--radius-sm, 4px)',
+                border: '1px solid var(--hairline-on-dark, #2b3139)',
+                background: 'var(--canvas-dark, #0b0e11)',
+                color: '#ffffff',
+                fontSize: 13,
+                marginBottom: 12,
+                boxSizing: 'border-box',
+              }}
+            />
             <input
               type="password"
               placeholder="Nhập mật khẩu Admin..."

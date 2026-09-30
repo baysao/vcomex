@@ -9,6 +9,11 @@ export interface UserFormData {
   phone: string;
   role: string;
   status: string;
+  customerType?: string;
+  cccd?: string;
+  password?: string;
+  accountCode?: string;
+  department?: string;
 }
 
 export interface UserFormProps {
@@ -30,11 +35,19 @@ export const UserForm: React.FC<UserFormProps> = ({
   const [phone, setPhone] = useState(initialData?.phone || '');
   const [role, setRole] = useState(initialData?.role || 'MAKER');
   const [status, setStatus] = useState(initialData?.status || 'ACTIVE');
+  const [customerType, setCustomerType] = useState(initialData?.customerType || 'INDIVIDUAL');
+  const [cccd, setCccd] = useState(initialData?.cccd || '');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [accountCode, setAccountCode] = useState(initialData?.accountCode || '');
+  const [department, setDepartment] = useState(initialData?.department || '');
+  const isEdit = !!initialData;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!username || !fullName || !email) return;
-    onSubmit({ username, fullName, email, phone, role, status });
+    if (!isEdit && !password) return;
+    onSubmit({ username, fullName, email, phone, role, status, customerType, cccd, password, accountCode, department });
   };
 
   return (
@@ -48,6 +61,26 @@ export const UserForm: React.FC<UserFormProps> = ({
       <h3 style={{ margin: '0 0 16px 0', fontSize: 16, color: '#fcd535' }}>{title}</h3>
       <form onSubmit={handleSubmit} style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
         <div style={{ gridColumn: 'span 1' }}>
+          <label style={{ display: 'block', fontSize: 12, color: '#848e9c', marginBottom: 4 }}>Loại khách hàng *</label>
+          <select
+            value={customerType}
+            onChange={(e) => setCustomerType(e.target.value)}
+            style={{
+              width: '100%',
+              padding: '8px 12px',
+              background: '#0b0e11',
+              border: '1px solid #2b3139',
+              borderRadius: 4,
+              color: '#eaecef',
+              fontSize: 13,
+            }}
+          >
+            <option value="INDIVIDUAL">Cá nhân</option>
+            <option value="CORPORATE">Tổ chức</option>
+          </select>
+        </div>
+
+        <div style={{ gridColumn: 'span 1' }}>
           <label style={{ display: 'block', fontSize: 12, color: '#848e9c', marginBottom: 4 }}>Tên Đăng Nhập (Username) *</label>
           <input
             type="text"
@@ -55,7 +88,7 @@ export const UserForm: React.FC<UserFormProps> = ({
             onChange={(e) => setUsername(e.target.value)}
             placeholder="VD: trader_01"
             required
-            disabled={!!initialData}
+            disabled={isEdit}
             style={{
               width: '100%',
               padding: '8px 12px',
@@ -69,12 +102,32 @@ export const UserForm: React.FC<UserFormProps> = ({
         </div>
 
         <div style={{ gridColumn: 'span 1' }}>
-          <label style={{ display: 'block', fontSize: 12, color: '#848e9c', marginBottom: 4 }}>Họ Vẫn Tên *</label>
+          <label style={{ display: 'block', fontSize: 12, color: '#848e9c', marginBottom: 4 }}>Tên đầy đủ *</label>
           <input
             type="text"
             value={fullName}
             onChange={(e) => setFullName(e.target.value)}
             placeholder="VD: Nguyễn Văn A"
+            required
+            style={{
+              width: '100%',
+              padding: '8px 12px',
+              background: '#0b0e11',
+              border: '1px solid #2b3139',
+              borderRadius: 4,
+              color: '#eaecef',
+              fontSize: 13,
+            }}
+          />
+        </div>
+
+        <div style={{ gridColumn: 'span 1' }}>
+          <label style={{ display: 'block', fontSize: 12, color: '#848e9c', marginBottom: 4 }}>Số CCCD *</label>
+          <input
+            type="text"
+            value={cccd}
+            onChange={(e) => setCccd(e.target.value)}
+            placeholder="VD: 012345678901"
             required
             style={{
               width: '100%',
@@ -126,6 +179,40 @@ export const UserForm: React.FC<UserFormProps> = ({
             }}
           />
         </div>
+
+        {!isEdit && (
+          <div style={{ gridColumn: 'span 1' }}>
+            <label style={{ display: 'block', fontSize: 12, color: '#848e9c', marginBottom: 4 }}>Mật khẩu *</label>
+            <div style={{ position: 'relative' }}>
+              <input
+                type={showPassword ? 'text' : 'password'}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                required
+                style={{
+                  width: '100%',
+                  padding: '8px 36px 8px 12px',
+                  background: '#0b0e11',
+                  border: '1px solid #2b3139',
+                  borderRadius: 4,
+                  color: '#eaecef',
+                  fontSize: 13,
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword(!showPassword)}
+                aria-label={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+                style={{
+                  position: 'absolute', right: 4, top: '50%', transform: 'translateY(-50%)',
+                  background: 'transparent', border: 'none', cursor: 'pointer', fontSize: 14,
+                }}
+              >
+                {showPassword ? '👁' : '👁‍🗨'}
+              </button>
+            </div>
+          </div>
+        )}
 
         <div style={{ gridColumn: 'span 1' }}>
           <label style={{ display: 'block', fontSize: 12, color: '#848e9c', marginBottom: 4 }}>Vai Trò (Role) *</label>

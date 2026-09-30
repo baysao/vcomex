@@ -158,6 +158,7 @@ export default function AccountStatusPage() {
           })}
         </div>
 
+        <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
         <div style={{ width: 288 }}>
           <input
             type="text"
@@ -172,6 +173,25 @@ export default function AccountStatusPage() {
               borderRadius: 'var(--radius-lg, 8px)',
             }}
           />
+        </div>
+        <div>
+          <button onClick={() => {
+            const csv = ['TieuKhoan,TenKH,TVDK,MXV,NAV,KyQuyDuyTri,AF,TrangThai',
+              ...filteredAccounts.map((a) => [a.sub_account_id, a.customer_name, a.tvkd_balance, a.mxv_balance, a.total_equity, a.required_margin, a.af_ratio, a.status].join(','))].join('\n');
+            const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+            const link = document.createElement('a');
+            link.href = url;
+            link.download = 'trang-thai-rui-ro.csv';
+            link.click();
+            URL.revokeObjectURL(url);
+          }} style={{
+            padding: '6px 12px', fontSize: 12, fontWeight: 600,
+            border: '1px solid #0ecb81', background: 'rgba(14,203,129,0.1)',
+            color: '#0ecb81', borderRadius: 'var(--radius-lg, 8px)', cursor: 'pointer',
+          }}>
+            Kết xuất CSV
+          </button>
+        </div>
         </div>
       </div>
 

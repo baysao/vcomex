@@ -97,6 +97,9 @@ export default function BackofficeCustomersPage() {
   const [currentActorID, setCurrentActorID] = useState<string>('1002'); // Default Checker ID
   const [rejectReason, setRejectReason] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [batchReason, setBatchReason] = useState('');
+  const [batchMsg, setBatchMsg] = useState('');
 
   const filteredCustomers = customers.filter((c) => {
     const matchSearch =
@@ -108,6 +111,61 @@ export default function BackofficeCustomersPage() {
     const matchType = typeFilter === 'ALL' || c.customer_type === typeFilter;
     return matchSearch && matchStatus && matchType;
   });
+
+  const handleBatch = (action: 'APPROVE' | 'REJECT') => {
+    if (action === 'REJECT' && !batchReason.trim()) {
+      setBatchMsg('Từ chối hàng loạt cần nhập lý do chung.');
+      return;
+    }
+    let done = 0;
+    let skippedSoD = 0;
+    const updated = customers.map((c) => {
+      if (!selectedIds.includes(c.customer_id)) return c;
+      if (c.status !== 'PENDING_KYC' && c.status !== 'PENDING') return c;
+      if (String(c.maker_id) === currentActorID) {
+        skippedSoD += 1;
+        return c;
+      }
+      done += 1;
+      if (action === 'APPROVE') {
+        return {
+          ...c,
+          status: 'ACTIVE' as CustomerStatus,
+          checker_id: Number(currentActorID),
+          approved_at: new Date().toISOString().replace('T', ' ').substring(0, 19),
+          version_id: c.version_id + 1,
+        };
+      }
+      return {
+        ...c,
+        status: 'REJECTED' as CustomerStatus,
+        checker_id: Number(currentActorID),
+        rejected_at: new Date().toISOString().replace('T', ' ').substring(0, 19),
+        reject_reason: batchReason.trim(),
+        version_id: c.version_id + 1,
+      };
+    });
+    setCustomers(updated);
+    setSelectedIds([]);
+    setBatchReason('');
+    setBatchMsg(
+      action === 'APPROVE'
+        ? `Đã duyệt hàng loạt ${done} hồ sơ${skippedSoD > 0 ? ` (bỏ qua ${skippedSoD} hồ sơ do trùng Maker — SoD)` : ''}.`
+        : `Đã từ chối hàng loạt ${done} hồ sơ${skippedSoD > 0 ? ` (bỏ qua ${skippedSoD} hồ sơ do trùng Maker — SoD)` : ''}.`
+    );
+  };
+
+  const pendingSelectable = filteredCustomers.filter(
+    (c) => c.status === 'PENDING_KYC' || c.status === 'PENDING'
+  );
+
+  const toggleSelectAll = () => {
+    if (selectedIds.length > 0) {
+      setSelectedIds([]);
+    } else {
+      setSelectedIds(pendingSelectable.map((c) => c.customer_id));
+    }
+  };
 
   const handleOpenActionModal = (cust: Customer, type: 'APPROVE' | 'REJECT') => {
     setSelectedCust(cust);
@@ -282,6 +340,47 @@ export default function BackofficeCustomersPage() {
         </div>
       </div>
 
+      {/* Batch Bar */}
+      <div className="bo-card bo-between" style={{ marginBottom: 12 }}>
+        <div className="bo-row">
+          <input
+            type="checkbox"
+            checked={selectedIds.length > 0 && selectedIds.length >= pendingSelectable.length && pendingSelectable.length > 0}
+            onChange={toggleSelectAll}
+            className="bo-check"
+            title="Chọn tất cả hồ sơ chờ duyệt"
+          />
+          <span className="bo-sub-sm">Đã chọn {selectedIds.length} hồ sơ</span>
+          <input
+            type="text"
+            placeholder="Lý do chung khi từ chối hàng loạt..."
+            value={batchReason}
+            onChange={(e) => setBatchReason(e.target.value)}
+            className="bo-field"
+            style={{ maxWidth: 320 }}
+          />
+        </div>
+        <div className="bo-row">
+          <button
+            disabled={selectedIds.length === 0}
+            onClick={() => handleBatch('APPROVE')}
+            className="bo-btn is-sm is-ok"
+          >
+            Chấp nhận ({selectedIds.length})
+          </button>
+          <button
+            disabled={selectedIds.length === 0}
+            onClick={() => handleBatch('REJECT')}
+            className="bo-btn is-sm is-danger"
+          >
+            Từ chối ({selectedIds.length})
+          </button>
+        </div>
+      </div>
+      {batchMsg && (
+        <div className="bo-banner is-ok" style={{ marginBottom: 12 }}>{batchMsg}</div>
+      )}
+
       {/* Table */}
       <div style={{ borderRadius: 'var(--radius-xl, 12px)', background: 'var(--surface-card-dark, #1e2329)', border: '1px solid var(--hairline-on-dark, #2b3139)', overflowX: 'auto' }}>
         <table style={{ width: '100%', textAlign: 'left', fontSize: 14, color: 'var(--text-body, #eaecef)', borderCollapse: 'collapse' }}>
@@ -292,6 +391,14 @@ export default function BackofficeCustomersPage() {
             borderBottom: '1px solid var(--hairline-on-dark, #2b3139)',
           }}>
             <tr>
+              <th style={tdStyle}>
+                <input
+                  type="checkbox"
+                  checked={selectedIds.length > 0 && pendingSelectable.length > 0 && pendingSelectable.every((c) => selectedIds.includes(c.customer_id))}
+                  onChange={toggleSelectAll}
+                  className="bo-check"
+                />
+              </th>
               <th style={tdStyle}>Mã Khách Hàng</th>
               <th style={tdStyle}>Tên Khách Hàng</th>
               <th style={tdStyle}>Loại KH</th>
@@ -305,13 +412,29 @@ export default function BackofficeCustomersPage() {
           <tbody className="tabular-nums" style={{ fontFamily: 'var(--font-mono)' }}>
             {filteredCustomers.length === 0 ? (
               <tr>
-                <td colSpan={8} style={{ textAlign: 'center', padding: 32, color: 'var(--text-muted, #707a8a)' }}>
+                <td colSpan={9} style={{ textAlign: 'center', padding: 32, color: 'var(--text-muted, #707a8a)' }}>
                   Không tìm thấy hồ sơ khách hàng thỏa mãn điều kiện lọc.
                 </td>
               </tr>
             ) : (
               filteredCustomers.map((c) => (
                 <tr key={c.customer_id} style={{ borderBottom: '1px solid var(--hairline-on-dark, #2b3139)' }}>
+                  <td style={tdStyle}>
+                    {(c.status === 'PENDING_KYC' || c.status === 'PENDING') && (
+                      <input
+                        type="checkbox"
+                        checked={selectedIds.includes(c.customer_id)}
+                        onChange={() => {
+                          if (selectedIds.includes(c.customer_id)) {
+                            setSelectedIds(selectedIds.filter((id) => id !== c.customer_id));
+                          } else {
+                            setSelectedIds([...selectedIds, c.customer_id]);
+                          }
+                        }}
+                        className="bo-check"
+                      />
+                    )}
+                  </td>
                   <td style={{ ...tdStyle, fontWeight: 700, color: 'var(--primary, #fcd535)' }}>{c.customer_code}</td>
                   <td style={{ ...tdStyle, fontWeight: 500, color: 'var(--text-on-dark, #ffffff)' }}>{c.full_name}</td>
                   <td style={{ ...tdStyle, fontSize: 12 }}>

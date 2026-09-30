@@ -7,8 +7,7 @@ import { CustomerStatus } from '@/types/customer';
 export default function CustomerDetailPage({ params }: { params: { id: string } }) {
   const customerId = params.id;
 
-  const [customer, setCustomer] = useState({
-    customer_id: customerId,
+  const [customer, setCustomer] = useState({    customer_id: customerId,
     customer_code: '045C000123',
     full_name: 'Nguyễn Văn An',
     customer_type: 'INDIVIDUAL',
@@ -35,6 +34,37 @@ export default function CustomerDetailPage({ params }: { params: { id: string } 
     version_id: 2,
   });
 
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState<typeof customer | null>(null);
+  const [saveMsg, setSaveMsg] = useState('');
+
+  const startEdit = () => {
+    setDraft({ ...customer });
+    setEditing(true);
+    setSaveMsg('');
+  };
+
+  const cancelEdit = () => {
+    setDraft(null);
+    setEditing(false);
+  };
+
+  const saveEdit = () => {
+    if (!draft) return;
+    if (!draft.full_name.trim() || !draft.id_number.trim() || !draft.email.includes('@')) {
+      setSaveMsg('Tên, số giấy tờ và email hợp lệ là bắt buộc.');
+      return;
+    }
+    setCustomer({ ...draft, version_id: customer.version_id + 1 });
+    setDraft(null);
+    setEditing(false);
+    setSaveMsg('Đã lưu thông tin khách hàng (phiên demo, chờ backend duyệt GD).');
+  };
+
+  const set = (k: keyof typeof customer, v: string) => {
+    setDraft((d) => (d ? { ...d, [k]: v } : d));
+  };
+
   const documents = [
     { doc_type: 'CCCD Mặt trước', doc_number: '012345678901', verified: true },
     { doc_type: 'CCCD Mặt sau', doc_number: '012345678901', verified: true },
@@ -58,13 +88,33 @@ export default function CustomerDetailPage({ params }: { params: { id: string } 
           </div>
           <h1 className="bo-h1">{customer.full_name}</h1>
         </div>
-        <Link
-          href="/backoffice/customers"
-          className="bo-btn is-ghost"
-        >
-          Quay lại danh sách
-        </Link>
+        <div className="bo-row">
+          {!editing ? (
+            <button onClick={startEdit} className="bo-btn is-sm is-primary">
+              Sửa thông tin
+            </button>
+          ) : (
+            <>
+              <button onClick={saveEdit} className="bo-btn is-sm is-ok">
+                Lưu
+              </button>
+              <button onClick={cancelEdit} className="bo-btn is-sm is-ghost">
+                Hủy
+              </button>
+            </>
+          )}
+          <Link
+            href="/backoffice/customers"
+            className="bo-btn is-ghost"
+          >
+            Quay lại danh sách
+          </Link>
+        </div>
       </div>
+
+      {saveMsg && (
+        <div className="bo-banner is-ok">{saveMsg}</div>
+      )}
 
       {/* Main Grid */}
       <div className="bo-detail-grid">
@@ -85,6 +135,7 @@ export default function CustomerDetailPage({ params }: { params: { id: string } 
           {/* Info Card */}
           <div className="bo-card bo-stack-sm">
             <h3 className="bo-card-title">Thông Tin Định Danh Khách Hàng</h3>
+            {!editing || !draft ? (
             <div className="bo-grid2">
               <div>
                 <span className="bo-label">Họ và tên:</span>
@@ -115,6 +166,50 @@ export default function CustomerDetailPage({ params }: { params: { id: string } 
                 <span className="bo-body">{customer.address}</span>
               </div>
             </div>
+            ) : (
+            <div className="bo-grid2">
+              <div>
+                <label className="bo-label">Họ và tên (*)</label>
+                <input type="text" value={draft.full_name} onChange={(e) => set('full_name', e.target.value)} className="bo-field" />
+              </div>
+              <div>
+                <label className="bo-label">Số CCCD/CMND (*)</label>
+                <input type="text" value={draft.id_number} onChange={(e) => set('id_number', e.target.value)} className="bo-field" />
+              </div>
+              <div>
+                <label className="bo-label">Ngày cấp</label>
+                <input type="date" value={draft.id_issue_date} onChange={(e) => set('id_issue_date', e.target.value)} className="bo-field" />
+              </div>
+              <div>
+                <label className="bo-label">Nơi cấp</label>
+                <input type="text" value={draft.id_issue_place} onChange={(e) => set('id_issue_place', e.target.value)} className="bo-field" />
+              </div>
+              <div>
+                <label className="bo-label">Email (*)</label>
+                <input type="email" value={draft.email} onChange={(e) => set('email', e.target.value)} className="bo-field" />
+              </div>
+              <div>
+                <label className="bo-label">Số điện thoại</label>
+                <input type="text" value={draft.phone_number} onChange={(e) => set('phone_number', e.target.value)} className="bo-field" />
+              </div>
+              <div>
+                <label className="bo-label">Địa chỉ đăng ký</label>
+                <input type="text" value={draft.address} onChange={(e) => set('address', e.target.value)} className="bo-field" />
+              </div>
+              <div>
+                <label className="bo-label">Địa chỉ gửi thư</label>
+                <input type="text" value={draft.mailing_address} onChange={(e) => set('mailing_address', e.target.value)} className="bo-field" />
+              </div>
+              <div>
+                <label className="bo-label">Quốc tịch</label>
+                <input type="text" value={draft.nationality} onChange={(e) => set('nationality', e.target.value)} className="bo-field" />
+              </div>
+              <div>
+                <label className="bo-label">Tình trạng hôn nhân</label>
+                <input type="text" value={draft.marital_status} onChange={(e) => set('marital_status', e.target.value)} className="bo-field" />
+              </div>
+            </div>
+            )}
           </div>
 
           {/* KYC Documents */}

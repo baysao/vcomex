@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 
 export default function DepositTVKDPage() {
@@ -11,6 +11,11 @@ export default function DepositTVKDPage() {
     description: 'Nộp tiền mặt tại TVKD bổ sung ký quỹ',
   });
   const [submitted, setSubmitted] = useState(false);
+  // Ngày tự động qua mount-effect (KHÔNG new Date() trong render — UAT-006).
+  const [today, setToday] = useState('');
+  useEffect(() => {
+    setToday(new Date().toLocaleDateString('vi-VN'));
+  }, []);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -64,6 +69,21 @@ export default function DepositTVKDPage() {
         </div>
       ) : (
         <form onSubmit={handleSubmit} className="bo-card bo-stack-sm">
+          <div className="bo-grid3">
+            <div>
+              <label className="bo-label">Số Tài Khoản:</label>
+              <input type="text" required defaultValue="045C000123" className="bo-field" />
+            </div>
+            <div>
+              <label className="bo-label">Ngày giao dịch (tự động):</label>
+              <input type="text" readOnly value={today} placeholder="..." className="bo-field" />
+            </div>
+            <div>
+              <label className="bo-label">Ngày hạch toán (tự động):</label>
+              <input type="text" readOnly value={today} placeholder="..." className="bo-field" />
+            </div>
+          </div>
+
           <div>
             <label className="bo-label">Số Tiểu Khoản (Sub-Account):</label>
             <input

@@ -2,15 +2,17 @@
 
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
-import { useMxvStore, sendToMxv, type MxvStatus } from '../_mxvStore';
+import { useMxvStore, sendToMxv, nanoSendBlockReason, type MxvStatus } from '../_mxvStore';
 
 const tdStyle: React.CSSProperties = { padding: '12px 16px' };
 
 export default function MxvSubmitPage() {
   const { accounts } = useMxvStore();
   const [searchQuery, setSearchQuery] = useState('');
+  const [typeFilter, setTypeFilter] = useState<'NANO' | 'ALL'>('NANO');
   const [selected, setSelected] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState('');
+  const [errorMsg, setErrorMsg] = useState('');
   const [autoRefresh, setAutoRefresh] = useState(false);
   const [lastSync, setLastSync] = useState<string | null>(null);
 
@@ -27,8 +29,9 @@ export default function MxvSubmitPage() {
 
   const filtered = accounts.filter(
     (a) =>
-      a.sub_account_no.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      a.customer_name.toLowerCase().includes(searchQuery.toLowerCase())
+      (typeFilter === 'ALL' || a.account_type === typeFilter) &&
+      (a.sub_account_no.toLowerCase().includes(searchQuery.toLowerCase()) ||
+        a.customer_name.toLowerCase().includes(searchQuery.toLowerCase()))
   );
 
   const handleConfirmSend = () => {
@@ -36,8 +39,11 @@ export default function MxvSubmitPage() {
     const res = sendToMxv(selected);
     if (!res.ok) {
       setSuccessMsg('');
+      setErrorMsg(res.error);
+      setSelected(null);
       return;
     }
+    setErrorMsg('');
     setSuccessMsg(`Đã gửi yêu cầu mở TKGD ${selected} lên MXV — sinh GD ${res.dc_id} chờ duyệt.`);
     setSelected(null);
   };
@@ -91,15 +97,38 @@ export default function MxvSubmitPage() {
         <div className="bo-banner is-ok">{successMsg}</div>
       )}
 
+      {errorMsg && (
+        <div className="bo-banner is-err">{errorMsg}</div>
+      )}
+
       <div className="bo-card">
-        <div style={{ marginBottom: 12, maxWidth: 384 }}>
-          <input
-            type="text"
-            placeholder="Tìm theo tiểu khoản, tên khách hàng..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="bo-field"
-          />
+        <div className="bo-row" style={{ marginBottom: 12 }}>
+          <div style={{ maxWidth: 384, flex: 1 }}>
+            <input
+              type="text"
+              placeholder="Tìm theo tiểu khoản, tên khách hàng..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="bo-field"
+            />
+          </div>
+          <div className="bo-tabs">
+            <button
+              type="button"
+              onClick={() => setTypeFilter('NANO')}
+              className={typeFilter === 'NANO' ? 'bo-tab active' : 'bo-tab'}
+              title="HDSD: màn này chỉ hiển thị tiểu khoản Nano"
+            >
+              Chỉ Nano
+            </button>
+            <button
+              type="button"
+              onClick={() => setTypeFilter('ALL')}
+              className={typeFilter === 'ALL' ? 'bo-tab active' : 'bo-tab'}
+            >
+              Hiện cả FUTURE
+            </button>
+          </div>
         </div>
 
         <div className="bo-table-wrap">
@@ -130,11 +159,19 @@ export default function MxvSubmitPage() {
                     <td>{mxvPill(a.mxv_status)}</td>
                     <td className="muted">{a.sent_at || '-'}</td>
                     <td className="ctr">
-                      {a.mxv_status === 'CHUA_GUI' && (
-                        <button onClick={() => { setSelected(a.sub_account_no); setSuccessMsg(''); }} className="bo-btn is-sm is-primary">
-                          Gửi MXV
-                        </button>
-                      )}
+                      {a.mxv_status === 'CHUA_GUI' && (() => {
+                        const block = nanoSendBlockReason(a.sub_account_no);
+                        return (
+                          <button
+                            onClick={() => { setSelected(a.sub_account_no); setSuccessMsg(''); setErrorMsg(''); }}
+                            disabled={block !== null}
+                            title={block ?? 'Gửi yêu cầu mở TKGD lên MXV'}
+                            className="bo-btn is-sm is-primary"
+                          >
+                            Gửi MXV
+                          </button>
+                        );
+                      })()}
                     </td>
                   </tr>
                 ))

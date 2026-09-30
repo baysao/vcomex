@@ -29,7 +29,7 @@ export default function UpdateCostDC05Page() {
               Quản trị tiền
             </Link>
             <span>/</span>
-            <span className="text-cyan-400 font-medium">Giao dịch DC05</span>
+            <span className="bo-sub-sm">Giao dịch DC05</span>
           </div>
           <h1 className="bo-title">DC05 - Cập Nhật Giá Vốn Vị Thế Mở</h1>
         </div>
@@ -61,6 +61,16 @@ export default function UpdateCostDC05Page() {
         </div>
       ) : (
         <form onSubmit={handleSubmit} className="bo-card bo-stack-sm">
+          <div>
+            <label className="bo-label">Số Tài Khoản:</label>
+            <input
+              type="text"
+              required
+              defaultValue="045C000123"
+              className="bo-field"
+            />
+          </div>
+
           <div className="bo-grid2">
             <div>
               <label className="bo-label">Số Tiểu Khoản (Sub-Account):</label>

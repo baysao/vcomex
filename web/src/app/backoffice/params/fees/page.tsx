@@ -7,16 +7,26 @@ interface FeeSchedule {
   fee_code: string;
   fee_name: string;
   fee_type: string;
+  fee_nature: string;
+  fee_scope: string;
+  min_value: number;
+  max_value: number;
+  fee_category: string;
   calc_type: string;
   fee_value: number;
   currency: string;
   status: string;
+  effective_date: string;
+  expiry_date: string;
+  channel: string;
+  order_side: string;
+  calc_base: string;
 }
 
 const INITIAL_FEES: FeeSchedule[] = [
-  { fee_code: 'FEE_STD_TRADING', fee_name: 'Biểu Phí Giao Dịch Tiêu Chuẩn MXV + TVKD', fee_type: 'TRADING_FEE', calc_type: 'FIXED', fee_value: 350000, currency: 'VND', status: 'ACTIVE' },
-  { fee_code: 'FEE_VIP_TRADING', fee_name: 'Biểu Phí Ưu Đãi Khách Hàng VIP', fee_type: 'TRADING_FEE', calc_type: 'FIXED', fee_value: 280000, currency: 'VND', status: 'ACTIVE' },
-  { fee_code: 'INTEREST_CASH_VND', fee_name: 'Lãi Suất Tiền Gửi Chờ Giao Dịch VND', fee_type: 'CASH_INTEREST', calc_type: 'PERCENTAGE', fee_value: 2.5, currency: 'VND', status: 'ACTIVE' },
+  { fee_code: 'FEE_STD_TRADING', fee_name: 'Biểu Phí Giao Dịch Tiêu Chuẩn MXV + TVKD', fee_type: 'TRADING_FEE', fee_nature: 'SYSTEM', fee_scope: 'ALL', min_value: 0, max_value: 1000000, fee_category: 'FIXED', calc_type: 'FIXED', fee_value: 350000, currency: 'VND', status: 'ACTIVE', effective_date: '2026-01-01', expiry_date: '2126-01-01', channel: 'ALL', order_side: 'ALL', calc_base: 'QUANTITY' },
+  { fee_code: 'FEE_VIP_TRADING', fee_name: 'Biểu Phí Ưu Đãi Khách Hàng VIP', fee_type: 'TRADING_FEE', fee_nature: 'CUSTOMER', fee_scope: 'ALL', min_value: 0, max_value: 500000, fee_category: 'FIXED', calc_type: 'FIXED', fee_value: 280000, currency: 'VND', status: 'ACTIVE', effective_date: '2026-01-01', expiry_date: '2126-01-01', channel: 'ONLINE', order_side: 'ALL', calc_base: 'QUANTITY' },
+  { fee_code: 'INTEREST_CASH_VND', fee_name: 'Lãi Suất Tiền Gửi Chờ Giao Dịch VND', fee_type: 'CASH_INTEREST', fee_nature: 'SYSTEM', fee_scope: 'ALL', min_value: 0, max_value: 100, fee_category: 'FIXED', calc_type: 'PERCENTAGE', fee_value: 2.5, currency: 'VND', status: 'ACTIVE', effective_date: '2026-01-01', expiry_date: '2126-01-01', channel: 'ALL', order_side: 'ALL', calc_base: 'VALUE' },
 ];
 
 export default function FeeSchedulesPage() {
@@ -26,7 +36,19 @@ export default function FeeSchedulesPage() {
   const [code, setCode] = useState('');
   const [name, setName] = useState('');
   const [type, setType] = useState('TRADING_FEE');
+  const [nature, setNature] = useState('SYSTEM');
+  const [scope, setScope] = useState('ALL');
+  const [minVal, setMinVal] = useState(0);
+  const [maxVal, setMaxVal] = useState(0);
+  const [category, setCategory] = useState('FIXED');
+  const [calcType, setCalcType] = useState('FIXED');
   const [val, setVal] = useState(300000);
+  const [status, setStatus] = useState('ACTIVE');
+  const [effDate, setEffDate] = useState('2026-09-28');
+  const [expDate, setExpDate] = useState('2126-09-28');
+  const [channel, setChannel] = useState('ALL');
+  const [side, setSide] = useState('ALL');
+  const [calcBase, setCalcBase] = useState('QUANTITY');
   const [message, setMessage] = useState('');
   const [pendingTx, setPendingTx] = useState<{ id: string; fee: FeeSchedule; makerId: string } | null>(null);
 
@@ -36,10 +58,20 @@ export default function FeeSchedulesPage() {
       fee_code: code,
       fee_name: name,
       fee_type: type,
-      calc_type: type === 'TRADING_FEE' ? 'FIXED' : 'PERCENTAGE',
+      fee_nature: nature,
+      fee_scope: scope,
+      min_value: minVal,
+      max_value: maxVal,
+      fee_category: category,
+      calc_type: calcType,
       fee_value: val,
       currency: 'VND',
-      status: 'ACTIVE',
+      status: status,
+      effective_date: effDate,
+      expiry_date: expDate,
+      channel: channel,
+      order_side: side,
+      calc_base: calcBase,
     };
     setPendingTx({
       id: `GD-9999-FEE-${Date.now().toString().slice(-4)}`,
@@ -70,7 +102,7 @@ export default function FeeSchedulesPage() {
           <div className="bo-crumb">
             <span>Tham số hệ thống</span>
             <span>/</span>
-            <span className="bo-sub-sm">Biểu Phí & Lãi Suất (2.2.11)</span>
+            <span className="bo-sub-sm">Quản Lý Biểu Phí Giao Dịch</span>
           </div>
           <h1 style={{ fontSize: 20, fontWeight: 700, color: 'var(--text-on-dark, #ffffff)', margin: 0 }}>💳 HDSD 2.2.11 - Biểu Phí Giao Dịch & Lãi Suất</h1>
           <p style={{ fontSize: 13, color: '#848e9c', margin: '4px 0 0' }}>Cấu hình gói phí giao dịch phái sinh, phí quản lý ký quỹ và lãi suất tiền gửi</p>
@@ -140,27 +172,113 @@ export default function FeeSchedulesPage() {
 
       {showAddModal && (
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.7)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 100 }}>
-          <form onSubmit={handleSubmitAdd} style={{ background: '#1e2329', padding: 24, borderRadius: 8, width: 440, border: '1px solid #2b3139' }}>
+          <form onSubmit={handleSubmitAdd} style={{ background: '#1e2329', padding: 24, borderRadius: 8, width: 640, maxHeight: '90vh', overflowY: 'auto', border: '1px solid #2b3139' }}>
             <h3 style={{ margin: '0 0 16px', color: '#fcd535' }}>GD 9999 - Khai Báo Biểu Phí Mới</h3>
             <div style={{ marginBottom: 12 }}>
-              <label style={{ display: 'block', fontSize: 12, color: '#848e9c', marginBottom: 4 }}>Mã Biểu Phí</label>
+              <label style={{ display: 'block', fontSize: 12, color: '#848e9c', marginBottom: 4 }}>Biểu phí *</label>
               <input type="text" value={code} onChange={(e) => setCode(e.target.value)} required placeholder="FEE_SPECIAL_250" style={{ width: '100%', padding: '8px 12px', background: '#0b0e11', border: '1px solid #2b3139', color: '#eaecef', borderRadius: 4 }} />
             </div>
             <div style={{ marginBottom: 12 }}>
-              <label style={{ display: 'block', fontSize: 12, color: '#848e9c', marginBottom: 4 }}>Tên Biểu Phí</label>
+              <label style={{ display: 'block', fontSize: 12, color: '#848e9c', marginBottom: 4 }}>Tên biểu phí *</label>
               <input type="text" value={name} onChange={(e) => setName(e.target.value)} required placeholder="Biểu Phí Môi Giới Đặc Thù 250k" style={{ width: '100%', padding: '8px 12px', background: '#0b0e11', border: '1px solid #2b3139', color: '#eaecef', borderRadius: 4 }} />
             </div>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 16 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 12 }}>
               <div>
-                <label style={{ display: 'block', fontSize: 12, color: '#848e9c', marginBottom: 4 }}>Loại Biểu Phí</label>
+                <label style={{ display: 'block', fontSize: 12, color: '#848e9c', marginBottom: 4 }}>Loại biểu phí *</label>
                 <select value={type} onChange={(e) => setType(e.target.value)} style={{ width: '100%', padding: '8px 12px', background: '#0b0e11', border: '1px solid #2b3139', color: '#eaecef', borderRadius: 4 }}>
-                  <option value="TRADING_FEE">Giao Dịch (TRADING_FEE)</option>
-                  <option value="CASH_INTEREST">Lãi Tiền Gửi (CASH_INTEREST)</option>
+                  <option value="TRADING_FEE">Phí giao dịch</option>
+                  <option value="CASH_INTEREST">Lãi tiền gửi (Cash on hand)</option>
+                  <option value="IM_INTEREST">Lãi tiền gửi (IM)</option>
                 </select>
               </div>
               <div>
-                <label style={{ display: 'block', fontSize: 12, color: '#848e9c', marginBottom: 4 }}>Mức Phí (VND hoặc %)</label>
+                <label style={{ display: 'block', fontSize: 12, color: '#848e9c', marginBottom: 4 }}>Tính chất biểu phí *</label>
+                <select value={nature} onChange={(e) => setNature(e.target.value)} style={{ width: '100%', padding: '8px 12px', background: '#0b0e11', border: '1px solid #2b3139', color: '#eaecef', borderRadius: 4 }}>
+                  <option value="SYSTEM">Hệ thống (tất cả loại hình)</option>
+                  <option value="PRODUCT">Sản phẩm (gán loại hình TKGD)</option>
+                  <option value="CUSTOMER">Khách hàng (gán trực tiếp)</option>
+                </select>
+              </div>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 10, marginBottom: 12 }}>
+              <div>
+                <label style={{ display: 'block', fontSize: 12, color: '#848e9c', marginBottom: 4 }}>Phạm vi áp dụng *</label>
+                <select value={scope} onChange={(e) => setScope(e.target.value)} style={{ width: '100%', padding: '8px 12px', background: '#0b0e11', border: '1px solid #2b3139', color: '#eaecef', borderRadius: 4 }}>
+                  <option value="ALL">Toàn bộ</option>
+                  <option value="COMMODITY">Theo mã hàng hóa</option>
+                  <option value="CONTRACT">Theo mã hợp đồng</option>
+                </select>
+              </div>
+              <div>
+                <label style={{ display: 'block', fontSize: 12, color: '#848e9c', marginBottom: 4 }}>Giá trị tối thiểu</label>
+                <input type="number" value={minVal} onChange={(e) => setMinVal(parseFloat(e.target.value))} style={{ width: '100%', padding: '8px 12px', background: '#0b0e11', border: '1px solid #2b3139', color: '#eaecef', borderRadius: 4 }} />
+              </div>
+              <div>
+                <label style={{ display: 'block', fontSize: 12, color: '#848e9c', marginBottom: 4 }}>Giá trị tối đa</label>
+                <input type="number" value={maxVal} onChange={(e) => setMaxVal(parseFloat(e.target.value))} style={{ width: '100%', padding: '8px 12px', background: '#0b0e11', border: '1px solid #2b3139', color: '#eaecef', borderRadius: 4 }} />
+              </div>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 10, marginBottom: 12 }}>
+              <div>
+                <label style={{ display: 'block', fontSize: 12, color: '#848e9c', marginBottom: 4 }}>Loại *</label>
+                <select value={category} onChange={(e) => setCategory(e.target.value)} style={{ width: '100%', padding: '8px 12px', background: '#0b0e11', border: '1px solid #2b3139', color: '#eaecef', borderRadius: 4 }}>
+                  <option value="FIXED">Cố định</option>
+                  <option value="TIERED" disabled>Lũy tiến (chưa sử dụng)</option>
+                  <option value="MONTHLY_TIER" disabled>Bậc tháng (chưa sử dụng)</option>
+                </select>
+              </div>
+              <div>
+                <label style={{ display: 'block', fontSize: 12, color: '#848e9c', marginBottom: 4 }}>Cách tính *</label>
+                <select value={calcType} onChange={(e) => setCalcType(e.target.value)} style={{ width: '100%', padding: '8px 12px', background: '#0b0e11', border: '1px solid #2b3139', color: '#eaecef', borderRadius: 4 }}>
+                  <option value="FIXED">Giá trị cố định</option>
+                  <option value="PERCENTAGE">Tỷ lệ phần trăm</option>
+                </select>
+              </div>
+              <div>
+                <label style={{ display: 'block', fontSize: 12, color: '#848e9c', marginBottom: 4 }}>Giá trị quy định *</label>
                 <input type="number" value={val} onChange={(e) => setVal(parseFloat(e.target.value))} required style={{ width: '100%', padding: '8px 12px', background: '#0b0e11', border: '1px solid #2b3139', color: '#eaecef', borderRadius: 4 }} />
+              </div>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 10, marginBottom: 12 }}>
+              <div>
+                <label style={{ display: 'block', fontSize: 12, color: '#848e9c', marginBottom: 4 }}>Trạng thái *</label>
+                <select value={status} onChange={(e) => setStatus(e.target.value)} style={{ width: '100%', padding: '8px 12px', background: '#0b0e11', border: '1px solid #2b3139', color: '#eaecef', borderRadius: 4 }}>
+                  <option value="ACTIVE">Hoạt động</option>
+                  <option value="INACTIVE">Không hoạt động</option>
+                </select>
+              </div>
+              <div>
+                <label style={{ display: 'block', fontSize: 12, color: '#848e9c', marginBottom: 4 }}>Ngày hiệu lực *</label>
+                <input type="date" value={effDate} onChange={(e) => setEffDate(e.target.value)} required style={{ width: '100%', padding: '8px 12px', background: '#0b0e11', border: '1px solid #2b3139', color: '#eaecef', borderRadius: 4 }} />
+              </div>
+              <div>
+                <label style={{ display: 'block', fontSize: 12, color: '#848e9c', marginBottom: 4 }}>Ngày hết hạn *</label>
+                <input type="date" value={expDate} onChange={(e) => setExpDate(e.target.value)} required style={{ width: '100%', padding: '8px 12px', background: '#0b0e11', border: '1px solid #2b3139', color: '#eaecef', borderRadius: 4 }} />
+              </div>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 10, marginBottom: 16 }}>
+              <div>
+                <label style={{ display: 'block', fontSize: 12, color: '#848e9c', marginBottom: 4 }}>Kênh giao dịch *</label>
+                <select value={channel} onChange={(e) => setChannel(e.target.value)} style={{ width: '100%', padding: '8px 12px', background: '#0b0e11', border: '1px solid #2b3139', color: '#eaecef', borderRadius: 4 }}>
+                  {['ALL', 'ONLINE', 'FLOOR', 'CALL_CENTER', 'MOBILE', 'OPEN_API'].map((c) => (
+                    <option key={c} value={c}>{c === 'ALL' ? 'ALL (tất cả kênh)' : c}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label style={{ display: 'block', fontSize: 12, color: '#848e9c', marginBottom: 4 }}>Loại lệnh *</label>
+                <select value={side} onChange={(e) => setSide(e.target.value)} style={{ width: '100%', padding: '8px 12px', background: '#0b0e11', border: '1px solid #2b3139', color: '#eaecef', borderRadius: 4 }}>
+                  <option value="ALL">ALL (mua và bán)</option>
+                  <option value="BUY">Mua</option>
+                  <option value="SELL">Bán</option>
+                </select>
+              </div>
+              <div>
+                <label style={{ display: 'block', fontSize: 12, color: '#848e9c', marginBottom: 4 }}>Tính theo *</label>
+                <select value={calcBase} onChange={(e) => setCalcBase(e.target.value)} style={{ width: '100%', padding: '8px 12px', background: '#0b0e11', border: '1px solid #2b3139', color: '#eaecef', borderRadius: 4 }}>
+                  <option value="VALUE">Giá trị giao dịch</option>
+                  <option value="QUANTITY">Số lượng giao dịch</option>
+                </select>
               </div>
             </div>
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>

@@ -7,15 +7,17 @@ import { CustomerType, ResidentStatus, IDType, KYCDocument, CustomerBankAccount,
 
 export default function CreateCustomerPage() {
   const router = useRouter();
-  const [activeTab, setActiveTab] = useState<'GENERAL' | 'KYC' | 'BANK' | 'AUTH' | 'SERVICES'>('GENERAL');
+  const [activeTab, setActiveTab] = useState<'GENERAL' | 'KYC' | 'BANK' | 'SUBACCT' | 'AUTH' | 'SERVICES'>('GENERAL');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [successMessage, setSuccessMessage] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
 
   // 1. General Info State
   const [customerType, setCustomerType] = useState<CustomerType>('INDIVIDUAL');
+  const [customerCode, setCustomerCode] = useState('');
+  const [custodyAccount, setCustodyAccount] = useState('');
   const [fullName, setFullName] = useState('');
-  const [gender, setGender] = useState('MALE');
+  const [gender, setGender] = useState('OTHER');
   const [dob, setDob] = useState('1995-01-01');
   const [residentStatus, setResidentStatus] = useState<ResidentStatus>('DOMESTIC');
   const [idType, setIdType] = useState<IDType>('CCCD');
@@ -23,12 +25,20 @@ export default function CreateCustomerPage() {
   const [idIssueDate, setIdIssueDate] = useState('2021-01-01');
   const [idIssuePlace, setIdIssuePlace] = useState('Cục CSQLHC về TTXH');
   const [taxCode, setTaxCode] = useState('');
+  const [withholdTax, setWithholdTax] = useState(false);
+  const [intlName, setIntlName] = useState('');
   const [nationality, setNationality] = useState('Việt Nam');
   const [email, setEmail] = useState('');
   const [phoneNumber, setPhoneNumber] = useState('');
+  const [phoneNumber2, setPhoneNumber2] = useState('');
   const [address, setAddress] = useState('');
   const [mailingAddress, setMailingAddress] = useState('');
-  const [callPin, setCallPin] = useState('123456');
+  const [callPin, setCallPin] = useState('');
+  const [married, setMarried] = useState(false);
+  const [country, setCountry] = useState('234');
+  const [province, setProvince] = useState('');
+  const [manageGroup, setManageGroup] = useState('');
+  const [description, setDescription] = useState('');
 
   // 2. KYC Documents State
   const [documents, setDocuments] = useState<KYCDocument[]>([
@@ -38,8 +48,16 @@ export default function CreateCustomerPage() {
 
   // 3. Bank Accounts State
   const [bankAccounts, setBankAccounts] = useState<CustomerBankAccount[]>([
-    { bank_code: 'TCB', bank_name: 'Techcombank', account_number: '', account_holder: '', bank_branch: 'Chi nhánh Hà Nội', is_default: true },
+    { bank_code: 'TCB', bank_name: 'Techcombank', account_number: '', account_holder: '', bank_branch: '', is_default: true },
   ]);
+
+  const BANK_NAMES: Record<string, string> = {
+    TCB: 'Techcombank', VCB: 'Vietcombank', BIDV: 'BIDV', VPB: 'VPBank',
+    ACB: 'ACB', MBB: 'MB',
+  };
+
+  // 3b. Sub Accounts State (HDSD tab Tiểu khoản giao dịch)
+  const [subAccounts, setSubAccounts] = useState<{ acct_type: string; acc_kind: string; mxv_kind: string }[]>([]);
 
   // 4. Authorized Persons State
   const [authPersons, setAuthPersons] = useState<AuthorizedPerson[]>([]);
@@ -47,12 +65,75 @@ export default function CreateCustomerPage() {
   // 5. Services & Commodities State
   const [isOnlineTrading, setIsOnlineTrading] = useState(true);
   const [isCallTrading, setIsCallTrading] = useState(true);
-  const [selectedCommodities, setSelectedCommodities] = useState<string[]>(['AGRI', 'METAL', 'ENERGY', 'RAW']);
+  const COMMODITY_GROUPS: { code: string; name: string; children: { code: string; name: string }[] }[] = [
+    {
+      code: 'AGRI', name: 'Nông Sản',
+      children: [
+        { code: 'ZC', name: 'Ngô CBOT' },
+        { code: 'ZS', name: 'Đậu tương CBOT' },
+        { code: 'ZW', name: 'Lúa mì CBOT' },
+        { code: 'ZLE', name: 'Dầu đậu tương' },
+      ],
+    },
+    {
+      code: 'METAL', name: 'Kim Loại',
+      children: [
+        { code: 'SIL', name: 'Bạc' },
+        { code: 'GC', name: 'Vàng' },
+        { code: 'HG', name: 'Đồng' },
+        { code: 'ALI', name: 'Nhôm' },
+      ],
+    },
+    {
+      code: 'ENERGY', name: 'Năng Lượng',
+      children: [
+        { code: 'CLE', name: 'Dầu thô WTI' },
+        { code: 'NG', name: 'Khí tự nhiên' },
+        { code: 'BZK', name: 'Xăng pha chế' },
+      ],
+    },
+    {
+      code: 'RAW', name: 'Nguyên Liệu Công Nghiệp',
+      children: [
+        { code: 'CCE', name: 'Cà phê' },
+        { code: 'SB', name: 'Đường' },
+        { code: 'CC', name: 'Ca cao' },
+        { code: 'CT', name: 'Bông' },
+      ],
+    },
+  ];
+  const ALL_COMMODITY_CODES = COMMODITY_GROUPS.flatMap((g) => g.children.map((c) => c.code));
+  const [selectedCommodities, setSelectedCommodities] = useState<string[]>(ALL_COMMODITY_CODES);
+
+  const toggleCommodityGroup = (groupCode: string, checked: boolean) => {
+    const group = COMMODITY_GROUPS.find((g) => g.code === groupCode);
+    if (!group) return;
+    const childCodes = group.children.map((c) => c.code);
+    if (checked) {
+      const merged = [...selectedCommodities];
+      childCodes.forEach((c) => {
+        if (!merged.includes(c)) merged.push(c);
+      });
+      setSelectedCommodities(merged);
+    } else {
+      setSelectedCommodities(selectedCommodities.filter((c) => !childCodes.includes(c)));
+    }
+  };
+
+  const toggleCommodity = (code: string, checked: boolean) => {
+    if (checked) {
+      if (!selectedCommodities.includes(code)) {
+        setSelectedCommodities([...selectedCommodities, code]);
+      }
+    } else {
+      setSelectedCommodities(selectedCommodities.filter((c) => c !== code));
+    }
+  };
 
   const handleAddBankAccount = () => {
     setBankAccounts([
       ...bankAccounts,
-      { bank_code: 'VCB', bank_name: 'Vietcombank', account_number: '', account_holder: fullName.toUpperCase(), is_default: false },
+      { bank_code: 'VCB', bank_name: 'Vietcombank', account_number: '', account_holder: fullName.toUpperCase(), bank_branch: '', is_default: false },
     ]);
   };
 
@@ -80,6 +161,24 @@ export default function CreateCustomerPage() {
     }
     if (!email.trim() || !email.includes('@')) {
       setErrorMessage('Email không hợp lệ.');
+      setActiveTab('GENERAL');
+      return;
+    }
+    if (customerType === 'INDIVIDUAL' && dob) {
+      const age = (Date.now() - new Date(dob).getTime()) / (365.25 * 24 * 3600 * 1000);
+      if (age < 18) {
+        setErrorMessage('KH cá nhân phải đủ 18 tuổi trở lên.');
+        setActiveTab('GENERAL');
+        return;
+      }
+    }
+    if (customerType === 'CORPORATE' && !taxCode.trim()) {
+      setErrorMessage('KH tổ chức bắt buộc nhập Mã số thuế.');
+      setActiveTab('GENERAL');
+      return;
+    }
+    if (isCallTrading && !/^\d{6}$/.test(callPin)) {
+      setErrorMessage('GD qua điện thoại yêu cầu Mã PIN 6 số.');
       setActiveTab('GENERAL');
       return;
     }
@@ -153,6 +252,17 @@ export default function CreateCustomerPage() {
         </button>
         <button
           type="button"
+          onClick={() => setActiveTab('SUBACCT')}
+          className={`px-4 py-2.5 text-sm font-semibold rounded-t-lg transition-colors ${
+            activeTab === 'SUBACCT'
+              ? 'bo-tab active'
+              : 'bo-tab'
+          }`}
+        >
+          4. Tiểu Khoản Giao Dịch
+        </button>
+        <button
+          type="button"
           onClick={() => setActiveTab('AUTH')}
           className={`px-4 py-2.5 text-sm font-semibold rounded-t-lg transition-colors ${
             activeTab === 'AUTH'
@@ -160,7 +270,7 @@ export default function CreateCustomerPage() {
               : 'bo-tab'
           }`}
         >
-          4. Người Ủy quyền
+          5. Người Ủy quyền
         </button>
         <button
           type="button"
@@ -171,7 +281,7 @@ export default function CreateCustomerPage() {
               : 'bo-tab'
           }`}
         >
-          5. Đăng ký Dịch vụ & Mặt hàng
+          6. Đăng ký Dịch vụ & Mặt hàng
         </button>
       </div>
 
@@ -216,6 +326,34 @@ export default function CreateCustomerPage() {
             </div>
 
             <div>
+              <label className="bo-label">Mã KH (tự sinh)</label>
+              <div className="bo-row">
+                <input type="text" value={customerCode} readOnly placeholder="Bấm Lấy mã" className="bo-field" />
+                <button
+                  type="button"
+                  onClick={() => setCustomerCode(`C${Date.now().toString().slice(-6)}`)}
+                  className="bo-btn is-sm is-ghost"
+                >
+                  Lấy mã
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <label className="bo-label">Số tài khoản lưu ký (tự sinh)</label>
+              <div className="bo-row">
+                <input type="text" value={custodyAccount} readOnly placeholder="Bấm Lấy số" className="bo-field" />
+                <button
+                  type="button"
+                  onClick={() => setCustodyAccount(`045C${Date.now().toString().slice(-6)}`)}
+                  className="bo-btn is-sm is-ghost"
+                >
+                  Lấy số
+                </button>
+              </div>
+            </div>
+
+            <div>
               <label className="bo-label">
                 {customerType === 'INDIVIDUAL' ? 'Họ và Tên Khách Hàng (*)' : 'Tên Doanh Nghiệp (*)'}
               </label>
@@ -239,6 +377,7 @@ export default function CreateCustomerPage() {
                   >
                     <option value="MALE">Nam</option>
                     <option value="FEMALE">Nữ</option>
+                    <option value="OTHER">Khác</option>
                   </select>
                 </div>
                 <div>
@@ -300,6 +439,40 @@ export default function CreateCustomerPage() {
             </div>
 
             <div>
+              <label className="bo-label">Mã số thuế {customerType === 'CORPORATE' ? '(*)' : ''}</label>
+              <input
+                type="text"
+                value={taxCode}
+                onChange={(e) => setTaxCode(e.target.value)}
+                placeholder="Bắt buộc nếu KH tổ chức"
+                className="bo-field"
+              />
+            </div>
+
+            <div>
+              <label className="bo-label">Thu thuế TNCN</label>
+              <select
+                value={withholdTax ? 'YES' : 'NO'}
+                onChange={(e) => setWithholdTax(e.target.value === 'YES')}
+                className="bo-field"
+              >
+                <option value="NO">Không</option>
+                <option value="YES">Có</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="bo-label">Tên quốc tế</label>
+              <input
+                type="text"
+                value={intlName}
+                onChange={(e) => setIntlName(e.target.value)}
+                placeholder="Tên giao dịch quốc tế"
+                className="bo-field"
+              />
+            </div>
+
+            <div>
               <label className="bo-label">Email (*)</label>
               <input
                 type="email"
@@ -321,6 +494,42 @@ export default function CreateCustomerPage() {
               />
             </div>
 
+            <div>
+              <label className="bo-label">Số Điện Thoại 2</label>
+              <input
+                type="text"
+                value={phoneNumber2}
+                onChange={(e) => setPhoneNumber2(e.target.value)}
+                placeholder="0912345678"
+                className="bo-field"
+              />
+            </div>
+
+            <div>
+              <label className="bo-label">Mã PIN {isCallTrading ? '(*)' : ''}</label>
+              <input
+                type="password"
+                inputMode="numeric"
+                maxLength={6}
+                value={callPin}
+                onChange={(e) => setCallPin(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                placeholder="6 số (bắt buộc nếu GD qua điện thoại)"
+                className="bo-field"
+              />
+            </div>
+
+            <div>
+              <label className="bo-label">Tình trạng hôn nhân</label>
+              <select
+                value={married ? 'YES' : 'NO'}
+                onChange={(e) => setMarried(e.target.value === 'YES')}
+                className="bo-field"
+              >
+                <option value="NO">Không</option>
+                <option value="YES">Có</option>
+              </select>
+            </div>
+
             <div className="md:col-span-2">
               <label className="bo-label">Địa chỉ thường trú / Trụ sở chính</label>
               <input
@@ -330,6 +539,84 @@ export default function CreateCustomerPage() {
                 placeholder="Số nhà, Tên đường, Phường/Xã, Quận/Huyện, Tỉnh/TP"
                 className="bo-field"
               />
+            </div>
+
+            <div className="md:col-span-2">
+              <label className="bo-label">Địa chỉ gửi thư liên hệ</label>
+              <input
+                type="text"
+                value={mailingAddress}
+                onChange={(e) => setMailingAddress(e.target.value)}
+                placeholder="Địa chỉ nhận thư (nếu khác địa chỉ trên)"
+                className="bo-field"
+              />
+            </div>
+
+            <div>
+              <label className="bo-label">Quốc gia</label>
+              <select
+                value={country}
+                onChange={(e) => setCountry(e.target.value)}
+                className="bo-field"
+              >
+                <option value="234">234 – Viet Nam</option>
+                <option value="1">1 – USA</option>
+                <option value="81">81 – Japan</option>
+                <option value="86">86 – China</option>
+                <option value="60">60 – Malaysia</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="bo-label">Tỉnh / Thành phố</label>
+              <select
+                value={province}
+                onChange={(e) => setProvince(e.target.value)}
+                className="bo-field"
+              >
+                <option value="">-- Chọn --</option>
+                <option value="SG">TP. Hồ Chí Minh</option>
+                <option value="HN">Hà Nội</option>
+                <option value="DN">Đà Nẵng</option>
+                <option value="CT">Cần Thơ</option>
+                <option value="HP">Hải Phòng</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="bo-label">Nhóm quản lý</label>
+              <select
+                value={manageGroup}
+                onChange={(e) => setManageGroup(e.target.value)}
+                className="bo-field"
+              >
+                <option value="">-- Chọn --</option>
+                <option value="GRP_MB">Nhóm Miền Bắc</option>
+                <option value="GRP_MT">Nhóm Miền Trung</option>
+                <option value="GRP_MN">Nhóm Miền Nam</option>
+                <option value="GRP_VIP">Nhóm VIP</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="bo-label">Mô tả</label>
+              <input
+                type="text"
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder="Mô tả hợp đồng"
+                className="bo-field"
+              />
+            </div>
+
+            <div>
+              <label className="bo-label">Trạng thái tài khoản (tự động)</label>
+              <input type="text" value="Mới tạo" disabled className="bo-field" />
+            </div>
+
+            <div>
+              <label className="bo-label">Trạng thái tài khoản MXV (tự động)</label>
+              <input type="text" value="Chưa có" disabled className="bo-field" />
             </div>
           </div>
         )}
@@ -395,33 +682,7 @@ export default function CreateCustomerPage() {
             {bankAccounts.map((b, idx) => (
               <div key={idx} className="bo-well bo-grid3">
                 <div>
-                  <label className="bo-label">Mã Ngân Hàng</label>
-                  <input
-                    type="text"
-                    value={b.bank_code}
-                    onChange={(e) => {
-                      const updated = [...bankAccounts];
-                      updated[idx].bank_code = e.target.value;
-                      setBankAccounts(updated);
-                    }}
-                    className="bo-field"
-                  />
-                </div>
-                <div>
-                  <label className="bo-label">Tên Ngân Hàng</label>
-                  <input
-                    type="text"
-                    value={b.bank_name}
-                    onChange={(e) => {
-                      const updated = [...bankAccounts];
-                      updated[idx].bank_name = e.target.value;
-                      setBankAccounts(updated);
-                    }}
-                    className="bo-field"
-                  />
-                </div>
-                <div>
-                  <label className="bo-label">Số Tài Khoản</label>
+                  <label className="bo-label">Số Tài Khoản *</label>
                   <input
                     type="text"
                     placeholder="1903..."
@@ -434,12 +695,152 @@ export default function CreateCustomerPage() {
                     className="bo-field"
                   />
                 </div>
+                <div>
+                  <label className="bo-label">Chủ Tài Khoản *</label>
+                  <input
+                    type="text"
+                    placeholder="NGUYEN VAN A"
+                    value={b.account_holder}
+                    onChange={(e) => {
+                      const updated = [...bankAccounts];
+                      updated[idx].account_holder = e.target.value;
+                      setBankAccounts(updated);
+                    }}
+                    className="bo-field"
+                  />
+                </div>
+                <div>
+                  <label className="bo-label">Mã Ngân Hàng *</label>
+                  <select
+                    value={b.bank_code}
+                    onChange={(e) => {
+                      const updated = [...bankAccounts];
+                      updated[idx].bank_code = e.target.value;
+                      updated[idx].bank_name = BANK_NAMES[e.target.value] || e.target.value;
+                      setBankAccounts(updated);
+                    }}
+                    className="bo-field"
+                  >
+                    {Object.entries(BANK_NAMES).map(([code, bankName]) => (
+                      <option key={code} value={code}>{code} - {bankName}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="bo-label">Tên Ngân Hàng (tự động)</label>
+                  <input
+                    type="text"
+                    value={b.bank_name}
+                    readOnly
+                    className="bo-field"
+                  />
+                </div>
+                <div>
+                  <label className="bo-label">Chi Nhánh NH</label>
+                  <input
+                    type="text"
+                    placeholder="Chi nhánh..."
+                    value={b.bank_branch || ''}
+                    onChange={(e) => {
+                      const updated = [...bankAccounts];
+                      updated[idx].bank_branch = e.target.value;
+                      setBankAccounts(updated);
+                    }}
+                    className="bo-field"
+                  />
+                </div>
               </div>
             ))}
           </div>
         )}
 
-        {/* Tab 4: Authorized Persons */}
+        {/* Tab 4: Sub Accounts */}
+        {activeTab === 'SUBACCT' && (
+          <div className="bo-stack-sm">
+            <div className="bo-between">
+              <h3 className="bo-h3">Tiểu Khoản Giao Dịch Muốn Mở</h3>
+              <button
+                type="button"
+                onClick={() => setSubAccounts([...subAccounts, { acct_type: 'MARGIN', acc_kind: 'STANDARD', mxv_kind: 'STANDARD' }])}
+                className="bo-btn is-sm is-ghost"
+              >
+                + Thêm Tiểu Khoản
+              </button>
+            </div>
+
+            {subAccounts.length === 0 ? (
+              <div className="bo-well bo-empty">
+                Chưa có tiểu khoản. Nhấn nút "+ Thêm Tiểu Khoản" để khai báo.
+              </div>
+            ) : (
+              subAccounts.map((s, idx) => (
+                <div key={idx} className="bo-well bo-grid3">
+                  <div>
+                    <label className="bo-label">Loại TKGD muốn mở *</label>
+                    <select
+                      value={s.acct_type}
+                      onChange={(e) => {
+                        const updated = [...subAccounts];
+                        updated[idx].acct_type = e.target.value;
+                        setSubAccounts(updated);
+                      }}
+                      className="bo-field"
+                    >
+                      <option value="MARGIN">Tài khoản Ký quỹ (M)</option>
+                      <option value="TRADING">Tài khoản Giao dịch (T)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="bo-label">Loại hình *</label>
+                    <select
+                      value={s.acc_kind}
+                      onChange={(e) => {
+                        const updated = [...subAccounts];
+                        updated[idx].acc_kind = e.target.value;
+                        setSubAccounts(updated);
+                      }}
+                      className="bo-field"
+                    >
+                      <option value="STANDARD">Sàn tiêu chuẩn</option>
+                      <option value="LME">LME</option>
+                      <option value="SPREAD">Spread</option>
+                      <option value="NANO">Nano-sized</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="bo-label">Loại hình MXV *</label>
+                    <select
+                      value={s.mxv_kind}
+                      onChange={(e) => {
+                        const updated = [...subAccounts];
+                        updated[idx].mxv_kind = e.target.value;
+                        setSubAccounts(updated);
+                      }}
+                      className="bo-field"
+                    >
+                      <option value="STANDARD">Sàn tiêu chuẩn</option>
+                      <option value="LME">LME</option>
+                      <option value="SPREAD">Spread</option>
+                      <option value="NANO">Nano-sized</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="bo-label">&nbsp;</label>
+                    <button
+                      type="button"
+                      onClick={() => setSubAccounts(subAccounts.filter((_, i) => i !== idx))}
+                      className="bo-btn is-sm is-danger"
+                    >
+                      Xóa
+                    </button>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        )}
+
+        {/* Tab 5: Authorized Persons */}
         {activeTab === 'AUTH' && (
           <div className="bo-stack-sm">
             <div className="bo-between">
@@ -536,29 +937,35 @@ export default function CreateCustomerPage() {
 
             <div className="bo-stack-xs">
               <h3 className="bo-h3">Đăng Ký Nhóm Mặt Hàng Hàng Hóa MXV</h3>
-              <div className="bo-grid4">
-                {[
-                  { code: 'AGRI', name: 'Nông Sản (Ngô, Đậu Tương...)' },
-                  { code: 'METAL', name: 'Kim Loại (Đồng, Bạc, Nhôm...)' },
-                  { code: 'ENERGY', name: 'Năng Lượng (Dầu Thô, Khí...)' },
-                  { code: 'RAW', name: 'Nguyên Liệu (Cà Phê, Đường...)' },
-                ].map((item) => (
-                  <label key={item.code} className="bo-option-card">
-                    <input
-                      type="checkbox"
-                      checked={selectedCommodities.includes(item.code)}
-                      onChange={(e) => {
-                        if (e.target.checked) {
-                          setSelectedCommodities([...selectedCommodities, item.code]);
-                        } else {
-                          setSelectedCommodities(selectedCommodities.filter((c) => c !== item.code));
-                        }
-                      }}
-                      className="bo-check"
-                    />
-                    <span className="bo-sub-sm">{item.name}</span>
-                  </label>
-                ))}
+              <div className="bo-grid2">
+                {COMMODITY_GROUPS.map((group) => {
+                  const childCodes = group.children.map((c) => c.code);
+                  const allChecked = childCodes.every((c) => selectedCommodities.includes(c));
+                  return (
+                    <div key={group.code} className="bo-well bo-stack-2xs">
+                      <label className="bo-row">
+                        <input
+                          type="checkbox"
+                          checked={allChecked}
+                          onChange={(e) => toggleCommodityGroup(group.code, e.target.checked)}
+                          className="bo-check"
+                        />
+                        <span className="bo-h3">{group.name}</span>
+                      </label>
+                      {group.children.map((item) => (
+                        <label key={item.code} className="bo-row" style={{ paddingLeft: 24 }}>
+                          <input
+                            type="checkbox"
+                            checked={selectedCommodities.includes(item.code)}
+                            onChange={(e) => toggleCommodity(item.code, e.target.checked)}
+                            className="bo-check"
+                          />
+                          <span className="bo-sub-sm">{item.code} - {item.name}</span>
+                        </label>
+                      ))}
+                    </div>
+                  );
+                })}
               </div>
             </div>
           </div>

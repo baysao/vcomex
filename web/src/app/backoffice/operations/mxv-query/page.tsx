@@ -42,6 +42,20 @@ export default function MXVQueryPage() {
     setItems((prev) => prev.map((item) => ({ ...item, selected: select })));
   };
 
+  const handleFetchOne = (id: string) => {
+    setIsLoading(true);
+    setTimeout(() => {
+      const now = new Date().toLocaleTimeString();
+      setItems((prev) => prev.map((item) => item.id === id ? {
+        ...item,
+        lastQueried: now,
+        recordsReceived: Math.floor(Math.random() * 200) + 50,
+        responseTimeMs: Math.floor(Math.random() * 40) + 15,
+      } : item));
+      setIsLoading(false);
+    }, 800);
+  };
+
   const handleFetchSelected = () => {
     const selected = items.filter((i) => i.selected);
     if (selected.length === 0) {
@@ -149,6 +163,17 @@ export default function MXVQueryPage() {
                   {item.responseTimeMs ? `${item.responseTimeMs} ms` : '-'}
                 </td>
                 <td style={{ padding: 10, textAlign: 'center' }}>
+                  <button
+                    onClick={() => handleFetchOne(item.id)}
+                    disabled={isLoading}
+                    style={{
+                      padding: '4px 10px', fontSize: 11, fontWeight: 600, borderRadius: 4,
+                      border: '1px solid var(--primary, #fcd535)',
+                      background: 'rgba(252,213,53,0.1)',
+                      color: 'var(--primary, #fcd535)',
+                      cursor: isLoading ? 'not-allowed' : 'pointer', marginRight: 6,
+                    }}
+                  >Truy vấn</button>
                   <button
                     onClick={() => setActiveCatalog(item)}
                     style={{

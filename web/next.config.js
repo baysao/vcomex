@@ -10,7 +10,7 @@ const nextConfig = {
 
   // Proxy `/api/v1/backoffice/loans*` sang may Go thay vi goi thang tu browser.
   //
-  // LY DO: goi thang `http://localhost:8080` tu trang `http://localhost:3000`
+  // LY DO: goi thang `http://localhost:8080` tu trang `http://localhost:3080`
   // la CROSS-ORIGIN, trinh duyet se chan bang CORS. Server Go hien tai KHONG
   // set header CORS (khong phai production wiring), va them CORS middleware vao
   // mot binary DEV/load-test de phuc vu mot trang demo la sai ty le.

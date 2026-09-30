@@ -81,6 +81,25 @@ export function useMxvStore(): MxvState {
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 
+/** Root tiểu khoản (phần trước dấu '-' cuối): NANO `X-2` thuộc về FUTURE `X-1`. */
+export function futureRootOf(subNo: string): string {
+  const i = subNo.lastIndexOf('-');
+  return i > 0 ? subNo.slice(0, i) : subNo;
+}
+
+/** HDSD: NANO chỉ được gửi sau khi FUTURE cùng root đã HOAT_DONG. */
+export function nanoSendBlockReason(subNo: string): string | null {
+  const acc = state.accounts.find((a) => a.sub_account_no === subNo);
+  if (!acc || acc.account_type !== 'NANO' || acc.mxv_status !== 'CHUA_GUI') return null;
+  const root = futureRootOf(subNo);
+  const ok = state.accounts.some(
+    (a) => a.account_type === 'FUTURE' && futureRootOf(a.sub_account_no) === root && a.mxv_status === 'HOAT_DONG'
+  );
+  return ok
+    ? null
+    : `Phải gửi và xác nhận tài khoản FUTURE (${root}-1) trước khi gửi NANO (HDSD 2.3.2).`;
+}
+
 export type StoreResult = { ok: true } | { ok: false; error: string };
 
 function uid(prefix: string): string {
@@ -104,6 +123,10 @@ export function sendToMxv(subNo: string, makerId = '1001'): StoreResult & { dc_i
   const acc = state.accounts.find((a) => a.sub_account_no === subNo);
   if (!acc || acc.mxv_status !== 'CHUA_GUI') {
     return { ok: false, error: 'Tài khoản không ở trạng thái chờ gửi.' };
+  }
+  const block = nanoSendBlockReason(subNo);
+  if (block) {
+    return { ok: false, error: block };
   }
   const now = nowStamp();
   const dcId = uid('DC01');

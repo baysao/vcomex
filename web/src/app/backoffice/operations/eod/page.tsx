@@ -59,6 +59,31 @@ export default function EODPage() {
     alert('Đã phát lệnh Dừng Khẩn Cấp Batch EOD!');
   };
 
+  const handleRunStep = (idx: number) => {
+    if (currentRole !== 'ROLE_ADMIN' && currentRole !== 'ROLE_CHECKER') {
+      alert('Cần quyền Admin hoặc Risk Manager/Checker để chạy từng bước EOD!');
+      return;
+    }
+    if (isRunning) return;
+    setIsRunning(true);
+    setCurrentStepIndex(idx);
+    setTimeout(() => {
+      setSteps((prevSteps) => {
+        const next = [...prevSteps];
+        if (idx < next.length) {
+          next[idx] = {
+            ...next[idx],
+            status: 'COMPLETED',
+            recordsProcessed: Math.floor(Math.random() * 500) + 100,
+          };
+        }
+        return next;
+      });
+      setCurrentStepIndex(-1);
+      setIsRunning(false);
+    }, 1500);
+  };
+
   return (
     <div>
       <div style={{ marginBottom: 20 }}>
@@ -79,6 +104,7 @@ export default function EODPage() {
         isRunning={isRunning}
         onStartEOD={handleStartEOD}
         onStopEOD={handleStopEOD}
+        onRunStep={handleRunStep}
       />
     </div>
   );

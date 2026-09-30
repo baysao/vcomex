@@ -1,6 +1,8 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect, Suspense } from 'react';
+import { useSearchParams } from 'next/navigation';
+import { notifyNav } from '@/lib/navSync';
 
 type TabType = 'CASH' | 'POSITION' | 'ORDER';
 
@@ -32,9 +34,27 @@ const ORDER_DATA: ReconItem[] = [
   { id: '2', subAccountNo: '00010002-01', accountName: 'Lệnh ORD-1002 (MKT)', fcomValue: 2, mxvValue: 2, difference: 0, status: 'BALANCED', unit: 'Lô' },
 ];
 
-export default function Reconciliation3TabPage() {
+const TAB_CRUMB: Record<TabType, string> = {
+  CASH: 'Đối Chiếu Số Dư Tiền',
+  POSITION: 'Đối Chiếu Số Dư Hợp Đồng',
+  ORDER: 'Đối Chiếu Lệnh',
+};
+
+function ReconciliationContent() {
   const [activeTab, setActiveTab] = useState<TabType>('CASH');
   const [searchTerm, setSearchTerm] = useState('');
+
+  // Deep-link từ submenu (?tab=): preset tab + notify sidebar (UAT-004 09-05).
+  const searchParams = useSearchParams();
+  useEffect(() => {
+    const tab = searchParams.get('tab');
+    if (tab === 'CASH' || tab === 'POSITION' || tab === 'ORDER') {
+      setActiveTab(tab);
+    } else {
+      setActiveTab('CASH');
+    }
+    notifyNav();
+  }, [searchParams]);
 
   const getDataForTab = (): ReconItem[] => {
     switch (activeTab) {
@@ -57,7 +77,7 @@ export default function Reconciliation3TabPage() {
         <div className="bo-crumb">
           <span>Quản lý vận hành</span>
           <span>/</span>
-          <span className="bo-sub-sm">Đối Chiếu Số Dư Tiền, Vị Thế, Lệnh</span>
+          <span className="bo-sub-sm">{TAB_CRUMB[activeTab]}</span>
         </div>
         <h1 style={{ margin: 0, fontSize: 20, fontWeight: 700 }}>ĐỐI CHIẾU 3-TAB EOD (TIỀN / HỢP ĐỒNG / LỆNH) (HDSD 2.6.6)</h1>
         <p style={{ margin: '4px 0 0', fontSize: 13, color: 'var(--text-secondary, #848e9c)' }}>
@@ -181,5 +201,14 @@ export default function Reconciliation3TabPage() {
         </table>
       </div>
     </div>
+  );
+}
+
+// useSearchParams bắt buộc Suspense boundary ở trang prerender static.
+export default function Reconciliation3TabPage() {
+  return (
+    <Suspense fallback={null}>
+      <ReconciliationContent />
+    </Suspense>
   );
 }

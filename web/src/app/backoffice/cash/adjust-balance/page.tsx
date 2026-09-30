@@ -60,6 +60,16 @@ export default function AdjustBalanceDC04Page() {
       ) : (
         <form onSubmit={handleSubmit} className="bo-card bo-stack-sm">
           <div>
+            <label className="bo-label">Số Tài Khoản:</label>
+            <input
+              type="text"
+              required
+              defaultValue="045C000123"
+              className="bo-field"
+            />
+          </div>
+
+          <div>
             <label className="bo-label">Số Tiểu Khoản (Sub-Account):</label>
             <input
               type="text"

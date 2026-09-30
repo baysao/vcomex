@@ -9,13 +9,15 @@ interface LimitBasket {
   nature: string;
   indiv_limit: number;
   corp_limit: number;
+  effective_date: string;
+  expiry_date: string;
   status: string;
 }
 
 const INITIAL_LIMIT_BASKETS: LimitBasket[] = [
-  { basket_code: 'PL_STANDARD', basket_name: 'Hạn Mức Vị Thế Tiêu Chuẩn', nature: 'NORMAL', indiv_limit: 100, corp_limit: 500, status: 'ACTIVE' },
-  { basket_code: 'PL_STRICT_RISK', basket_name: 'Hạn Mức Kiểm Soát Rủi Ro Cao', nature: 'COMPLIANCE', indiv_limit: 20, corp_limit: 100, status: 'ACTIVE' },
-  { basket_code: 'PL_INSTITUTIONAL', basket_name: 'Hạn Mức Vị Thế Quỹ / Tổ Chức', nature: 'NORMAL', indiv_limit: 500, corp_limit: 2000, status: 'ACTIVE' },
+  { basket_code: 'PL_STANDARD', basket_name: 'Hạn Mức Vị Thế Tiêu Chuẩn', nature: 'NORMAL', indiv_limit: 100, corp_limit: 500, effective_date: '2026-01-01', expiry_date: '2126-01-01', status: 'ACTIVE' },
+  { basket_code: 'PL_STRICT_RISK', basket_name: 'Hạn Mức Kiểm Soát Rủi Ro Cao', nature: 'COMPLIANCE', indiv_limit: 20, corp_limit: 100, effective_date: '2026-01-01', expiry_date: '2126-01-01', status: 'ACTIVE' },
+  { basket_code: 'PL_INSTITUTIONAL', basket_name: 'Hạn Mức Vị Thế Quỹ / Tổ Chức', nature: 'NORMAL', indiv_limit: 500, corp_limit: 2000, effective_date: '2026-01-01', expiry_date: '2126-01-01', status: 'ACTIVE' },
 ];
 
 export default function LimitBasketsPage() {
@@ -27,6 +29,10 @@ export default function LimitBasketsPage() {
   const [nature, setNature] = useState('NORMAL');
   const [indivLimit, setIndivLimit] = useState(100);
   const [corpLimit, setCorpLimit] = useState(500);
+  const [effDate, setEffDate] = useState('2026-09-28');
+  const [expDate, setExpDate] = useState('2126-09-28');
+  const [basketStatus, setBasketStatus] = useState('ACTIVE');
+  const [filterCode, setFilterCode] = useState('');
   const [message, setMessage] = useState('');
   const [pendingTx, setPendingTx] = useState<{ id: string; basket: LimitBasket; makerId: string } | null>(null);
 
@@ -38,7 +44,9 @@ export default function LimitBasketsPage() {
       nature,
       indiv_limit: indivLimit,
       corp_limit: corpLimit,
-      status: 'ACTIVE',
+      effective_date: effDate,
+      expiry_date: expDate,
+      status: basketStatus,
     };
     setPendingTx({
       id: `GD-9999-LIMIT-${Date.now().toString().slice(-4)}`,
@@ -69,7 +77,7 @@ export default function LimitBasketsPage() {
           <div className="bo-crumb">
             <span>Tham số hệ thống</span>
             <span>/</span>
-            <span className="bo-sub-sm">Rổ Hạn Mức Vị Thế (2.2.10)</span>
+            <span className="bo-sub-sm">Rổ Hạn Mức</span>
           </div>
           <h1 style={{ fontSize: 20, fontWeight: 700, color: 'var(--text-on-dark, #ffffff)', margin: 0 }}>🎯 HDSD 2.2.10 - Rổ Hạn Mức Vị Thế (Position Limit Baskets)</h1>
           <p style={{ fontSize: 13, color: '#848e9c', margin: '4px 0 0' }}>Khai báo rổ hạn mức số lượng Hợp đồng mở (Open Interest) tối đa cho cá nhân và tổ chức</p>
@@ -106,6 +114,29 @@ export default function LimitBasketsPage() {
         </div>
       )}
 
+      <div style={{ display: 'flex', gap: 12, alignItems: 'center', marginBottom: 16 }}>
+        <input
+          type="text"
+          placeholder="Tìm theo mã rổ..."
+          value={filterCode}
+          onChange={(e) => setFilterCode(e.target.value)}
+          style={{ width: '100%', maxWidth: 320, padding: '8px 12px', background: '#0b0e11', border: '1px solid #2b3139', color: '#eaecef', borderRadius: 6, fontSize: 13 }}
+        />
+        <button onClick={() => {
+          const rows = baskets.filter((b) => b.basket_code.toLowerCase().includes(filterCode.toLowerCase()));
+          const csv = ['Ma,Ten,TinhChat,CaNhanLot,ToChucLot,HieuLuc,HetHan,TrangThai',
+            ...rows.map((b) => [b.basket_code, b.basket_name, b.nature, b.indiv_limit, b.corp_limit, b.effective_date, b.expiry_date, b.status].join(','))].join('\n');
+          const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = 'ro-han-muc.csv';
+          a.click();
+          URL.revokeObjectURL(url);
+        }} style={{ background: '#2b3139', color: '#eaecef', border: '1px solid #2b3139', padding: '8px 16px', borderRadius: 6, cursor: 'pointer', fontSize: 13 }}>
+          Kết xuất CSV
+        </button>
+      </div>
+
       <div style={{ background: '#1e2329', borderRadius: 8, border: '1px solid #2b3139', overflow: 'hidden' }}>
         <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: 13 }}>
           <thead>
@@ -119,7 +150,7 @@ export default function LimitBasketsPage() {
             </tr>
           </thead>
           <tbody>
-            {baskets.map((b) => (
+            {baskets.filter((b) => b.basket_code.toLowerCase().includes(filterCode.toLowerCase())).map((b) => (
               <tr key={b.basket_code} style={{ borderBottom: '1px solid #2b3139' }}>
                 <td style={{ padding: 12, fontWeight: 700, color: '#fcd535' }}>{b.basket_code}</td>
                 <td style={{ padding: 12, fontWeight: 500 }}>{b.basket_name}</td>
@@ -146,6 +177,31 @@ export default function LimitBasketsPage() {
             <div style={{ marginBottom: 12 }}>
               <label style={{ display: 'block', fontSize: 12, color: '#848e9c', marginBottom: 4 }}>Tên Rổ Hạn Mức</label>
               <input type="text" value={name} onChange={(e) => setName(e.target.value)} required placeholder="Rổ Hạn Mức Chuyên Nghiệp 200 Lot" style={{ width: '100%', padding: '8px 12px', background: '#0b0e11', border: '1px solid #2b3139', color: '#eaecef', borderRadius: 4 }} />
+            </div>
+            <div style={{ marginBottom: 12 }}>
+              <label style={{ display: 'block', fontSize: 12, color: '#848e9c', marginBottom: 4 }}>Tính chất rổ *</label>
+              <select value={nature} onChange={(e) => setNature(e.target.value)} style={{ width: '100%', padding: '8px 12px', background: '#0b0e11', border: '1px solid #2b3139', color: '#eaecef', borderRadius: 4 }}>
+                <option value="SYSTEM">Hệ thống (SYSTEM)</option>
+                <option value="COMPLIANCE">Tuân thủ (COMPLIANCE)</option>
+                <option value="NORMAL">Sản phẩm (NORMAL)</option>
+              </select>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 12 }}>
+              <div>
+                <label style={{ display: 'block', fontSize: 12, color: '#848e9c', marginBottom: 4 }}>Ngày hiệu lực *</label>
+                <input type="date" value={effDate} onChange={(e) => setEffDate(e.target.value)} required style={{ width: '100%', padding: '8px 12px', background: '#0b0e11', border: '1px solid #2b3139', color: '#eaecef', borderRadius: 4 }} />
+              </div>
+              <div>
+                <label style={{ display: 'block', fontSize: 12, color: '#848e9c', marginBottom: 4 }}>Ngày hết hạn *</label>
+                <input type="date" value={expDate} onChange={(e) => setExpDate(e.target.value)} required style={{ width: '100%', padding: '8px 12px', background: '#0b0e11', border: '1px solid #2b3139', color: '#eaecef', borderRadius: 4 }} />
+              </div>
+            </div>
+            <div style={{ marginBottom: 12 }}>
+              <label style={{ display: 'block', fontSize: 12, color: '#848e9c', marginBottom: 4 }}>Trạng thái *</label>
+              <select value={basketStatus} onChange={(e) => setBasketStatus(e.target.value)} style={{ width: '100%', padding: '8px 12px', background: '#0b0e11', border: '1px solid #2b3139', color: '#eaecef', borderRadius: 4 }}>
+                <option value="ACTIVE">Hoạt động</option>
+                <option value="EXPIRED">Hết hiệu lực</option>
+              </select>
             </div>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 16 }}>
               <div>

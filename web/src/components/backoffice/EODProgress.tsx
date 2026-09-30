@@ -16,6 +16,7 @@ interface EODProgressProps {
   isRunning: boolean;
   onStartEOD: () => void;
   onStopEOD?: () => void;
+  onRunStep?: (idx: number) => void;
 }
 
 export const EODProgress: React.FC<EODProgressProps> = ({
@@ -24,6 +25,7 @@ export const EODProgress: React.FC<EODProgressProps> = ({
   isRunning,
   onStartEOD,
   onStopEOD,
+  onRunStep,
 }) => {
   const completedCount = steps.filter((s) => s.status === 'COMPLETED').length;
   const progressPercent = Math.round((completedCount / steps.length) * 100);
@@ -126,12 +128,29 @@ export const EODProgress: React.FC<EODProgressProps> = ({
                 <span style={{ fontWeight: isCurrent ? 600 : 400 }}>{step.stepName}</span>
               </div>
 
-              <div style={{ display: 'flex', gap: 16, fontSize: 12, color: 'var(--text-secondary, #848e9c)' }}>
+              <div style={{ display: 'flex', gap: 16, fontSize: 12, color: 'var(--text-secondary, #848e9c)', alignItems: 'center' }}>
                 <span>Bản ghi: <b>{step.recordsProcessed.toLocaleString()}</b></span>
                 <span style={{
                   fontWeight: 600,
                   color: step.status === 'COMPLETED' ? '#0ecb81' : step.status === 'FAILED' ? '#f6465d' : 'var(--text-secondary, #848e9c)',
                 }}>{step.status}</span>
+                {onRunStep && step.status !== 'COMPLETED' && (
+                  <button
+                    onClick={() => onRunStep(idx)}
+                    disabled={isRunning}
+                    style={{
+                      padding: '4px 12px', fontSize: 11, fontWeight: 600,
+                      borderRadius: 'var(--radius-sm, 4px)',
+                      border: '1px solid var(--primary, #fcd535)',
+                      background: isRunning ? 'transparent' : 'rgba(252,213,53,0.1)',
+                      color: 'var(--primary, #fcd535)',
+                      cursor: isRunning ? 'not-allowed' : 'pointer',
+                      opacity: isRunning ? 0.5 : 1,
+                    }}
+                  >
+                    Thực hiện
+                  </button>
+                )}
               </div>
             </div>
           );

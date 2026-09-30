@@ -13,6 +13,7 @@ interface AccountType {
   maint_margin_pct: number;
   call_margin_pct: number;
   force_close_pct: number;
+  use_for: string;
   status: string;
 }
 
@@ -27,6 +28,7 @@ const INITIAL_TYPES: AccountType[] = [
     maint_margin_pct: 80.0,
     call_margin_pct: 70.0,
     force_close_pct: 50.0,
+    use_for: 'STANDARD',
     status: 'ACTIVE',
   },
   {
@@ -39,6 +41,7 @@ const INITIAL_TYPES: AccountType[] = [
     maint_margin_pct: 85.0,
     call_margin_pct: 75.0,
     force_close_pct: 60.0,
+    use_for: 'STANDARD',
     status: 'ACTIVE',
   },
 ];
@@ -49,11 +52,15 @@ export default function AccountTypesPage() {
   const [showAddModal, setShowAddModal] = useState(false);
   const [code, setCode] = useState('');
   const [name, setName] = useState('');
-  const [category, setCategory] = useState('MARGIN_M');
-  const [nature, setNature] = useState('NORMAL_N');
   const [maintPct, setMaintPct] = useState(80);
   const [callPct, setCallPct] = useState(70);
   const [forcePct, setForcePct] = useState(50);
+  const [acctKind, setAcctKind] = useState('M');
+  const [acctNature, setAcctNature] = useState('C');
+  const [marginBasket, setMarginBasket] = useState('MB_STANDARD');
+  const [limitBasket, setLimitBasket] = useState('PL_STANDARD');
+  const [useFor, setUseFor] = useState('STANDARD');
+  const [acctStatus, setAcctStatus] = useState('ACTIVE');
   const [message, setMessage] = useState('');
   const [pendingTx, setPendingTx] = useState<{ id: string; type: AccountType; makerId: string } | null>(null);
 
@@ -69,18 +76,26 @@ export default function AccountTypesPage() {
       setMessage('❌ Lỗi quy tắc: Tỷ lệ Call Margin phải > Force Close!');
       return;
     }
+    // HDSD: 3 tỷ lệ là số nguyên dương >= 0, <= 100%
+    for (const [label, v] of [['Duy trì', maintPct], ['Call', callPct], ['Force Close', forcePct]] as const) {
+      if (!Number.isFinite(v) || v < 0 || v > 100) {
+        setMessage(`❌ Lỗi quy tắc: Tỷ lệ ${label} phải trong khoảng 0–100%!`);
+        return;
+      }
+    }
 
     const newT: AccountType = {
       account_type_code: code,
       account_type_name: name,
-      category,
-      nature,
-      margin_basket: 'MB_STANDARD',
-      limit_basket: 'PL_STANDARD',
+      category: acctKind === 'M' ? 'MARGIN_M' : 'TRADING_T',
+      nature: acctNature,
+      margin_basket: marginBasket,
+      limit_basket: limitBasket,
       maint_margin_pct: maintPct,
       call_margin_pct: callPct,
       force_close_pct: forcePct,
-      status: 'ACTIVE',
+      use_for: useFor,
+      status: acctStatus,
     };
     setPendingTx({
       id: `GD-9999-ACCTYPE-${Date.now().toString().slice(-4)}`,
@@ -111,7 +126,7 @@ export default function AccountTypesPage() {
           <div className="bo-crumb">
             <span>Tham số hệ thống</span>
             <span>/</span>
-            <span className="bo-sub-sm">Loại Hình Tài Khoản (2.2.12)</span>
+            <span className="bo-sub-sm">Quản Lý Loại Hình Tài Khoản</span>
           </div>
           <h1 style={{ fontSize: 20, fontWeight: 700, color: 'var(--text-on-dark, #ffffff)', margin: 0 }}>📋 HDSD 2.2.12 - Khai Báo Loại Hình Tài Khoản</h1>
           <p style={{ fontSize: 13, color: '#848e9c', margin: '4px 0 0' }}>Cấu hình danh mục loại hình tài khoản giao dịch, ngưỡng tỷ lệ Ký quỹ duy trì & Cưỡng chế</p>
@@ -194,6 +209,51 @@ export default function AccountTypesPage() {
             <div style={{ marginBottom: 12 }}>
               <label style={{ display: 'block', fontSize: 12, color: '#848e9c', marginBottom: 4 }}>Tên Loại Hình TK</label>
               <input type="text" value={name} onChange={(e) => setName(e.target.value)} required placeholder="Tài Khoản Ký Quỹ VIP Pro" style={{ width: '100%', padding: '8px 12px', background: '#0b0e11', border: '1px solid #2b3139', color: '#eaecef', borderRadius: 4 }} />
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 12 }}>
+              <div>
+                <label style={{ display: 'block', fontSize: 12, color: '#848e9c', marginBottom: 4 }}>Loại tài khoản *</label>
+                <select value={acctKind} onChange={(e) => setAcctKind(e.target.value)} style={{ width: '100%', padding: '8px 12px', background: '#0b0e11', border: '1px solid #2b3139', color: '#eaecef', borderRadius: 4 }}>
+                  <option value="M">Ký quỹ (M)</option>
+                  <option value="T">Giao dịch (T)</option>
+                </select>
+              </div>
+              <div>
+                <label style={{ display: 'block', fontSize: 12, color: '#848e9c', marginBottom: 4 }}>Tính chất *</label>
+                <select value={acctNature} onChange={(e) => setAcctNature(e.target.value)} style={{ width: '100%', padding: '8px 12px', background: '#0b0e11', border: '1px solid #2b3139', color: '#eaecef', borderRadius: 4 }}>
+                  <option value="C">Tuân thủ (C)</option>
+                  <option value="S">Hệ thống (S)</option>
+                  <option value="N">Sản phẩm (N)</option>
+                </select>
+              </div>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 12 }}>
+              <div>
+                <label style={{ display: 'block', fontSize: 12, color: '#848e9c', marginBottom: 4 }}>Rổ Hệ số ký quỹ</label>
+                <input type="text" value={marginBasket} onChange={(e) => setMarginBasket(e.target.value)} placeholder="MB_STANDARD" style={{ width: '100%', padding: '8px 12px', background: '#0b0e11', border: '1px solid #2b3139', color: '#eaecef', borderRadius: 4 }} />
+              </div>
+              <div>
+                <label style={{ display: 'block', fontSize: 12, color: '#848e9c', marginBottom: 4 }}>Rổ Hạn mức</label>
+                <input type="text" value={limitBasket} onChange={(e) => setLimitBasket(e.target.value)} placeholder="PL_STANDARD" style={{ width: '100%', padding: '8px 12px', background: '#0b0e11', border: '1px solid #2b3139', color: '#eaecef', borderRadius: 4 }} />
+              </div>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 12 }}>
+              <div>
+                <label style={{ display: 'block', fontSize: 12, color: '#848e9c', marginBottom: 4 }}>Sử dụng cho loại TK *</label>
+                <select value={useFor} onChange={(e) => setUseFor(e.target.value)} style={{ width: '100%', padding: '8px 12px', background: '#0b0e11', border: '1px solid #2b3139', color: '#eaecef', borderRadius: 4 }}>
+                  <option value="STANDARD">Sàn tiêu chuẩn (CBOT, CME..)</option>
+                  <option value="LME">LME</option>
+                  <option value="SPREAD">Spread</option>
+                  <option value="NANO">Nano-sized</option>
+                </select>
+              </div>
+              <div>
+                <label style={{ display: 'block', fontSize: 12, color: '#848e9c', marginBottom: 4 }}>Trạng thái *</label>
+                <select value={acctStatus} onChange={(e) => setAcctStatus(e.target.value)} style={{ width: '100%', padding: '8px 12px', background: '#0b0e11', border: '1px solid #2b3139', color: '#eaecef', borderRadius: 4 }}>
+                  <option value="ACTIVE">Hoạt động</option>
+                  <option value="INACTIVE">Không hoạt động</option>
+                </select>
+              </div>
             </div>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 10, marginBottom: 16 }}>
               <div>
