@@ -2,9 +2,9 @@
 
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { subscribeNav } from '@/lib/navSync';
-import { Sun, Moon } from 'lucide-react';
+import { Sun, Moon, LogOut } from 'lucide-react';
 import { BackofficeProvider, useBackoffice } from './context';
 import { applyTheme, getStoredTheme, type AppTheme } from '@/lib/theme';
 
@@ -158,8 +158,6 @@ function isActiveKey(navKey: string, href: string): boolean {
   return isActiveLink(path, params, href);
 }
 
-const ROLES = ['ROLE_MAKER', 'ROLE_CHECKER', 'ROLE_ADMIN'] as const;
-
 const ROLE_LABELS: Record<string, string> = {
   ROLE_MAKER: 'Maker (GDV)',
   ROLE_CHECKER: 'Checker (KSV)',
@@ -225,8 +223,28 @@ function ChildLinks({ hrefs }: { hrefs: string[] }) {
 
 function BackofficeShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const { currentRole, setCurrentRole, currentUserId, currentUserName } = useBackoffice();
+  const router = useRouter();
+  const { currentRole, currentUserId, currentUserName, isAuthenticated, logout } = useBackoffice();
   const [theme, setTheme] = useState<AppTheme>('dark');
+
+  // 09-19: guard đăng nhập. Chưa auth mà vào trang con ⇒ về login; đã auth
+  // mà ở login ⇒ về dashboard. Trang login render trần (không sidebar) để
+  // không flash nội dung vận hành trước redirect.
+  const isLoginPage = pathname === '/backoffice/login';
+  useEffect(() => {
+    if (!isAuthenticated && !isLoginPage) {
+      router.replace('/backoffice/login');
+    } else if (isAuthenticated && isLoginPage) {
+      router.replace('/backoffice');
+    }
+  }, [isAuthenticated, isLoginPage, router]);
+
+  if (isLoginPage) {
+    return <>{children}</>;
+  }
+  if (!isAuthenticated) {
+    return null;
+  }
 
   // Đồng bộ với theme đã persisted sau mount (SSR luôn dark → tránh lệch hydration).
   useEffect(() => {
@@ -332,31 +350,27 @@ function BackofficeShell({ children }: { children: React.ReactNode }) {
           })}
         </nav>
 
-        {/* Role Switcher */}
-        <div style={{ padding: '12px 16px', borderTop: '1px solid var(--hairline-on-dark, #2b3139)' }}>
-          <div style={{
-            fontSize: 10, fontWeight: 600, letterSpacing: '0.5px',
-            color: 'var(--text-tertiary, #5e6673)', marginBottom: 8, textTransform: 'uppercase',
-          }}>Role Switcher (Demo)</div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-            {ROLES.map((role) => (
-              <button key={role} onClick={() => setCurrentRole(role)} style={{
-                padding: '6px 10px', fontSize: 12, fontWeight: 500,
-                border: currentRole === role ? '1px solid var(--primary, #fcd535)' : '1px solid var(--hairline-on-dark, #2b3139)',
-                borderRadius: 'var(--radius-sm, 4px)',
-                background: currentRole === role ? 'rgba(252,213,53,0.1)' : 'transparent',
-                color: currentRole === role ? 'var(--primary, #fcd535)' : 'var(--text-secondary, #848e9c)',
-                cursor: 'pointer', textAlign: 'left', transition: 'all 0.15s ease',
-              }}>{ROLE_LABELS[role]}</button>
-            ))}
-          </div>
-        </div>
-
+        {/* Session thật (09-19): identity từ login, nút đăng xuất.
+            Role Switcher demo đã gỡ — role lấy từ phiên đăng nhập. */}
         <div style={{ padding: '12px 16px', borderTop: '1px solid var(--hairline-on-dark, #2b3139)', fontSize: 12 }}>
           <div style={{ color: 'var(--text-primary, #eaecef)', fontWeight: 500 }}>{currentUserName}</div>
           <div style={{ color: 'var(--text-tertiary, #5e6673)', fontSize: 11, marginTop: 2 }}>
             {ROLE_LABELS[currentRole]} | {currentUserId}
           </div>
+          <button
+            type="button"
+            onClick={() => { logout(); router.replace('/backoffice/login'); }}
+            style={{
+              display: 'flex', alignItems: 'center', gap: 6,
+              marginTop: 8, padding: '6px 10px', fontSize: 12, fontWeight: 500,
+              border: '1px solid var(--hairline-on-dark, #2b3139)',
+              borderRadius: 'var(--radius-sm, 4px)',
+              background: 'transparent',
+              color: 'var(--text-secondary, #848e9c)', cursor: 'pointer', width: '100%',
+            }}
+          >
+            <LogOut size={14} /> Đăng xuất
+          </button>
         </div>
       </aside>
 

@@ -35,6 +35,11 @@ const nextConfig = {
         source: '/api/v1/backoffice/permission-groups/:path*',
         destination: `${apiOrigin}/api/v1/backoffice/permission-groups/:path*`,
       },
+      // 09-18: cùng lý do CORS — proxy auth login sang máy Go.
+      {
+        source: '/api/v1/backoffice/auth/:path*',
+        destination: `${apiOrigin}/api/v1/backoffice/auth/:path*`,
+      },
     ];
   },
 };

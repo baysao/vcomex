@@ -8,6 +8,8 @@
  * kỷ luật: KHÔNG `Number()`/`parseFloat()` lên field nào của API.
  */
 
+import { getStoredToken } from './authApi';
+
 export const USERS_API = '/api/v1/backoffice/users';
 export const GROUPS_API = '/api/v1/backoffice/permission-groups';
 
@@ -51,6 +53,10 @@ export async function usersFetch<T>(
 ): Promise<{ data: T; meta?: ApiMeta }> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   if (init?.userId) headers['X-User-ID'] = init.userId;
+  // 09-19: gửi Bearer token của phiên Backoffice (nếu có) cho middleware
+  // 09-18 xác minh. Giữ X-User-ID như cũ để tương thích.
+  const token = getStoredToken();
+  if (token) headers['Authorization'] = `Bearer ${token}`;
 
   let response: Response;
   try {

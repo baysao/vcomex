@@ -13,6 +13,8 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -481,6 +483,9 @@ func main() {
 	}
 	userHandler := deliveryhttp.NewUserHandler(permService)
 	groupsHandler := deliveryhttp.NewGroupsHandler(permService)
+	// Auth (09-18): login PUBLIC, các route users/groups qua middleware bên dưới.
+	authIssuer := mustAuthIssuer()
+	authHandler := deliveryhttp.NewAuthHandler(permService, authIssuer, 8*time.Hour)
 
 	// WS Gateway
 	throttle := ws.NewReconnectThrottle()
@@ -498,6 +503,8 @@ func main() {
 	userHandler.Register(mux)
 	// Groups (09-15) cùng prefix permission-groups, cùng envelope.
 	groupsHandler.Register(mux)
+	// Auth (09-18) login PUBLIC — middleware loại trừ prefix /auth/.
+	authHandler.Register(mux)
 
 	// Health endpoints (Phase 17 / EPC-14, 17-01) cho K8s probes của 17-03.
 	// Đi qua cùng middleware như mọi route — không bypass.
@@ -527,7 +534,7 @@ func main() {
 	log.Printf("FRD-03: %d subs seeded; order spam guard 50/5s -> 429 + Risk alert (15m ban)", len(subs))
 	log.Printf("Loan: POST/GET %s/api/v1/backoffice/loans[/{id}[/approve|/reject|/disburse|/repay|/settle-early]] | GET .../loans/risk/{exposure|portfolio}", addr)
 
-	srv := &http.Server{Addr: addr, Handler: appsec.SecurityHeadersMiddleware(mux)}
+	srv := &http.Server{Addr: addr, Handler: appsec.SecurityHeadersMiddleware(requireBackofficeAuth(authIssuer, mux))}
 
 	// Graceful shutdown (Phase 17 / EPC-14, 17-01) cho chiến lược
 	// zero-downtime: ngừng nhận mới, chờ in-flight xong (tối đa 20s).
@@ -546,6 +553,57 @@ func main() {
 		log.Fatalf("server error: %v", err)
 	}
 	log.Printf("server stopped cleanly")
+}
+
+// mustAuthIssuer dựng token issuer từ BACKOFFICE_AUTH_SECRET. Env unset thì
+// sinh secret ngẫu nhiên theo tiến trình (phiên chết khi restart) để không
+// phá vỡ dev flow/load-test — production PHẢI đặt env. Không bao giờ log secret.
+func mustAuthIssuer() *security.TokenIssuer {
+	if secret := strings.TrimSpace(os.Getenv("BACKOFFICE_AUTH_SECRET")); secret != "" {
+		issuer, err := security.NewTokenIssuer(secret)
+		if err != nil {
+			log.Fatalf("auth: invalid BACKOFFICE_AUTH_SECRET: %v", err)
+		}
+		return issuer
+	}
+	raw := make([]byte, 32)
+	if _, err := rand.Read(raw); err != nil {
+		log.Fatalf("auth: cannot generate ephemeral secret: %v", err)
+	}
+	log.Printf("auth: BACKOFFICE_AUTH_SECRET unset — using ephemeral random secret (sessions die on restart, dev-only)")
+	issuer, err := security.NewTokenIssuer(base64.RawURLEncoding.EncodeToString(raw))
+	if err != nil {
+		log.Fatalf("auth: cannot init token issuer: %v", err)
+	}
+	return issuer
+}
+
+// requireBackofficeAuth xác minh Bearer token cho route Backoffice nhạy cảm.
+// Route public (/auth/login, /health/*, và mọi route ngoài backoffice) đi thẳng.
+// Identity đã verify được đưa vào context để actorFrom ưu tiên dùng — header
+// X-User-ID thô không còn đáng tin trên route được bảo vệ.
+func requireBackofficeAuth(issuer *security.TokenIssuer, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path := r.URL.Path
+		protected := strings.HasPrefix(path, "/api/v1/backoffice/users") ||
+			strings.HasPrefix(path, "/api/v1/backoffice/permission-groups")
+		if !protected {
+			next.ServeHTTP(w, r)
+			return
+		}
+		token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if !ok || strings.TrimSpace(token) == "" {
+			deliveryhttp.WriteError(w, http.StatusUnauthorized, deliveryhttp.ErrCodeAuthInvalidCredentials, "missing or malformed authorization header")
+			return
+		}
+		userID, role, err := issuer.Verify(strings.TrimSpace(token))
+		if err != nil {
+			deliveryhttp.WriteError(w, http.StatusUnauthorized, deliveryhttp.ErrCodeAuthInvalidCredentials, "invalid or expired token")
+			return
+		}
+		actor := security.Actor{UserID: userID, Role: role}
+		next.ServeHTTP(w, r.WithContext(security.WithActor(r.Context(), actor)))
+	})
 }
 
 func envOr(key, def string) string {

@@ -6,10 +6,11 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
-// PasswordHasher tạo hash lưu DB. Tách interface để test có thể chích hasher
-// giả mà không đụng bcrypt thật.
+// PasswordHasher tạo và kiểm tra hash lưu DB. Tách interface để test có thể
+// chích hasher giả mà không đụng bcrypt thật.
 type PasswordHasher interface {
 	HashPassword(ctx context.Context, password string) (string, error)
+	VerifyPassword(ctx context.Context, hash, password string) (bool, error)
 }
 
 // BcryptPasswordHasher là triển khai mặc định cho DB thật.
@@ -32,6 +33,18 @@ func (h BcryptPasswordHasher) HashPassword(_ context.Context, password string) (
 		return "", err
 	}
 	return string(hash), nil
+}
+
+// VerifyPassword so sánh password với bcrypt hash. Hash hỏng/không phải
+// bcrypt ⇒ false + error để caller phân biệt lỗi hệ thống với sai password.
+func (h BcryptPasswordHasher) VerifyPassword(_ context.Context, hash, password string) (bool, error) {
+	if err := bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)); err != nil {
+		if err == bcrypt.ErrMismatchedHashAndPassword {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
 }
 
 // PermissionServiceOption cho phép chích hasher mà không đổi chữ ký gọi cũ.
