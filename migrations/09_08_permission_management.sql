@@ -1,5 +1,5 @@
 -- Migration 09_08: Permission Management per HDSD Section 2.9
--- Tables for Functional Groups, Careby Groups, Users, Group Permissions & Overrides
+-- Tables for Functional Groups, Careby Groups, Backoffice Users, Group Permissions & Overrides
 
 -- 1. Functional Groups Table (Nhóm quyền chức năng)
 CREATE TABLE IF NOT EXISTS functional_groups (
@@ -50,8 +50,10 @@ CREATE TABLE IF NOT EXISTS careby_groups (
 CREATE INDEX IF NOT EXISTS idx_careby_groups_code ON careby_groups(group_code);
 CREATE INDEX IF NOT EXISTS idx_careby_groups_status ON careby_groups(status);
 
--- 4. Users Table (Người sử dụng)
-CREATE TABLE IF NOT EXISTS users (
+-- 4. Backoffice Users Table (Người sử dụng). Tên bảng PHẢI là
+-- backoffice_users vì 000001 đã có bảng users (user_id BIGINT) cho tài khoản
+-- đăng nhập hệ thống — hai aggregate khác nhau, không được trùng tên.
+CREATE TABLE IF NOT EXISTS backoffice_users (
     id VARCHAR(64) PRIMARY KEY,
     username VARCHAR(64) NOT NULL UNIQUE,
     full_name VARCHAR(255) NOT NULL,
@@ -68,14 +70,14 @@ CREATE TABLE IF NOT EXISTS users (
     updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
-CREATE INDEX IF NOT EXISTS idx_users_username ON users(username);
-CREATE INDEX IF NOT EXISTS idx_users_role ON users(role);
-CREATE INDEX IF NOT EXISTS idx_users_status ON users(status);
+CREATE INDEX IF NOT EXISTS idx_backoffice_users_username ON backoffice_users(username);
+CREATE INDEX IF NOT EXISTS idx_backoffice_users_role ON backoffice_users(role);
+CREATE INDEX IF NOT EXISTS idx_backoffice_users_status ON backoffice_users(status);
 
 -- 5. User Functional Groups Mapping (Gán người dùng vào nhóm quyền chức năng)
 CREATE TABLE IF NOT EXISTS user_functional_groups (
     id VARCHAR(64) PRIMARY KEY,
-    user_id VARCHAR(64) NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    user_id VARCHAR(64) NOT NULL REFERENCES backoffice_users(id) ON DELETE CASCADE,
     functional_group_id VARCHAR(64) NOT NULL REFERENCES functional_groups(id) ON DELETE CASCADE,
     assigned_by VARCHAR(64) NOT NULL,
     assigned_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -88,7 +90,7 @@ CREATE INDEX IF NOT EXISTS idx_user_func_groups_group ON user_functional_groups(
 -- 6. User Careby Groups Mapping (Gán người dùng vào nhóm careby)
 CREATE TABLE IF NOT EXISTS user_careby_groups (
     id VARCHAR(64) PRIMARY KEY,
-    user_id VARCHAR(64) NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    user_id VARCHAR(64) NOT NULL REFERENCES backoffice_users(id) ON DELETE CASCADE,
     careby_group_id VARCHAR(64) NOT NULL REFERENCES careby_groups(id) ON DELETE CASCADE,
     assigned_by VARCHAR(64) NOT NULL,
     assigned_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -101,7 +103,7 @@ CREATE INDEX IF NOT EXISTS idx_user_careby_groups_group ON user_careby_groups(ca
 -- 7. User Permission Overrides Table (Ghi đè quyền cấp cá nhân)
 CREATE TABLE IF NOT EXISTS user_permissions (
     id VARCHAR(64) PRIMARY KEY,
-    user_id VARCHAR(64) NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    user_id VARCHAR(64) NOT NULL REFERENCES backoffice_users(id) ON DELETE CASCADE,
     function_code VARCHAR(64) NOT NULL,
     action VARCHAR(32) NOT NULL,
     allowed BOOLEAN NOT NULL DEFAULT TRUE,

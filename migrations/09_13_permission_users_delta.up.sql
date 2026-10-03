@@ -4,10 +4,10 @@
 -- chưa có. Cộng dồn, nullable, KHÔNG đụng schema gốc 09_08.
 -- Idempotent: chạy lại lần 2 không lỗi (IF NOT EXISTS).
 
-ALTER TABLE IF EXISTS users ADD COLUMN IF NOT EXISTS staff_code VARCHAR(32);   -- Mã cán bộ
-ALTER TABLE IF EXISTS users ADD COLUMN IF NOT EXISTS account_code VARCHAR(16); -- Mã TK (0002/000001/...)
-ALTER TABLE IF EXISTS users ADD COLUMN IF NOT EXISTS department VARCHAR(128);  -- Phòng ban
-ALTER TABLE IF EXISTS users ADD COLUMN IF NOT EXISTS cccd VARCHAR(32);         -- CCCD
+ALTER TABLE IF EXISTS backoffice_users ADD COLUMN IF NOT EXISTS staff_code VARCHAR(32);   -- Mã cán bộ
+ALTER TABLE IF EXISTS backoffice_users ADD COLUMN IF NOT EXISTS account_code VARCHAR(16); -- Mã TK (0002/000001/...)
+ALTER TABLE IF EXISTS backoffice_users ADD COLUMN IF NOT EXISTS department VARCHAR(128);  -- Phòng ban
+ALTER TABLE IF EXISTS backoffice_users ADD COLUMN IF NOT EXISTS cccd VARCHAR(32);         -- CCCD
 
-CREATE UNIQUE INDEX IF NOT EXISTS uq_users_staff_code
-    ON users(staff_code) WHERE staff_code IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_backoffice_users_staff_code
+    ON backoffice_users(staff_code) WHERE staff_code IS NOT NULL;

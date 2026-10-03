@@ -2,6 +2,8 @@ package permission
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/base64"
 	"fmt"
 	"strings"
 	"time"
@@ -81,15 +83,23 @@ func validateUserFields(role, status, email string) error {
 }
 
 type PermissionService struct {
-	repo      persistence.PermissionRepository
-	rbacGuard *security.RBACGuard
+	repo           persistence.PermissionRepository
+	rbacGuard      *security.RBACGuard
+	passwordHasher PasswordHasher
 }
 
-func NewPermissionService(repo persistence.PermissionRepository, rbacGuard *security.RBACGuard) *PermissionService {
-	return &PermissionService{
-		repo:      repo,
-		rbacGuard: rbacGuard,
+func NewPermissionService(repo persistence.PermissionRepository, rbacGuard *security.RBACGuard, opts ...PermissionServiceOption) *PermissionService {
+	svc := &PermissionService{
+		repo:           repo,
+		rbacGuard:      rbacGuard,
+		passwordHasher: NewBcryptPasswordHasher(0),
 	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(svc)
+		}
+	}
+	return svc
 }
 
 // ----------------------------------------------------
@@ -267,6 +277,18 @@ func (s *PermissionService) CreateUser(ctx context.Context, req CreateUserReques
 		return nil, err
 	}
 
+	// Request hiện không mang mật khẩu người dùng đặt. Sinh mật khẩu ngẫu nhiên
+	// rồi băm thật để cột NOT NULL không bao giờ nhận chuỗi giả. Không trả
+	// plaintext về bất kỳ response nào.
+	randomPassword := make([]byte, 24)
+	if _, err := rand.Read(randomPassword); err != nil {
+		return nil, fmt.Errorf("cannot generate initial password: %w", err)
+	}
+	passwordHash, err := s.passwordHasher.HashPassword(ctx, base64.RawURLEncoding.EncodeToString(randomPassword))
+	if err != nil {
+		return nil, fmt.Errorf("cannot hash initial password: %w", err)
+	}
+
 	user := &entity.BackofficeUser{
 		ID:           fmt.Sprintf("usr_%d", time.Now().UnixNano()),
 		Username:     req.Username,
@@ -275,7 +297,7 @@ func (s *PermissionService) CreateUser(ctx context.Context, req CreateUserReques
 		Phone:        req.Phone,
 		Role:         role,
 		Status:       status,
-		PasswordHash: "hashed_default_pwd",
+		PasswordHash: passwordHash,
 		StaffCode:    req.StaffCode,
 		AccountCode:  req.AccountCode,
 		Department:   req.Department,

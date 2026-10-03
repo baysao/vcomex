@@ -33,12 +33,14 @@ import (
 	"fcom-trading-platform/internal/delivery/ws"
 	"fcom-trading-platform/internal/domain/entity"
 	"fcom-trading-platform/internal/infrastructure/persistence"
+	"fcom-trading-platform/internal/infrastructure/postgres"
 	"fcom-trading-platform/internal/infrastructure/security"
 	appsec "fcom-trading-platform/internal/security"
 	"fcom-trading-platform/internal/usecase/customer"
 	"fcom-trading-platform/internal/usecase/loan"
 	"fcom-trading-platform/internal/usecase/order"
 	"fcom-trading-platform/internal/usecase/permission"
+	migrationfiles "fcom-trading-platform/migrations"
 )
 
 // ---------- Dev-only adapters (khong phai production) ----------
@@ -149,6 +151,64 @@ func seedPermissionBasics(svc *permission.PermissionService) {
 		GroupCode: "GRP_CASH_OPS", GroupName: "Vận hành tiền (dev)",
 		Description: "Nhóm mẫu chờ duyệt", MakerID: "DEV-MAKER-01",
 	})
+}
+
+// seedPermissionPostgres nhập nhóm dev thẳng vào Postgres để FK của
+// user_functional_groups luôn thỏa. Nhóm tạo qua API vẫn còn in-memory theo
+// option-a nên chưa gán được cho tới plan sau.
+func seedPermissionPostgres(ctx context.Context, pgRepo *postgres.PgPermissionRepository, svc *permission.PermissionService) {
+	now := time.Now().UTC()
+	checker := "DEV-CHECKER-01"
+	active := &entity.FunctionalGroup{
+		ID:          "fg_dev_trading_ops",
+		GroupCode:   "GRP_TRADING_OPS",
+		GroupName:   "Vận hành giao dịch (dev)",
+		Description: "Nhóm mẫu cho dev-server",
+		Status:      entity.StatusActive,
+		MakerID:     "DEV-MAKER-01",
+		CheckerID:   &checker,
+		ApprovedAt:  &now,
+		CreatedAt:   now,
+		UpdatedAt:   now,
+		VersionID:   1,
+	}
+	if err := pgRepo.SeedFunctionalGroup(ctx, active); err != nil {
+		log.Fatalf("permission seed: cannot seed active group: %v", err)
+	}
+
+	existing, err := pgRepo.GetUserByUsername(ctx, "gdv_an")
+	if err != nil && !strings.Contains(err.Error(), "not found") {
+		log.Fatalf("permission seed: cannot check dev user: %v", err)
+	}
+	if err != nil {
+		created, err := svc.CreateUser(ctx, permission.CreateUserRequest{
+			Username: "gdv_an", FullName: "Nguyen Van An", Email: "an.nguyen@fcom.vn",
+			Phone: "0901234567", Role: entity.UserRoleMaker,
+			StaffCode: "NV001", AccountCode: "0002", CCCD: "45045", CreatorID: "DEV-MAKER-01",
+		})
+		if err != nil {
+			log.Fatalf("permission seed: cannot create dev user: %v", err)
+		}
+		existing = created
+	}
+	if err := pgRepo.AssignFunctionalGroupsToUser(ctx, existing.ID, []string{active.ID}, "DEV-CHECKER-01"); err != nil {
+		log.Fatalf("permission seed: cannot assign dev group: %v", err)
+	}
+
+	pending := &entity.FunctionalGroup{
+		ID:          "fg_dev_cash_ops",
+		GroupCode:   "GRP_CASH_OPS",
+		GroupName:   "Vận hành tiền (dev)",
+		Description: "Nhóm mẫu chờ duyệt",
+		Status:      entity.StatusPending,
+		MakerID:     "DEV-MAKER-01",
+		CreatedAt:   now,
+		UpdatedAt:   now,
+		VersionID:   1,
+	}
+	if err := pgRepo.SeedFunctionalGroup(ctx, pending); err != nil {
+		log.Fatalf("permission seed: cannot seed pending group: %v", err)
+	}
 }
 
 // seedLoanProduct nap cau hinh san pham vay ky quy cho moi truong DEV.
@@ -314,12 +374,38 @@ func main() {
 		loan.NewCreditRiskService(loanFacilityRepo, loanTxRepo),
 	)
 
-	// Users (Phase 9 / EPC-06, 09-13) — PermissionService có sẵn, repo in-memory
-	// dev (chưa DB thật). Seed 1 group ACTIVE + 1 admin để dev-server mở lên
-	// là có dữ liệu mẫu như INITIAL_USERS của frontend.
-	permRepo := persistence.NewInMemPermissionRepository()
+	// Users (Phase 9 / EPC-06, 09-17) — aggregate users-nhóm dùng Postgres khi
+	// DB_HOST được đặt; phần còn lại vẫn in-memory và được log rõ bên dưới.
+	permMemRepo := persistence.NewInMemPermissionRepository()
+	var permRepo persistence.PermissionRepository = permMemRepo
+	var pgUserRepo *postgres.PgPermissionRepository
+	var readinessCheck func(context.Context) error
+	if dbHost := envOr("DB_HOST", ""); dbHost != "" {
+		dbCfg := postgres.ConfigFromEnv()
+		dbPool, err := postgres.Connect(context.Background(), dbCfg)
+		if err != nil {
+			log.Fatalf("permission: cannot connect PostgreSQL at %s: %v", dbCfg.Host, err)
+		}
+		if err := postgres.Migrate(context.Background(), dbPool, migrationfiles.FS); err != nil {
+			dbPool.Close()
+			log.Fatalf("permission: PostgreSQL migration failed: %v", err)
+		}
+		defer dbPool.Close()
+		pgUserRepo = postgres.NewPgPermissionRepository(dbPool)
+		permRepo = persistence.NewCompositePermissionRepository(pgUserRepo, permMemRepo)
+		readinessCheck = dbPool.Ping
+		log.Printf("permission: PostgreSQL enabled host=%s db=%s; aggregate users-nhom persistent, con lai in-memory: functional-group lifecycle, functional_permissions, careby, user_permissions, effective-permissions, matrix", dbCfg.Host, dbCfg.Database)
+	} else {
+		log.Printf("permission: DB_HOST unset — running IN-MEMORY (data not persisted)")
+	}
 	permService := permission.NewPermissionService(permRepo, security.NewRBACGuard(nil))
-	seedPermissionBasics(permService)
+	if envOr("DB_HOST", "") == "" {
+		// Seed 1 group ACTIVE + 1 admin để dev-server mở lên là có dữ liệu mẫu
+		// như INITIAL_USERS của frontend.
+		seedPermissionBasics(permService)
+	} else if pgUserRepo != nil {
+		seedPermissionPostgres(context.Background(), pgUserRepo, permService)
+	}
 	userHandler := deliveryhttp.NewUserHandler(permService)
 	groupsHandler := deliveryhttp.NewGroupsHandler(permService)
 
@@ -346,10 +432,19 @@ func main() {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"status":"ok"}`))
 	})
-	// TODO(17-x): readiness phải kiểm tra Postgres/Redis/Kafka khi adapter hạ
-	// tầng landing. Hiện tại app còn in-memory nên readiness = serving.
-	mux.HandleFunc("GET /health/readiness", func(w http.ResponseWriter, _ *http.Request) {
+	// 09-17: readiness kiểm tra Postgres thật khi DB_HOST được đặt.
+	// Redis/Kafka vẫn chưa có adapter nên không đưa vào readiness.
+	mux.HandleFunc("GET /health/readiness", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
+		if readinessCheck != nil {
+			checkCtx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+			defer cancel()
+			if err := readinessCheck(checkCtx); err != nil {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				_, _ = w.Write([]byte(`{"status":"postgres_unavailable"}`))
+				return
+			}
+		}
 		_, _ = w.Write([]byte(`{"status":"ready"}`))
 	})
 

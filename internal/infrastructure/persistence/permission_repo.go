@@ -9,57 +9,8 @@ import (
 	"fcom-trading-platform/internal/domain/entity"
 )
 
-// PermissionRepository định nghĩa interface quản lý lưu trữ dữ liệu phân quyền
-type PermissionRepository interface {
-	// Functional Groups (Nhóm quyền chức năng)
-	CreateFunctionalGroup(ctx context.Context, group *entity.FunctionalGroup) error
-	UpdateFunctionalGroup(ctx context.Context, group *entity.FunctionalGroup) error
-	GetFunctionalGroupByID(ctx context.Context, id string) (*entity.FunctionalGroup, error)
-	GetFunctionalGroupByCode(ctx context.Context, code string) (*entity.FunctionalGroup, error)
-	ListFunctionalGroups(ctx context.Context) ([]*entity.FunctionalGroup, error)
-	ApproveFunctionalGroup(ctx context.Context, id string, checkerID string) error
-	RejectFunctionalGroup(ctx context.Context, id string, checkerID string) error
-	DeleteFunctionalGroup(ctx context.Context, id string) error
-
-	// Functional Permissions (Quyền của nhóm)
-	SetGroupPermissions(ctx context.Context, groupID string, perms []entity.FunctionalPermission) error
-	GetGroupPermissions(ctx context.Context, groupID string) ([]entity.FunctionalPermission, error)
-
-	// Careby Groups (Nhóm Careby)
-	CreateCarebyGroup(ctx context.Context, group *entity.CarebyGroup) error
-	UpdateCarebyGroup(ctx context.Context, group *entity.CarebyGroup) error
-	GetCarebyGroupByID(ctx context.Context, id string) (*entity.CarebyGroup, error)
-	GetCarebyGroupByCode(ctx context.Context, code string) (*entity.CarebyGroup, error)
-	ListCarebyGroups(ctx context.Context) ([]*entity.CarebyGroup, error)
-	DeleteCarebyGroup(ctx context.Context, id string) error
-
-	// Users (Người sử dụng)
-	CreateUser(ctx context.Context, user *entity.BackofficeUser) error
-	UpdateUser(ctx context.Context, user *entity.BackofficeUser) error
-	DeleteUser(ctx context.Context, id string) error
-	GetUserByID(ctx context.Context, id string) (*entity.BackofficeUser, error)
-	GetUserByUsername(ctx context.Context, username string) (*entity.BackofficeUser, error)
-	ListUsers(ctx context.Context) ([]*entity.BackofficeUser, error)
-
-	// User-Group Assignments
-	AssignUsersToFunctionalGroup(ctx context.Context, groupID string, userIDs []string, assignedBy string) error
-	AssignFunctionalGroupsToUser(ctx context.Context, userID string, groupIDs []string, assignedBy string) error
-	GetUserFunctionalGroups(ctx context.Context, userID string) ([]*entity.FunctionalGroup, error)
-	GetFunctionalGroupUserIDs(ctx context.Context, groupID string) ([]string, error)
-
-	AssignUsersToCarebyGroup(ctx context.Context, groupID string, userIDs []string, assignedBy string) error
-	AssignCarebyGroupsToUser(ctx context.Context, userID string, groupIDs []string, assignedBy string) error
-	GetUserCarebyGroups(ctx context.Context, userID string) ([]*entity.CarebyGroup, error)
-	GetCarebyGroupUserIDs(ctx context.Context, groupID string) ([]string, error)
-
-	// Permission Overrides
-	SetUserPermissionOverrides(ctx context.Context, userID string, overrides []entity.UserPermissionOverride) error
-	GetUserPermissionOverrides(ctx context.Context, userID string) ([]entity.UserPermissionOverride, error)
-
-	// Effective Permissions & Matrix
-	GetEffectivePermissions(ctx context.Context, userID string) (map[string]map[string]entity.EffectivePermission, error)
-	GetPermissionMatrix(ctx context.Context, groupID string, userID string) (*entity.PermissionMatrix, error)
-}
+// Hợp đồng PermissionRepository đã chuyển sang permission_ports.go dưới dạng tổng
+// các interface hẹp, để composite Postgres + in-memory cùng thỏa với service cũ.
 
 // InMemPermissionRepository triển khai PermissionRepository lưu trữ trong bộ nhớ cho testing & production
 type InMemPermissionRepository struct {
