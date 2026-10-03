@@ -211,6 +211,70 @@ func seedPermissionPostgres(ctx context.Context, pgRepo *postgres.PgPermissionRe
 	}
 }
 
+// adminSeedConfig giữ thông tin seed admin đọc từ env (09-17-FIX).
+type adminSeedConfig struct {
+	Username string
+	Password string
+	FullName string
+}
+
+// adminSeedConfigFromEnv đọc BACKOFFICE_ADMIN_* từ env.
+// dbMode=false (in-memory, DB_HOST unset) ⇒ skip=true, không lỗi để giữ nguyên
+// dev flow cũ. Không bao giờ trả password về log — caller chỉ log tên biến.
+func adminSeedConfigFromEnv(dbMode bool) (cfg adminSeedConfig, skip bool, err error) {
+	if !dbMode {
+		return adminSeedConfig{}, true, nil
+	}
+	username := strings.TrimSpace(os.Getenv("BACKOFFICE_ADMIN_USERNAME"))
+	password := os.Getenv("BACKOFFICE_ADMIN_PASSWORD")
+	fullName := strings.TrimSpace(os.Getenv("BACKOFFICE_ADMIN_FULL_NAME"))
+	var missing []string
+	if username == "" {
+		missing = append(missing, "BACKOFFICE_ADMIN_USERNAME")
+	}
+	if strings.TrimSpace(password) == "" {
+		missing = append(missing, "BACKOFFICE_ADMIN_PASSWORD")
+	}
+	if len(missing) > 0 {
+		return adminSeedConfig{}, false, fmt.Errorf("missing required admin seed env: %s", strings.Join(missing, ", "))
+	}
+	if len([]rune(password)) < 8 {
+		return adminSeedConfig{}, false, fmt.Errorf("BACKOFFICE_ADMIN_PASSWORD must be at least 8 characters")
+	}
+	if fullName == "" {
+		fullName = username
+	}
+	return adminSeedConfig{Username: username, Password: password, FullName: fullName}, false, nil
+}
+
+// seedPermissionAdmin tạo admin bootstrap nếu chưa có; đã có thì bỏ qua và
+// KHÔNG đụng password (tránh reset mật khẩu đã đổi qua API mỗi lần reboot).
+func seedPermissionAdmin(ctx context.Context, pgRepo *postgres.PgPermissionRepository, svc *permission.PermissionService, cfg adminSeedConfig) {
+	if _, err := pgRepo.GetUserByUsername(ctx, cfg.Username); err == nil {
+		log.Printf("permission seed: admin %q already exists — skipping (password untouched)", cfg.Username)
+		return
+	} else if !strings.Contains(err.Error(), "not found") {
+		log.Fatalf("permission seed: cannot check admin user: %v", err)
+	}
+	created, err := svc.CreateUser(ctx, permission.CreateUserRequest{
+		Username: cfg.Username, FullName: cfg.FullName,
+		Email: cfg.Username + "@fcom.local", Role: entity.UserRoleAdmin,
+		Status: entity.StatusActive, CreatorID: "BOOTSTRAP",
+	})
+	if err != nil {
+		log.Fatalf("permission seed: cannot create admin user: %v", err)
+	}
+	hash, err := permission.NewBcryptPasswordHasher(0).HashPassword(ctx, cfg.Password)
+	if err != nil {
+		log.Fatalf("permission seed: cannot hash admin password: %v", err)
+	}
+	created.PasswordHash = hash
+	if err := pgRepo.UpdateUser(ctx, created); err != nil {
+		log.Fatalf("permission seed: cannot store admin password hash: %v", err)
+	}
+	log.Printf("permission seed: admin %q created", cfg.Username)
+}
+
 // seedLoanProduct nap cau hinh san pham vay ky quy cho moi truong DEV.
 //
 // Day KHONG phai du lieu san xuat: mau so san pham, lai suat va ky han la thong
@@ -404,7 +468,16 @@ func main() {
 		// như INITIAL_USERS của frontend.
 		seedPermissionBasics(permService)
 	} else if pgUserRepo != nil {
+		// 09-17-FIX: kiểm tra env admin TRƯỚC khi seed bất kỳ gì để thiếu
+		// env thì fail fast sạch, không để lại DB seed nửa vời.
+		adminCfg, skipAdmin, err := adminSeedConfigFromEnv(true)
+		if err != nil {
+			log.Fatalf("permission seed: %v", err)
+		}
 		seedPermissionPostgres(context.Background(), pgUserRepo, permService)
+		if !skipAdmin {
+			seedPermissionAdmin(context.Background(), pgUserRepo, permService, adminCfg)
+		}
 	}
 	userHandler := deliveryhttp.NewUserHandler(permService)
 	groupsHandler := deliveryhttp.NewGroupsHandler(permService)
