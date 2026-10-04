@@ -77,21 +77,21 @@ type CreateCustomerRequest struct {
 }
 
 type CustomerDetailResponse struct {
-	Customer     *entity.Customer               `json:"customer"`
-	Documents    []*entity.KYCDocument          `json:"documents"`
-	BankAccounts []*entity.CustomerBankAccount  `json:"bank_accounts"`
-	AuthPersons  []*entity.AuthorizedPerson     `json:"auth_persons"`
-	Services     []*entity.OnlineService        `json:"services"`
+	Customer     *entity.Customer                `json:"customer"`
+	Documents    []*entity.KYCDocument           `json:"documents"`
+	BankAccounts []*entity.CustomerBankAccount   `json:"bank_accounts"`
+	AuthPersons  []*entity.AuthorizedPerson      `json:"auth_persons"`
+	Services     []*entity.OnlineService         `json:"services"`
 	Commodities  []*entity.CommodityRegistration `json:"commodities"`
 }
 
 type CustomerService struct {
-	repo         port.CustomerRepository
-	subAccRepo   port.SubAccountRepository
-	rbacGuard    *security.RBACGuard
-	publisher    EventPublisher
-	mxvClient    MXVClient
-	idCounter    int64
+	repo       port.CustomerRepository
+	subAccRepo port.SubAccountRepository
+	rbacGuard  *security.RBACGuard
+	publisher  EventPublisher
+	mxvClient  MXVClient
+	idCounter  int64
 }
 
 func NewCustomerService(
@@ -393,4 +393,65 @@ func (s *CustomerService) GetCustomerDetail(ctx context.Context, customerID stri
 		Services:     svcs,
 		Commodities:  comms,
 	}, nil
+}
+
+// --- 09-22 APPLY additive passthroughs (boundary amended 2026-10-04) ---
+// Các method dưới đây delegate thẳng repo, không thêm quy tắc nghiệp vụ mới.
+// RBAC mirror CreateCustomer: đọc không enforce ở service (giống permission
+// service; Bearer gate đã ở middleware), ghi enforce CREATE (maker trở lên).
+
+// ListCustomers liệt kê khách hàng có lọc + phân trang.
+func (s *CustomerService) ListCustomers(ctx context.Context, filter port.CustomerFilter) ([]*entity.Customer, int, error) {
+	return s.repo.List(ctx, filter)
+}
+
+// UpdateCustomer cập nhật toàn bộ hồ sơ (PUT full-replace).
+func (s *CustomerService) UpdateCustomer(ctx context.Context, actor security.Actor, cust *entity.Customer) error {
+	if err := s.rbacGuard.Enforce(actor, security.ActionCreate, "CUSTOMER"); err != nil {
+		return err
+	}
+	if err := cust.Validate(); err != nil {
+		return err
+	}
+	return s.repo.Update(ctx, cust)
+}
+
+// AddDocument thêm giấy tờ KYC cho khách hàng.
+func (s *CustomerService) AddDocument(ctx context.Context, actor security.Actor, doc *entity.KYCDocument) error {
+	if err := s.rbacGuard.Enforce(actor, security.ActionCreate, "CUSTOMER"); err != nil {
+		return err
+	}
+	return s.repo.AddDocument(ctx, doc)
+}
+
+// AddBankAccount thêm tài khoản ngân hàng cho khách hàng.
+func (s *CustomerService) AddBankAccount(ctx context.Context, actor security.Actor, bank *entity.CustomerBankAccount) error {
+	if err := s.rbacGuard.Enforce(actor, security.ActionCreate, "CUSTOMER"); err != nil {
+		return err
+	}
+	return s.repo.AddBankAccount(ctx, bank)
+}
+
+// AddAuthorizedPerson thêm người được ủy quyền cho khách hàng.
+func (s *CustomerService) AddAuthorizedPerson(ctx context.Context, actor security.Actor, auth *entity.AuthorizedPerson) error {
+	if err := s.rbacGuard.Enforce(actor, security.ActionCreate, "CUSTOMER"); err != nil {
+		return err
+	}
+	return s.repo.AddAuthorizedPerson(ctx, auth)
+}
+
+// RegisterOnlineService đăng ký dịch vụ online cho khách hàng.
+func (s *CustomerService) RegisterOnlineService(ctx context.Context, actor security.Actor, svc *entity.OnlineService) error {
+	if err := s.rbacGuard.Enforce(actor, security.ActionCreate, "CUSTOMER"); err != nil {
+		return err
+	}
+	return s.repo.RegisterOnlineService(ctx, svc)
+}
+
+// RegisterCommodity đăng ký hàng hóa giao dịch cho khách hàng.
+func (s *CustomerService) RegisterCommodity(ctx context.Context, actor security.Actor, reg *entity.CommodityRegistration) error {
+	if err := s.rbacGuard.Enforce(actor, security.ActionCreate, "CUSTOMER"); err != nil {
+		return err
+	}
+	return s.repo.RegisterCommodity(ctx, reg)
 }

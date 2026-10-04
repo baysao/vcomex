@@ -5,7 +5,7 @@
 // co mot binary chay duoc de chay load test (k6 / Go load runner) cho:
 //   - WS Gateway  /ws            (price stream + reconnect throttle TC-WS-THR-01)
 //   - Order        POST /orders  (place_order usecase end-to-end de do latency)
-//   - Customer     POST /api/v1/backoffice/customers (handler co san, wire minh hoa)
+//   - Customer     /api/v1/backoffice/customers (09-22: CRUD + 6 route phu, envelope §1.3)
 //   - Loan         /api/v1/backoffice/loans (Phase 14 / EPC-10, 14-06: REST + envelope §1.3)
 //
 // Production wiring duoc ghi nhan cho 10-05 / UNIFY.
@@ -35,6 +35,7 @@ import (
 	deliveryhttp "fcom-trading-platform/internal/delivery/http"
 	"fcom-trading-platform/internal/delivery/ws"
 	"fcom-trading-platform/internal/domain/entity"
+	"fcom-trading-platform/internal/domain/port"
 	"fcom-trading-platform/internal/infrastructure/persistence"
 	"fcom-trading-platform/internal/infrastructure/postgres"
 	"fcom-trading-platform/internal/infrastructure/security"
@@ -389,7 +390,7 @@ func writeErr(w http.ResponseWriter, code int, msg string) {
 // ---------- main ----------
 
 func main() {
-	port := envOr("FCOM_PORT", "8080")
+	httpPort := envOr("FCOM_PORT", "8080")
 	wsMaxConns := envIntOr("WS_MAX_CONNS", 60000)
 	streamIntervalMS := envIntOr("WS_STREAM_INTERVAL_MS", 100)
 
@@ -415,16 +416,8 @@ func main() {
 		spamGuard,
 	)
 
-	// Customer handler san (wire minh hoa AC-1)
-	custRepo := inmemory.NewInMemoryCustomerRepository()
-	custService := customer.NewCustomerService(
-		custRepo,
-		subRepo,
-		security.NewRBACGuard(nil),
-		&customer.MockEventPublisher{},
-		&customer.MockMXVClient{},
-	)
-	custHandler := deliveryhttp.NewCustomerHandler(custService)
+	// Customer (09-22): construction moved below the DB block so the PG
+	// adapter can be selected when DB_HOST is set. RAM default otherwise.
 
 	// Loan (Phase 14 / EPC-10) — 3 use case dung chung mot bo repo in-memory.
 	// `cashTxRepo` tach rieng khoi `subRepo` vi so phai tach hai loai giao dich
@@ -441,7 +434,7 @@ func main() {
 		loan.NewCreditRiskService(loanFacilityRepo, loanTxRepo),
 	)
 
-	// Users (Phase 9 / EPC-06, 09-17) — aggregate users-nhóm dùng Postgres khi
+	// Users (Phase 9 / EPC-06, 09-17→09-21) — aggregate users-nhóm dùng Postgres khi
 	// DB_HOST được đặt; phần còn lại vẫn in-memory và được log rõ bên dưới.
 	permMemRepo := persistence.NewInMemPermissionRepository()
 	var permRepo persistence.PermissionRepository = permMemRepo
@@ -461,9 +454,11 @@ func main() {
 		}
 		defer dbPool.Close()
 		pgUserRepo = postgres.NewPgPermissionRepository(dbPool)
-		permRepo = persistence.NewCompositePermissionRepository(pgUserRepo, permMemRepo)
+		// 09-21: aggregate đã đủ 34/34 method trên Postgres nên bỏ composite;
+		// không còn method nào rơi về RAM khi restart.
+		permRepo = pgUserRepo
 		readinessCheck = dbPool.Ping
-		log.Printf("permission: PostgreSQL enabled host=%s db=%s; aggregate users-nhom persistent, con lai in-memory: functional-group lifecycle, functional_permissions, careby, user_permissions, effective-permissions, matrix", dbCfg.Host, dbCfg.Database)
+		log.Printf("permission: PostgreSQL enabled host=%s db=%s; aggregate users-nhom, functional-group, functional_permissions, careby, user_permissions, effective-permissions, matrix deu persistent", dbCfg.Host, dbCfg.Database)
 	} else {
 		log.Printf("permission: DB_HOST unset — running IN-MEMORY (data not persisted)")
 	}
@@ -486,6 +481,24 @@ func main() {
 	}
 	userHandler := deliveryhttp.NewUserHandler(permService)
 	groupsHandler := deliveryhttp.NewGroupsHandler(permService)
+	// Customer (09-22): PG adapter khi có DB (sống sót restart), RAM khi
+	// in-memory. MockEventPublisher/MockMXVClient giữ nguyên theo Fact 10.
+	var custRepo port.CustomerRepository = inmemory.NewInMemoryCustomerRepository()
+	if pgUserRepo != nil && dbPool != nil {
+		custRepo = postgres.NewPgCustomerRepository(dbPool)
+		custCfg := postgres.ConfigFromEnv()
+		log.Printf("customer: PostgreSQL enabled host=%s db=%s; aggregate customers + 5 bang phu persistent", custCfg.Host, custCfg.Database)
+	} else {
+		log.Printf("customer: DB_HOST unset - running IN-MEMORY (data not persisted)")
+	}
+	custService := customer.NewCustomerService(
+		custRepo,
+		subRepo,
+		security.NewRBACGuard(nil),
+		&customer.MockEventPublisher{},
+		&customer.MockMXVClient{},
+	)
+	custHandler := deliveryhttp.NewCustomerHandler(custService)
 	// Auth (09-18/09-20): login/logout PUBLIC, các route users/groups qua
 	// middleware bên dưới. Revocation store theo backend đang dùng: Postgres
 	// khi có DB (sống sót restart), RAM khi in-memory (chết theo tiến trình).
@@ -504,7 +517,8 @@ func main() {
 	mux := http.NewServeMux()
 	mux.Handle("/ws", wsGateway)
 	mux.Handle("/orders", &orderHandler{uc: orderUC})
-	mux.Handle("/api/v1/backoffice/customers", http.HandlerFunc(custHandler.CreateCustomer))
+	// Customer (09-22): CRUD + 6 route phụ, envelope §1.3, sau Bearer middleware.
+	custHandler.Register(mux)
 	// Loan dung envelope chuan cua fcom-api-endpoints-v2.md §1.3 — KHAC voi
 	// `orderHandler`/`writeErr` o tren van dung `{success, data}`.
 	loanHandler.Register(mux)
@@ -537,7 +551,7 @@ func main() {
 		_, _ = w.Write([]byte(`{"status":"ready"}`))
 	})
 
-	addr := ":" + port
+	addr := ":" + httpPort
 	log.Printf("FCOM dev/load-test server listening on %s (ws://localhost%s/ws?sub=...&symbol=ZLEK25, POST %s/orders)", addr, addr, addr)
 	log.Printf("WS: max_connections=%d stream_interval=%dms throttle=>10 reconnect/s -> 429 (TC-WS-THR-01)", wsMaxConns, streamIntervalMS)
 	log.Printf("FRD-03: %d subs seeded; order spam guard 50/5s -> 429 + Risk alert (15m ban)", len(subs))
@@ -598,8 +612,14 @@ func requireBackofficeAuth(issuer *security.TokenIssuer, revoker deliveryhttp.Re
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := r.URL.Path
+		// Prefix `/permissions` (matrix) và `/permission-groups` là hai chuỗi
+		// khác nhau — "permission-" không khớp "permissions" — nên liệt kê
+		// riêng. `careby-groups` (09-21) quản lý phân công cán bộ nên cũng phải
+		// có token, không để mở vì là route mới.
 		protected := strings.HasPrefix(path, "/api/v1/backoffice/users") ||
-			strings.HasPrefix(path, "/api/v1/backoffice/permission-groups")
+			strings.HasPrefix(path, "/api/v1/backoffice/permission-groups") ||
+			strings.HasPrefix(path, "/api/v1/backoffice/permissions") ||
+			strings.HasPrefix(path, "/api/v1/backoffice/careby-groups")
 		if !protected {
 			next.ServeHTTP(w, r)
 			return

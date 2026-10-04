@@ -1,31 +1,42 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { useMxvStore } from '../_mxvStore';
+import { getStoredSession } from '@/lib/authApi';
+import { listCustomers, UsersApiError, type Customer } from '@/lib/customersApi';
 
-// Mock độc lập ĐÃ XÓA (09-10-FIX UAT-001): bảng dưới đọc TRỰC TIẾP từ store
-// dùng chung nên số liệu luôn khớp 2 màn kia theo thời gian thực.
-
-const tdStyle: React.CSSProperties = { padding: '12px 16px' };
-
-function mxvPill(s: string) {
-  if (s === 'DA_GUI') return <span className="bo-pill is-warn">Đã gửi MXV</span>;
-  if (s === 'HOAT_DONG') return <span className="bo-pill is-ok">Hoạt động</span>;
-  if (s === 'TU_CHOI') return <span className="bo-pill is-err">Từ chối</span>;
-  return <span className="bo-pill is-muted">Chưa gửi</span>;
+function errText(err: unknown): string {
+  if (err instanceof UsersApiError) return err.traceId ? `${err.message} (trace ${err.traceId})` : err.message;
+  return err instanceof Error ? err.message : 'Lỗi không xác định';
 }
 
-export default function MxvSummaryPage() {
-  // Số đếm suy ra TRỰC TIẾP từ store dùng chung — khớp 2 màn kia theo thời gian thực.
-  const { accounts } = useMxvStore();
+const STATUSES = ['PENDING_KYC', 'PENDING', 'ACTIVE', 'REJECTED', 'CLOSED'] as const;
 
-  const SUMMARY = [
-    { status: 'CHƯA_GỬI', label: 'Chờ gửi MXV', count: accounts.filter((a) => a.mxv_status === 'CHUA_GUI').length },
-    { status: 'DA_GUI', label: 'Đã gửi chờ duyệt', count: accounts.filter((a) => a.mxv_status === 'DA_GUI').length },
-    { status: 'HOAT_DONG', label: 'MXV Hoạt động', count: accounts.filter((a) => a.mxv_status === 'HOAT_DONG').length },
-    { status: 'TU_CHOI', label: 'Bị từ chối', count: accounts.filter((a) => a.mxv_status === 'TU_CHOI').length },
-  ] as const;
+export default function MxvSummaryPage() {
+  const [customers, setCustomers] = useState<Customer[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = async () => {
+    setLoading(true);
+    try {
+      const session = getStoredSession();
+      const res = await listCustomers({ limit: 500, offset: 0 }, session?.user.id);
+      setCustomers(res.customers);
+      setError(null);
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void load();
+  }, []);
+
+  const countBy = (s: string) => customers.filter((c) => c.status === s).length;
+
   return (
     <div className="bo-page">
       <div className="bo-header-row bordered">
@@ -35,47 +46,58 @@ export default function MxvSummaryPage() {
             <span>/</span>
             <span className="cur">Tổng hợp</span>
           </div>
-          <h1 className="bo-h1">Tổng Hợp Tài Khoản MXV (HDSD 2.3.5)</h1>
-          <p className="bo-sub-sm">Số đếm tài khoản theo trạng thái mở TKGD trên MXV.</p>
+          <h1 className="bo-h1">Tổng Hợp Khách Hàng Theo Trạng Thái (HDSD 2.3.5)</h1>
+          <p className="bo-sub-sm">Số đếm hồ sơ theo trạng thái duyệt, đọc trực tiếp từ API.</p>
         </div>
-        <Link href="/backoffice/customers/mxv-submit" className="bo-btn is-primary">
-          Sang màn Gửi MXV
-        </Link>
+        <Link href="/backoffice/customers/mxv-submit" className="bo-btn is-primary">Sang màn Gửi MXV</Link>
       </div>
 
-      <div className="bo-grid4">
-        {SUMMARY.map((s) => (
-          <div key={s.status} className="bo-stat">
-            <div className="bo-stat-label">{s.label.toUpperCase()}</div>
-            <div className="bo-stat-value tabular-nums" style={{ fontFamily: 'var(--font-mono)' }}>{s.count}</div>
-          </div>
-        ))}
-      </div>
+      {loading && <div className="bo-empty">Đang tải…</div>}
+      {error && (
+        <div className="bo-banner is-err">{error} <button onClick={() => void load()} className="bo-btn is-sm is-primary">Thử lại</button></div>
+      )}
 
-      <div className="bo-table-wrap">
-        <table className="bo-table">
-          <thead>
-            <tr>
-              <th>Tiểu khoản</th>
-              <th>Khách hàng</th>
-              <th>Loại TK</th>
-              <th>Trạng thái MXV</th>
-              <th>Cập nhật lúc</th>
-            </tr>
-          </thead>
-          <tbody className="tabular-nums" style={{ fontFamily: 'var(--font-mono)' }}>
-            {accounts.map((r) => (
-              <tr key={r.sub_account_no}>
-                <td className="strong">{r.sub_account_no}</td>
-                <td>{r.customer_name}</td>
-                <td><span className="bo-pill is-info">{r.account_type}</span></td>
-                <td>{mxvPill(r.mxv_status)}</td>
-                <td className="muted">{r.sent_at || '-'}</td>
-              </tr>
+      {!loading && !error && (
+        <>
+          <div className="bo-grid4">
+            {STATUSES.map((s) => (
+              <div key={s} className="bo-stat">
+                <div className="bo-stat-label">{s}</div>
+                <div className="bo-stat-value tabular-nums" style={{ fontFamily: 'var(--font-mono)' }}>{countBy(s)}</div>
+              </div>
             ))}
-          </tbody>
-        </table>
-      </div>
+          </div>
+
+          <div className="bo-table-wrap">
+            <table className="bo-table">
+              <thead>
+                <tr>
+                  <th>Mã KH</th>
+                  <th>Khách hàng</th>
+                  <th>Loại</th>
+                  <th>Trạng thái</th>
+                  <th>Cập nhật lúc</th>
+                </tr>
+              </thead>
+              <tbody className="tabular-nums" style={{ fontFamily: 'var(--font-mono)' }}>
+                {customers.length === 0 ? (
+                  <tr><td colSpan={5} className="bo-empty">Không có khách hàng nào.</td></tr>
+                ) : (
+                  customers.map((r) => (
+                    <tr key={r.customer_id}>
+                      <td className="strong"><Link href={`/backoffice/customers/${encodeURIComponent(r.customer_id)}`}>{r.customer_code}</Link></td>
+                      <td>{r.full_name}</td>
+                      <td><span className="bo-pill is-info">{r.customer_type}</span></td>
+                      <td><span className="bo-pill is-muted">{r.status}</span></td>
+                      <td className="muted">{r.updated_at}</td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
     </div>
   );
 }

@@ -1,79 +1,18 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { Customer, CustomerStatus, CustomerType } from '@/types/customer';
+import { getStoredSession } from '@/lib/authApi';
+import {
+  listCustomers,
+  UsersApiError,
+  type ApiMeta,
+  type Customer,
+  type CustomerStatus,
+} from '@/lib/customersApi';
 
-// Mock initial data per HDSD 2.3
-const initialCustomers: Customer[] = [
-  {
-    customer_id: 'CUST-001',
-    customer_code: '045C000123',
-    full_name: 'Nguyễn Văn An',
-    customer_type: 'INDIVIDUAL',
-    resident_status: 'DOMESTIC',
-    id_type: 'CCCD',
-    id_number: '012345678901',
-    dob: '1990-05-15',
-    gender: 'MALE',
-    email: 'nguyenvanan@gmail.com',
-    phone_number: '0903123456',
-    address: '123 Đường Lê Lợi, Phường Bến Nghé, Quận 1, TP.HCM',
-    status: 'ACTIVE',
-    is_online_trading: true,
-    is_call_trading: true,
-    maker_id: 1001,
-    checker_id: 1002,
-    approved_at: '2026-09-20 10:30:00',
-    created_at: '2026-09-20 09:15:00',
-    updated_at: '2026-09-20 10:30:00',
-    version_id: 2,
-  },
-  {
-    customer_id: 'CUST-002',
-    customer_code: '045C000124',
-    full_name: 'Công ty Cổ phần Nông sản Nông Việt',
-    customer_type: 'CORPORATE',
-    resident_status: 'DOMESTIC',
-    id_type: 'TAX_CODE',
-    id_number: '0101234567',
-    tax_code: '0101234567',
-    email: 'contact@nongviet.com.vn',
-    phone_number: '02438889999',
-    address: 'Tầng 8, Tòa nhà Agritower, Cầu Giấy, Hà Nội',
-    status: 'PENDING_KYC',
-    is_online_trading: true,
-    is_call_trading: false,
-    maker_id: 1001,
-    created_at: '2026-09-25 08:00:00',
-    updated_at: '2026-09-25 08:00:00',
-    version_id: 1,
-  },
-  {
-    customer_id: 'CUST-003',
-    customer_code: '045C000125',
-    full_name: 'Trần Thị Bình',
-    customer_type: 'INDIVIDUAL',
-    resident_status: 'DOMESTIC',
-    id_type: 'CCCD',
-    id_number: '036198001122',
-    dob: '1995-11-20',
-    gender: 'FEMALE',
-    email: 'binhtran95@gmail.com',
-    phone_number: '0988777666',
-    address: '45 Nguyễn Huệ, Quận 1, TP.HCM',
-    status: 'REJECTED',
-    is_online_trading: false,
-    is_call_trading: false,
-    maker_id: 1003,
-    checker_id: 1002,
-    rejected_at: '2026-09-24 16:20:00',
-    reject_reason: 'Ảnh mặt sau CCCD bị mờ, không khớp thông tin định danh',
-    created_at: '2026-09-24 14:00:00',
-    updated_at: '2026-09-24 16:20:00',
-    version_id: 2,
-  },
-];
+const PAGE_SIZE = 20;
+const SEARCH_DEBOUNCE_MS = 300;
 
 const tdStyle: React.CSSProperties = { padding: '14px 16px' };
 
@@ -85,11 +24,22 @@ function pillStyle(bg: string, fg: string, border: string): React.CSSProperties 
   };
 }
 
+function errText(err: unknown): string {
+  if (err instanceof UsersApiError) return err.traceId ? `${err.message} (trace ${err.traceId})` : err.message;
+  return err instanceof Error ? err.message : 'Lỗi không xác định';
+}
+
 export default function BackofficeCustomersPage() {
-  const [customers, setCustomers] = useState<Customer[]>(initialCustomers);
+  const [customers, setCustomers] = useState<Customer[]>([]);
+  const [meta, setMeta] = useState<ApiMeta | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [typeFilter, setTypeFilter] = useState<string>('ALL');
+  const [page, setPage] = useState(1);
+  const limit = PAGE_SIZE;
 
   // Modal State for Approve/Reject (Checker Action)
   const [selectedCust, setSelectedCust] = useState<Customer | null>(null);
@@ -101,16 +51,56 @@ export default function BackofficeCustomersPage() {
   const [batchReason, setBatchReason] = useState('');
   const [batchMsg, setBatchMsg] = useState('');
 
-  const filteredCustomers = customers.filter((c) => {
-    const matchSearch =
-      c.customer_code.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      c.full_name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      c.id_number.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      c.email.toLowerCase().includes(searchQuery.toLowerCase());
-    const matchStatus = statusFilter === 'ALL' || c.status === statusFilter;
-    const matchType = typeFilter === 'ALL' || c.customer_type === typeFilter;
-    return matchSearch && matchStatus && matchType;
-  });
+  // Nguồn thật từ API (đã bỏ mảng mock). Lọc/phân trang do server quyết định
+  // nên mỗi thay đổi bộ lọc đều gọi lại; ô tìm kiếm debounce để không spam API.
+  useEffect(() => {
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      const session = getStoredSession();
+      const userId = session?.user.id;
+      void (async () => {
+        setLoading(true);
+        try {
+          const res = await listCustomers(
+            {
+              status: statusFilter === 'ALL' ? undefined : statusFilter,
+              type: typeFilter === 'ALL' ? undefined : typeFilter,
+              q: searchQuery.trim() || undefined,
+              limit,
+              offset: (page - 1) * limit,
+            },
+            userId,
+          );
+          if (cancelled) return;
+          setCustomers(res.customers);
+          setMeta(res.meta ?? null);
+          setError(null);
+          // Trang hiện tại vượt quá số trang server trả về ⇒ lùi về trang cuối.
+          if (res.meta && res.meta.total_pages > 0 && page > res.meta.total_pages) {
+            setPage(res.meta.total_pages);
+          }
+        } catch (err) {
+          if (cancelled) return;
+          setCustomers([]);
+          setMeta(null);
+          setError(errText(err));
+        } finally {
+          if (!cancelled) setLoading(false);
+        }
+      })();
+    }, SEARCH_DEBOUNCE_MS);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [searchQuery, statusFilter, typeFilter, page, limit]);
+
+  /** Đổi bộ lọc ⇒ về trang đầu và bỏ chọn cũ (dòng đã chọn có thể không còn trong kết quả). */
+  const applyFilter = (setter: (v: string) => void) => (value: string) => {
+    setter(value);
+    setPage(1);
+    setSelectedIds([]);
+  };
 
   const handleBatch = (action: 'APPROVE' | 'REJECT') => {
     if (action === 'REJECT' && !batchReason.trim()) {
@@ -155,7 +145,7 @@ export default function BackofficeCustomersPage() {
     );
   };
 
-  const pendingSelectable = filteredCustomers.filter(
+  const pendingSelectable = customers.filter(
     (c) => c.status === 'PENDING_KYC' || c.status === 'PENDING'
   );
 
@@ -247,9 +237,13 @@ export default function BackofficeCustomersPage() {
     border: `1px solid ${accentBorder}`,
   });
 
+  // Tổng lấy từ meta (toàn bộ tập kết quả); các thẻ phân rã chỉ đếm được
+  // trang hiện tại nên nhãn ghi rõ phạm vi, tránh đọc nhầm là số toàn hệ thống.
+  const totalCount = meta?.total_records ?? customers.length;
   const pendingCount = customers.filter((c) => c.status === 'PENDING_KYC' || c.status === 'PENDING').length;
   const activeCount = customers.filter((c) => c.status === 'ACTIVE').length;
   const rejectedCount = customers.filter((c) => c.status === 'REJECTED' || c.status === 'CLOSED').length;
+  const totalPages = meta?.total_pages ?? 0;
 
   return (
     <div className="bo-page">
@@ -281,22 +275,24 @@ export default function BackofficeCustomersPage() {
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 16 }}>
         <div style={statCard('var(--hairline-on-dark, #2b3139)')}>
           <div style={{ fontSize: 12, fontWeight: 500, color: 'var(--text-muted, #707a8a)' }}>TỔNG KHÁCH HÀNG</div>
-          <div className="tabular-nums" style={{ fontSize: 24, fontWeight: 700, color: 'var(--text-on-dark, #ffffff)', fontFamily: 'var(--font-mono)', marginTop: 4 }}>{customers.length}</div>
+          <div className="tabular-nums" style={{ fontSize: 24, fontWeight: 700, color: 'var(--text-on-dark, #ffffff)', fontFamily: 'var(--font-mono)', marginTop: 4 }}>
+            {loading ? '…' : totalCount}
+          </div>
         </div>
         <div style={statCard('rgba(252,213,53,0.3)')}>
-          <div style={{ fontSize: 12, fontWeight: 500, color: 'var(--primary, #fcd535)' }}>HỒ SƠ CHỜ DUYỆT (MAKER-CHECKER)</div>
+          <div style={{ fontSize: 12, fontWeight: 500, color: 'var(--primary, #fcd535)' }}>HỒ SƠ CHỜ DUYỆT (MAKER-CHECKER) · TRANG HIỆN TẠI</div>
           <div className="tabular-nums" style={{ fontSize: 24, fontWeight: 700, color: 'var(--primary, #fcd535)', fontFamily: 'var(--font-mono)', marginTop: 4 }}>
             {pendingCount}
           </div>
         </div>
         <div style={statCard('rgba(14,203,129,0.3)')}>
-          <div style={{ fontSize: 12, fontWeight: 500, color: 'var(--trading-up, #0ecb81)' }}>ĐÃ HOÀN TẤT KÍCH HOẠT</div>
+          <div style={{ fontSize: 12, fontWeight: 500, color: 'var(--trading-up, #0ecb81)' }}>ĐÃ HOÀN TẤT KÍCH HOẠT · TRANG HIỆN TẠI</div>
           <div className="tabular-nums" style={{ fontSize: 24, fontWeight: 700, color: 'var(--trading-up, #0ecb81)', fontFamily: 'var(--font-mono)', marginTop: 4 }}>
             {activeCount}
           </div>
         </div>
         <div style={statCard('rgba(246,70,93,0.3)')}>
-          <div style={{ fontSize: 12, fontWeight: 500, color: 'var(--trading-down, #f6465d)' }}>TỪ CHỐI / HUỶ HỒ SƠ</div>
+          <div style={{ fontSize: 12, fontWeight: 500, color: 'var(--trading-down, #f6465d)' }}>TỪ CHỐI / HUỶ HỒ SƠ · TRANG HIỆN TẠI</div>
           <div className="tabular-nums" style={{ fontSize: 24, fontWeight: 700, color: 'var(--trading-down, #f6465d)', fontFamily: 'var(--font-mono)', marginTop: 4 }}>
             {rejectedCount}
           </div>
@@ -316,13 +312,13 @@ export default function BackofficeCustomersPage() {
               type="text"
               placeholder="Tìm theo Mã TK, Họ tên, CCCD/MST, Email..."
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
+              onChange={(e) => applyFilter(setSearchQuery)(e.target.value)}
               style={{ ...filterInput, width: '100%' }}
             />
           </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 12 }}>
             <div>
-              <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} style={filterInput}>
+              <select value={statusFilter} onChange={(e) => applyFilter(setStatusFilter)(e.target.value)} style={filterInput}>
                 <option value="ALL">Tất cả Trạng thái</option>
                 <option value="PENDING_KYC">Chờ duyệt KYC</option>
                 <option value="ACTIVE">Đã kích hoạt</option>
@@ -330,7 +326,7 @@ export default function BackofficeCustomersPage() {
               </select>
             </div>
             <div>
-              <select value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)} style={filterInput}>
+              <select value={typeFilter} onChange={(e) => applyFilter(setTypeFilter)(e.target.value)} style={filterInput}>
                 <option value="ALL">Tất cả Loại KH</option>
                 <option value="INDIVIDUAL">Cá nhân</option>
                 <option value="CORPORATE">Doanh nghiệp</option>
@@ -347,6 +343,7 @@ export default function BackofficeCustomersPage() {
             type="checkbox"
             checked={selectedIds.length > 0 && selectedIds.length >= pendingSelectable.length && pendingSelectable.length > 0}
             onChange={toggleSelectAll}
+            disabled={loading || pendingSelectable.length === 0}
             className="bo-check"
             title="Chọn tất cả hồ sơ chờ duyệt"
           />
@@ -380,6 +377,9 @@ export default function BackofficeCustomersPage() {
       {batchMsg && (
         <div className="bo-banner is-ok" style={{ marginBottom: 12 }}>{batchMsg}</div>
       )}
+      {error && (
+        <div className="bo-banner is-err" style={{ marginBottom: 12 }}>{error}</div>
+      )}
 
       {/* Table */}
       <div style={{ borderRadius: 'var(--radius-xl, 12px)', background: 'var(--surface-card-dark, #1e2329)', border: '1px solid var(--hairline-on-dark, #2b3139)', overflowX: 'auto' }}>
@@ -396,6 +396,7 @@ export default function BackofficeCustomersPage() {
                   type="checkbox"
                   checked={selectedIds.length > 0 && pendingSelectable.length > 0 && pendingSelectable.every((c) => selectedIds.includes(c.customer_id))}
                   onChange={toggleSelectAll}
+                  disabled={loading || pendingSelectable.length === 0}
                   className="bo-check"
                 />
               </th>
@@ -410,14 +411,20 @@ export default function BackofficeCustomersPage() {
             </tr>
           </thead>
           <tbody className="tabular-nums" style={{ fontFamily: 'var(--font-mono)' }}>
-            {filteredCustomers.length === 0 ? (
+            {loading ? (
+              <tr>
+                <td colSpan={9} style={{ textAlign: 'center', padding: 32, color: 'var(--text-muted, #707a8a)' }}>
+                  Đang tải danh sách khách hàng…
+                </td>
+              </tr>
+            ) : customers.length === 0 ? (
               <tr>
                 <td colSpan={9} style={{ textAlign: 'center', padding: 32, color: 'var(--text-muted, #707a8a)' }}>
                   Không tìm thấy hồ sơ khách hàng thỏa mãn điều kiện lọc.
                 </td>
               </tr>
             ) : (
-              filteredCustomers.map((c) => (
+              customers.map((c) => (
                 <tr key={c.customer_id} style={{ borderBottom: '1px solid var(--hairline-on-dark, #2b3139)' }}>
                   <td style={tdStyle}>
                     {(c.status === 'PENDING_KYC' || c.status === 'PENDING') && (
@@ -501,6 +508,34 @@ export default function BackofficeCustomersPage() {
           </tbody>
         </table>
       </div>
+
+      {/* Pagination */}
+      {meta && totalPages > 1 && (
+        <div className="bo-between">
+          <span className="bo-sub-sm">
+            Hiển thị {customers.length} / {meta.total_records} hồ sơ
+          </span>
+          <div className="bo-row">
+            <button
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+              disabled={loading || page <= 1}
+              className="bo-btn is-sm is-ghost"
+            >
+              ← Trang trước
+            </button>
+            <span className="bo-sub-sm tabular-nums">
+              Trang {page} / {totalPages}
+            </span>
+            <button
+              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              disabled={loading || page >= totalPages}
+              className="bo-btn is-sm is-ghost"
+            >
+              Trang sau →
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Maker-Checker & SoD Action Modal */}
       {selectedCust && actionType && (

@@ -1,90 +1,75 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { AUTO_CLOSE_KEY, isAutoCloseEnabled } from '../_mxvStore';
+import { getStoredSession } from '@/lib/authApi';
+import {
+  listCustomers,
+  approveCustomer,
+  rejectCustomer,
+  UsersApiError,
+  type Customer,
+} from '@/lib/customersApi';
 
-const SYNC_KEY = 'sact_mxv_auto_sync';
-const REMIND_KEY = 'sact_mxv_overdue_remind';
-
-function readFlag(key: string, fallback: boolean): boolean {
-  try {
-    const v = localStorage.getItem(key);
-    return v === null ? fallback : v === '1';
-  } catch {
-    return fallback;
-  }
-}
-
-function writeFlag(key: string, on: boolean) {
-  try {
-    localStorage.setItem(key, on ? '1' : '0');
-  } catch {
-    /* storage không khả dụng — giữ memory */
-  }
-}
-
-interface RuleDef {
-  key: string;
-  title: string;
-  desc: string;
-  defaultOn: boolean;
-}
-
-const RULES: RuleDef[] = [
-  {
-    key: AUTO_CLOSE_KEY,
-    title: 'Tự động đóng GD gốc sau duyệt',
-    desc: 'Duyệt DC02/DC03 → DC01 PENDING cùng tiểu khoản tự đóng (ghi rõ lý do audit). TẮT thì chỉ duyệt, không đóng gì thêm.',
-    defaultOn: true,
-  },
-  {
-    key: SYNC_KEY,
-    title: 'Đồng bộ trạng thái MXV (30s)',
-    desc: 'Tự động làm mới danh sách chờ gửi. Hiện màn Gửi MXV có toggle riêng; đây là cấu hình chung.',
-    defaultOn: false,
-  },
-  {
-    key: REMIND_KEY,
-    title: 'Nhắc GD chờ duyệt quá 24h',
-    desc: 'Đánh dấu nổi bật các GD DC01/DC02/DC03 PENDING quá 24 giờ. Khung hiển thị ở bản sau.',
-    defaultOn: false,
-  },
-];
-
-interface LogEntry {
-  at: string;
-  text: string;
-}
-
-function stamp(): string {
-  const d = new Date();
-  return `${d.getHours().toString().padStart(2, '0')}:${d.getMinutes().toString().padStart(2, '0')}:${d.getSeconds().toString().padStart(2, '0')}`;
+function errText(err: unknown): string {
+  if (err instanceof UsersApiError) return err.traceId ? `${err.message} (trace ${err.traceId})` : err.message;
+  return err instanceof Error ? err.message : 'Lỗi không xác định';
 }
 
 export default function AutoProcessPage() {
-  const [flags, setFlags] = useState<Record<string, boolean>>(() => ({
-    [AUTO_CLOSE_KEY]: readFlag(AUTO_CLOSE_KEY, true),
-    [SYNC_KEY]: readFlag(SYNC_KEY, false),
-    [REMIND_KEY]: readFlag(REMIND_KEY, false),
-  }));
-  const [log, setLog] = useState<LogEntry[]>([]);
+  const [customers, setCustomers] = useState<Customer[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [selected, setSelected] = useState<Customer | null>(null);
+  const [action, setAction] = useState<'APPROVE' | 'REJECT' | null>(null);
+  const [reason, setReason] = useState('');
+  const [msg, setMsg] = useState('');
+  const [acting, setActing] = useState(false);
 
-  const toggle = (key: string, title: string) => {
-    const next = !flags[key];
-    writeFlag(key, next);
-    setFlags((prev) => ({ ...prev, [key]: next }));
-    setLog((prev) => [
-      { at: stamp(), text: `${next ? 'BẬT' : 'TẮT'} quy tắc “${title}”` },
-      ...prev,
-    ].slice(0, 50));
+  const load = async () => {
+    setLoading(true);
+    try {
+      const session = getStoredSession();
+      const res = await listCustomers({ status: 'PENDING', limit: 100, offset: 0 }, session?.user.id);
+      setCustomers(res.customers);
+      setError(null);
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setLoading(false);
+    }
   };
 
-  // Đồng bộ hiển thị với store khi mount (tránh lệch nếu flag đổi ở tab khác).
-  React.useEffect(() => {
-    setFlags((prev) => ({ ...prev, [AUTO_CLOSE_KEY]: isAutoCloseEnabled() }));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    void load();
   }, []);
+
+  const confirm = async () => {
+    if (!selected || !action) return;
+    if (action === 'REJECT' && !reason.trim()) {
+      setMsg('Từ chối cần nhập lý do.');
+      return;
+    }
+    setActing(true);
+    try {
+      const session = getStoredSession();
+      if (action === 'APPROVE') {
+        await approveCustomer(selected.customer_id, reason.trim() || undefined, session?.user.id);
+        setMsg(`Đã duyệt khách hàng ${selected.customer_code}.`);
+      } else {
+        await rejectCustomer(selected.customer_id, reason.trim(), session?.user.id);
+        setMsg(`Đã từ chối khách hàng ${selected.customer_code}.`);
+      }
+      setSelected(null);
+      setAction(null);
+      setReason('');
+      await load();
+    } catch (e) {
+      setMsg(errText(e));
+    } finally {
+      setActing(false);
+    }
+  };
 
   return (
     <div className="bo-page">
@@ -93,60 +78,72 @@ export default function AutoProcessPage() {
           <div className="bo-crumb">
             <Link href="/backoffice/customers">Quản lý Khách hàng</Link>
             <span>/</span>
-            <span className="cur">Tự động đóng xử lý</span>
+            <span className="cur">Duyệt hồ sơ chờ (PENDING)</span>
           </div>
-          <h1 className="bo-h1">Tự Động Đóng Xử Lý MXV (HDSD 2.3.6)</h1>
-          <p className="bo-sub-sm">Cấu hình các quy tắc tự động trong vòng đời mở TKGD. Thay đổi có hiệu lực ngay, lưu trên trình duyệt.</p>
+          <h1 className="bo-h1">Duyệt Hồ Sơ Khách Hàng (HDSD 2.3.6)</h1>
+          <p className="bo-sub-sm">Danh sách hồ sơ PENDING từ API — duyệt hoặc từ chối (bắt buộc lý do khi từ chối).</p>
         </div>
       </div>
 
-      <div className="bo-card bo-stack-sm">
-        {RULES.map((r) => {
-          const on = !!flags[r.key];
-          return (
-            <div key={r.key} className="bo-well bo-between">
-              <div>
-                <div style={{ fontWeight: 700, color: 'var(--text-on-dark, #ffffff)', fontSize: 14 }}>{r.title}</div>
-                <div className="bo-sub-sm">{r.desc}</div>
-              </div>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={on}
-                aria-label={r.title}
-                onClick={() => toggle(r.key, r.title)}
-                style={{
-                  width: 48, height: 24, borderRadius: 'var(--radius-pill, 9999px)',
-                  padding: 4, border: 'none', cursor: 'pointer',
-                  display: 'flex', alignItems: 'center',
-                  justifyContent: on ? 'flex-end' : 'flex-start',
-                  background: on ? 'var(--trading-up, #0ecb81)' : 'var(--surface-elevated-dark, #2b3139)',
-                }}
-              >
-                <div style={{ width: 16, height: 16, borderRadius: '50%', background: '#ffffff' }} />
+      {msg && <div className="bo-banner is-ok">{msg}</div>}
+      {loading && <div className="bo-empty">Đang tải…</div>}
+      {error && <div className="bo-banner is-err">{error} <button onClick={() => void load()} className="bo-btn is-sm is-primary">Thử lại</button></div>}
+
+      {!loading && !error && (
+        <div className="bo-table-wrap">
+          <table className="bo-table">
+            <thead>
+              <tr>
+                <th>Mã KH</th>
+                <th>Khách hàng</th>
+                <th>Loại</th>
+                <th>Trạng thái</th>
+                <th className="ctr">Thao tác</th>
+              </tr>
+            </thead>
+            <tbody className="tabular-nums" style={{ fontFamily: 'var(--font-mono)' }}>
+              {customers.length === 0 ? (
+                <tr><td colSpan={5} className="bo-empty">Không có hồ sơ PENDING nào.</td></tr>
+              ) : (
+                customers.map((c) => (
+                  <tr key={c.customer_id}>
+                    <td className="strong">{c.customer_code}</td>
+                    <td>{c.full_name}</td>
+                    <td><span className="bo-pill is-info">{c.customer_type}</span></td>
+                    <td><span className="bo-pill is-warn">{c.status}</span></td>
+                    <td className="ctr">
+                      <span style={{ display: 'inline-flex', gap: 8 }}>
+                        <button onClick={() => { setSelected(c); setAction('APPROVE'); setReason(''); setMsg(''); }} className="bo-btn is-sm is-ok">Duyệt</button>
+                        <button onClick={() => { setSelected(c); setAction('REJECT'); setReason(''); setMsg(''); }} className="bo-btn is-sm is-danger">Từ chối</button>
+                      </span>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {selected && action && (
+        <div className="modal-overlay" onClick={() => { setSelected(null); setAction(null); }}>
+          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+            <h3 style={{ fontSize: 18, fontWeight: 700, marginBottom: 16 }}>
+              {action === 'APPROVE' ? `Duyệt ${selected.customer_code}` : `Từ chối ${selected.customer_code}`}
+            </h3>
+            <div style={{ marginBottom: 12 }}>
+              <label className="bo-label">Ghi chú / Lý do {action === 'REJECT' ? '(*)' : '(tùy chọn)'}</label>
+              <textarea rows={3} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Nhập lý do…" className="bo-field" style={{ resize: 'vertical' }} />
+            </div>
+            <div className="bo-row" style={{ justifyContent: 'flex-end', gap: 12 }}>
+              <button onClick={() => { setSelected(null); setAction(null); }} className="bo-btn is-ghost">Quay lại</button>
+              <button onClick={() => void confirm()} disabled={acting} className={action === 'REJECT' ? 'bo-btn is-danger' : 'bo-btn is-ok'}>
+                {acting ? 'Đang xử lý…' : 'Xác nhận'}
               </button>
             </div>
-          );
-        })}
-      </div>
-
-      <div className="bo-card bo-stack-sm">
-        <h3 style={{ fontSize: 14, fontWeight: 700, color: 'var(--text-body, #eaecef)', borderBottom: '1px solid var(--hairline-on-dark, #2b3139)', paddingBottom: 8 }}>
-          Nhật Ký Hoạt Động Tự Động (phiên này)
-        </h3>
-        {log.length === 0 ? (
-          <div className="bo-empty">Chưa có hoạt động tự động nào trong phiên. Bật/tắt quy tắc để ghi nhận.</div>
-        ) : (
-          <div className="bo-stack-xs" style={{ fontSize: 12 }}>
-            {log.map((e, i) => (
-              <div key={i} className="bo-row" style={{ gap: 12 }}>
-                <span className="tabular-nums" style={{ fontFamily: 'var(--font-mono)', color: 'var(--text-muted, #707a8a)' }}>{e.at}</span>
-                <span style={{ color: 'var(--text-body, #eaecef)' }}>{e.text}</span>
-              </div>
-            ))}
           </div>
-        )}
-      </div>
+        </div>
+      )}
     </div>
   );
 }

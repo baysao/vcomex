@@ -4,6 +4,14 @@ import React, { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { CustomerType, ResidentStatus, IDType, KYCDocument, CustomerBankAccount, AuthorizedPerson } from '@/types/customer';
+import { createCustomer, UsersApiError, type CreateCustomerInput } from '@/lib/customersApi';
+import { getStoredSession } from '@/lib/authApi';
+
+const toApiDate = (value: string): string | undefined => {
+  const date = value.trim();
+  if (!date) return undefined;
+  return date.includes('T') ? date : `${date}T00:00:00Z`;
+};
 
 export default function CreateCustomerPage() {
   const router = useRouter();
@@ -144,7 +152,7 @@ export default function CreateCustomerPage() {
     ]);
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMessage('');
     setSuccessMessage('');
@@ -183,14 +191,50 @@ export default function CreateCustomerPage() {
       return;
     }
 
+    const session = getStoredSession();
+    const userId = session?.user.id;
+
+    const input: CreateCustomerInput = {
+      customer_code: customerCode || undefined,
+      full_name: fullName.trim(),
+      gender,
+      dob: toApiDate(dob),
+      customer_type: customerType,
+      resident_status: residentStatus,
+      id_type: idType,
+      id_number: idNumber.trim(),
+      id_issue_date: toApiDate(idIssueDate),
+      id_issue_place: idIssuePlace,
+      tax_code: taxCode || undefined,
+      nationality,
+      email: email.trim(),
+      phone_number: phoneNumber || undefined,
+      address: address || undefined,
+      mailing_address: mailingAddress || undefined,
+      marital_status: married ? 'MARRIED' : 'SINGLE',
+      call_pin: callPin || undefined,
+      is_online_trading: isOnlineTrading,
+      is_call_trading: isCallTrading,
+    };
+
     setIsSubmitting(true);
-    setTimeout(() => {
+    try {
+      await createCustomer(input, userId);
       setIsSubmitting(false);
       setSuccessMessage('Tạo mới hồ sơ khách hàng thành công! Trạng thái hồ sơ: CHỜ DUYỆT KYC (Maker-Checker).');
       setTimeout(() => {
         router.push('/backoffice/customers');
       }, 1500);
-    }, 800);
+    } catch (err) {
+      setIsSubmitting(false);
+      if (err instanceof UsersApiError) {
+        const detail =
+          err.code === 'ERR_CUST_001' ? `Dữ liệu không hợp lệ: ${err.message}` : err.message;
+        setErrorMessage(err.traceId ? `${detail} (trace ${err.traceId})` : detail);
+      } else {
+        setErrorMessage('Không tạo được hồ sơ khách hàng. Vui lòng thử lại.');
+      }
+    }
   };
 
   return (
