@@ -153,8 +153,27 @@ export async function login(username: string, password: string): Promise<LoginRe
   return env.data;
 }
 
-/** Logout client-side: xóa session khỏi storage. 09-18 không có endpoint
- *  logout server-side (token stateless, hết hạn tự chết). */
-export function logout(): void {
+/** Logout: thu hồi token phía server TRƯỚC, rồi xóa session local.
+ *  Lỗi mạng/server không chặn logout client — phiên local luôn được xóa
+ *  (ghi warning để debug), vì giữ user kẹt ở trạng thái đăng nhập tệ hơn
+ *  một token đã revoke sót lại tới hết hạn. 09-20. */
+export async function logout(): Promise<void> {
+  const token = getStoredToken();
+  if (token) {
+    try {
+      const response = await fetch(`${AUTH_API}/logout`, {
+        method: 'POST',
+        headers: { 'Authorization': `Bearer ${token}` },
+        cache: 'no-store',
+      });
+      if (!response.ok) {
+        // eslint-disable-next-line no-console
+        console.warn(`[authApi] server logout failed: HTTP ${response.status} — clearing local session anyway`);
+      }
+    } catch {
+      // eslint-disable-next-line no-console
+      console.warn('[authApi] server logout unreachable — clearing local session anyway');
+    }
+  }
   clearSession();
 }

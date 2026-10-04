@@ -71,6 +71,41 @@ func (t *TokenIssuer) Issue(userID, role string, ttl time.Duration) (token strin
 	return encoded + "." + sig, expiresAt, nil
 }
 
+// HashToken băm token thành SHA-256 hex để lưu trong denylist. DB leak hash
+// không lộ phiên đang dùng (không đảo được SHA-256 để lấy token gốc).
+func HashToken(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return base64.RawURLEncoding.EncodeToString(sum[:])
+}
+
+// Expiry verify chữ ký rồi trả thời điểm hết hạn (dùng khi revoke: denylist
+// chỉ cần giữ tới lúc token tự chết).
+func (t *TokenIssuer) Expiry(token string) (time.Time, error) {
+	parts := strings.Split(token, ".")
+	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+		return time.Time{}, errors.New("security: malformed token")
+	}
+	mac := hmac.New(sha256.New, t.secret)
+	_, _ = mac.Write([]byte(parts[0]))
+	want := base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+	if subtle.ConstantTimeCompare([]byte(parts[1]), []byte(want)) != 1 {
+		return time.Time{}, errors.New("security: invalid token signature")
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(parts[0])
+	if err != nil {
+		return time.Time{}, errors.New("security: malformed token payload")
+	}
+	fields := strings.Split(string(raw), "\n")
+	if len(fields) != 4 {
+		return time.Time{}, errors.New("security: malformed token payload")
+	}
+	expiry, err := strconv.ParseInt(fields[2], 10, 64)
+	if err != nil {
+		return time.Time{}, errors.New("security: malformed token expiry")
+	}
+	return time.Unix(expiry, 0).UTC(), nil
+}
+
 // Verify kiểm tra chữ ký + hạn dùng. Trả userID/role nếu hợp lệ.
 func (t *TokenIssuer) Verify(token string) (userID, role string, err error) {
 	parts := strings.Split(token, ".")

@@ -28,6 +28,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/shopspring/decimal"
 
 	"fcom-trading-platform/internal/adapter/repository/inmemory"
@@ -445,10 +446,12 @@ func main() {
 	permMemRepo := persistence.NewInMemPermissionRepository()
 	var permRepo persistence.PermissionRepository = permMemRepo
 	var pgUserRepo *postgres.PgPermissionRepository
+	var dbPool *pgxpool.Pool
 	var readinessCheck func(context.Context) error
 	if dbHost := envOr("DB_HOST", ""); dbHost != "" {
 		dbCfg := postgres.ConfigFromEnv()
-		dbPool, err := postgres.Connect(context.Background(), dbCfg)
+		var err error
+		dbPool, err = postgres.Connect(context.Background(), dbCfg)
 		if err != nil {
 			log.Fatalf("permission: cannot connect PostgreSQL at %s: %v", dbCfg.Host, err)
 		}
@@ -483,9 +486,15 @@ func main() {
 	}
 	userHandler := deliveryhttp.NewUserHandler(permService)
 	groupsHandler := deliveryhttp.NewGroupsHandler(permService)
-	// Auth (09-18): login PUBLIC, các route users/groups qua middleware bên dưới.
+	// Auth (09-18/09-20): login/logout PUBLIC, các route users/groups qua
+	// middleware bên dưới. Revocation store theo backend đang dùng: Postgres
+	// khi có DB (sống sót restart), RAM khi in-memory (chết theo tiến trình).
 	authIssuer := mustAuthIssuer()
-	authHandler := deliveryhttp.NewAuthHandler(permService, authIssuer, 8*time.Hour)
+	var revoker deliveryhttp.RevocationStore = persistence.NewInMemRevocationStore()
+	if pgUserRepo != nil && dbPool != nil {
+		revoker = postgres.NewPgRevocationStore(dbPool)
+	}
+	authHandler := deliveryhttp.NewAuthHandler(permService, authIssuer, revoker, 8*time.Hour)
 
 	// WS Gateway
 	throttle := ws.NewReconnectThrottle()
@@ -534,7 +543,7 @@ func main() {
 	log.Printf("FRD-03: %d subs seeded; order spam guard 50/5s -> 429 + Risk alert (15m ban)", len(subs))
 	log.Printf("Loan: POST/GET %s/api/v1/backoffice/loans[/{id}[/approve|/reject|/disburse|/repay|/settle-early]] | GET .../loans/risk/{exposure|portfolio}", addr)
 
-	srv := &http.Server{Addr: addr, Handler: appsec.SecurityHeadersMiddleware(requireBackofficeAuth(authIssuer, mux))}
+	srv := &http.Server{Addr: addr, Handler: appsec.SecurityHeadersMiddleware(requireBackofficeAuth(authIssuer, revoker, mux))}
 
 	// Graceful shutdown (Phase 17 / EPC-14, 17-01) cho chiến lược
 	// zero-downtime: ngừng nhận mới, chờ in-flight xong (tối đa 20s).
@@ -579,10 +588,14 @@ func mustAuthIssuer() *security.TokenIssuer {
 }
 
 // requireBackofficeAuth xác minh Bearer token cho route Backoffice nhạy cảm.
-// Route public (/auth/login, /health/*, và mọi route ngoài backoffice) đi thẳng.
+// Route public (/auth/*, /health/*, và mọi route ngoài backoffice) đi thẳng.
 // Identity đã verify được đưa vào context để actorFrom ưu tiên dùng — header
-// X-User-ID thô không còn đáng tin trên route được bảo vệ.
-func requireBackofficeAuth(issuer *security.TokenIssuer, next http.Handler) http.Handler {
+// X-User-ID thô không còn đáng tin trên route được bảo vệ. Token đã revoke
+// (logout) bị chặn như token sai — fail closed cả khi store lỗi.
+func requireBackofficeAuth(issuer *security.TokenIssuer, revoker deliveryhttp.RevocationStore, next http.Handler) http.Handler {
+	deny := func(w http.ResponseWriter, msg string) {
+		deliveryhttp.WriteError(w, http.StatusUnauthorized, deliveryhttp.ErrCodeAuthInvalidCredentials, msg)
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := r.URL.Path
 		protected := strings.HasPrefix(path, "/api/v1/backoffice/users") ||
@@ -591,14 +604,24 @@ func requireBackofficeAuth(issuer *security.TokenIssuer, next http.Handler) http
 			next.ServeHTTP(w, r)
 			return
 		}
-		token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-		if !ok || strings.TrimSpace(token) == "" {
-			deliveryhttp.WriteError(w, http.StatusUnauthorized, deliveryhttp.ErrCodeAuthInvalidCredentials, "missing or malformed authorization header")
+		token, ok := deliveryhttp.BearerToken(r)
+		if !ok {
+			deny(w, "missing or malformed authorization header")
 			return
 		}
-		userID, role, err := issuer.Verify(strings.TrimSpace(token))
+		userID, role, err := issuer.Verify(token)
 		if err != nil {
-			deliveryhttp.WriteError(w, http.StatusUnauthorized, deliveryhttp.ErrCodeAuthInvalidCredentials, "invalid or expired token")
+			deny(w, "invalid or expired token")
+			return
+		}
+		revoked, err := revoker.IsRevoked(r.Context(), security.HashToken(token))
+		if err != nil {
+			log.Printf("[auth-api] revocation check error: %v", err)
+			deny(w, "invalid or expired token")
+			return
+		}
+		if revoked {
+			deny(w, "invalid or expired token")
 			return
 		}
 		actor := security.Actor{UserID: userID, Role: role}

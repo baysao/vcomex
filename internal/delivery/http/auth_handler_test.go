@@ -4,6 +4,7 @@ package http
 // enumeration + response không lọt password_hash.
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -17,7 +18,7 @@ import (
 	"fcom-trading-platform/internal/usecase/permission"
 )
 
-func newAuthTestRig(t *testing.T) (*http.ServeMux, *security.TokenIssuer) {
+func newAuthTestRig(t *testing.T) (*http.ServeMux, *security.TokenIssuer, *persistence.InMemRevocationStore) {
 	t.Helper()
 	repo := persistence.NewInMemPermissionRepository()
 	svc := permission.NewPermissionService(repo, nil)
@@ -25,7 +26,8 @@ func newAuthTestRig(t *testing.T) (*http.ServeMux, *security.TokenIssuer) {
 	if err != nil {
 		t.Fatalf("NewTokenIssuer error: %v", err)
 	}
-	h := NewAuthHandler(svc, issuer, time.Hour)
+	revoker := persistence.NewInMemRevocationStore()
+	h := NewAuthHandler(svc, issuer, revoker, time.Hour)
 
 	ctx := t.Context()
 	user, err := svc.CreateUser(ctx, permission.CreateUserRequest{
@@ -58,7 +60,7 @@ func newAuthTestRig(t *testing.T) (*http.ServeMux, *security.TokenIssuer) {
 
 	mux := http.NewServeMux()
 	h.Register(mux)
-	return mux, issuer
+	return mux, issuer, revoker
 }
 
 func doAuthLogin(t *testing.T, mux *http.ServeMux, username, password string) *httptest.ResponseRecorder {
@@ -77,7 +79,7 @@ func jsonString(s string) string {
 }
 
 func TestAuthHandler_LoginSuccessEnvelope(t *testing.T) {
-	mux, issuer := newAuthTestRig(t)
+	mux, issuer, _ := newAuthTestRig(t)
 	rr := doAuthLogin(t, mux, "login_api", "Mat-khau-dung-01")
 	if rr.Code != http.StatusOK {
 		t.Fatalf("status = %d, body = %s", rr.Code, rr.Body.String())
@@ -113,7 +115,7 @@ func TestAuthHandler_LoginSuccessEnvelope(t *testing.T) {
 }
 
 func TestAuthHandler_WrongAndGhostIdentical401(t *testing.T) {
-	mux, _ := newAuthTestRig(t)
+	mux, _, _ := newAuthTestRig(t)
 	wrong := doAuthLogin(t, mux, "login_api", "sai-mat-khau")
 	ghost := doAuthLogin(t, mux, "khong-ton-tai", "bat-ky-gi")
 	for name, rr := range map[string]*httptest.ResponseRecorder{"wrong": wrong, "ghost": ghost} {
@@ -144,7 +146,7 @@ func TestAuthHandler_WrongAndGhostIdentical401(t *testing.T) {
 }
 
 func TestAuthHandler_Locked403(t *testing.T) {
-	mux, _ := newAuthTestRig(t)
+	mux, _, _ := newAuthTestRig(t)
 	rr := doAuthLogin(t, mux, "login_locked", "Mat-khau-dung-01")
 	if rr.Code != http.StatusForbidden {
 		t.Fatalf("status = %d, body = %s", rr.Code, rr.Body.String())
@@ -161,9 +163,78 @@ func TestAuthHandler_Locked403(t *testing.T) {
 }
 
 func TestAuthHandler_Empty400(t *testing.T) {
-	mux, _ := newAuthTestRig(t)
+	mux, _, _ := newAuthTestRig(t)
 	rr := doAuthLogin(t, mux, "", "")
 	if rr.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d, body = %s", rr.Code, rr.Body.String())
+	}
+}
+
+func doAuthLogout(t *testing.T, mux *http.ServeMux, token string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest("POST", "/api/v1/backoffice/auth/logout", nil)
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	rr := httptest.NewRecorder()
+	mux.ServeHTTP(rr, req)
+	return rr
+}
+
+func TestAuthHandler_LogoutRevokes(t *testing.T) {
+	mux, issuer, revoker := newAuthTestRig(t)
+	login := doAuthLogin(t, mux, "login_api", "Mat-khau-dung-01")
+	var env struct {
+		Data struct {
+			Token string `json:"token"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(login.Body.Bytes(), &env); err != nil {
+		t.Fatalf("decode error: %v", err)
+	}
+	if _, _, err := issuer.Verify(env.Data.Token); err != nil {
+		t.Fatalf("token phải sống trước logout: %v", err)
+	}
+	rr := doAuthLogout(t, mux, env.Data.Token)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("logout status = %d, body = %s", rr.Code, rr.Body.String())
+	}
+	var out struct {
+		Data struct {
+			Revoked bool `json:"revoked"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &out); err != nil {
+		t.Fatalf("decode error: %v", err)
+	}
+	if !out.Data.Revoked {
+		t.Fatal("response phải báo revoked=true")
+	}
+	// Store phải biết token này đã chết (middleware đọc đúng chỗ này).
+	revoked, err := revoker.IsRevoked(context.Background(), security.HashToken(env.Data.Token))
+	if err != nil {
+		t.Fatalf("IsRevoked error: %v", err)
+	}
+	if !revoked {
+		t.Fatal("token sau logout phải IsRevoked=true")
+	}
+	// Token đã revoke: verify chữ ký vẫn OK ở tầng issuer (revoke là tầng
+	// store) — nhưng store phải biết. Kiểm tra qua logout lại với cùng token:
+	// verify vẫn pass (chưa hết hạn) nên logout lần 2 vẫn 200 (idempotent).
+	rr2 := doAuthLogout(t, mux, env.Data.Token)
+	if rr2.Code != http.StatusOK {
+		t.Fatalf("logout lại phải idempotent 200, nhận %d", rr2.Code)
+	}
+}
+
+func TestAuthHandler_LogoutNoToken401(t *testing.T) {
+	mux, _, _ := newAuthTestRig(t)
+	rr := doAuthLogout(t, mux, "")
+	if rr.Code != http.StatusUnauthorized {
+		t.Fatalf("logout không token phải 401, nhận %d", rr.Code)
+	}
+	rr = doAuthLogout(t, mux, "token-gia-mao")
+	if rr.Code != http.StatusUnauthorized {
+		t.Fatalf("logout token giả phải 401, nhận %d", rr.Code)
 	}
 }

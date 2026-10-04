@@ -14,6 +14,7 @@ package http
 // ==============================================================================
 
 import (
+	"context"
 	"log"
 	"net/http"
 	"strings"
@@ -38,25 +39,47 @@ const (
 // defaultLoginTTL là thời hạn token đăng nhập Backoffice (nội bộ, ca làm việc).
 const defaultLoginTTL = 8 * time.Hour
 
-// AuthHandler phục vụ endpoint đăng nhập Backoffice.
+// AuthHandler phục vụ endpoint đăng nhập/đăng xuất Backoffice.
 type AuthHandler struct {
-	svc    *permission.PermissionService
-	issuer *security.TokenIssuer
-	ttl    time.Duration
+	svc     *permission.PermissionService
+	issuer  *security.TokenIssuer
+	revoker RevocationStore
+	ttl     time.Duration
 }
 
-// NewAuthHandler khởi tạo handler với service + token issuer đã cấu hình.
-func NewAuthHandler(svc *permission.PermissionService, issuer *security.TokenIssuer, ttl time.Duration) *AuthHandler {
+// RevocationStore là denylist tối thiểu mà handler cần (tránh import vòng
+// với package persistence: định nghĩa tại nơi dùng).
+type RevocationStore interface {
+	Revoke(ctx context.Context, tokenHash string, expiresAt time.Time) error
+	IsRevoked(ctx context.Context, tokenHash string) (bool, error)
+	PurgeExpired(ctx context.Context) error
+}
+
+// NewAuthHandler khởi tạo handler với service + token issuer + revocation
+// store đã cấu hình.
+func NewAuthHandler(svc *permission.PermissionService, issuer *security.TokenIssuer, revoker RevocationStore, ttl time.Duration) *AuthHandler {
 	if ttl <= 0 {
 		ttl = defaultLoginTTL
 	}
-	return &AuthHandler{svc: svc, issuer: issuer, ttl: ttl}
+	return &AuthHandler{svc: svc, issuer: issuer, revoker: revoker, ttl: ttl}
 }
 
-// Register gắn route auth vào mux. Route này PUBLIC — middleware xác thực
-// trong main.go phải loại trừ prefix /api/v1/backoffice/auth/.
+// Register gắn route auth vào mux. Cả hai route đều PUBLIC — middleware xác
+// thực trong main.go phải loại trừ prefix /api/v1/backoffice/auth/.
 func (h *AuthHandler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/backoffice/auth/login", h.Login)
+	mux.HandleFunc("POST /api/v1/backoffice/auth/logout", h.Logout)
+}
+
+// BearerToken tách token khỏi header Authorization. Trả false khi thiếu hoặc
+// sai định dạng — main.go tái dùng để middleware và handler thống nhất.
+func BearerToken(r *http.Request) (string, bool) {
+	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	token = strings.TrimSpace(token)
+	if !ok || token == "" {
+		return "", false
+	}
+	return token, true
 }
 
 // --- DTO --------------------------------------------------------------------
@@ -96,6 +119,34 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	WriteSuccess(w, &loginResponse{User: user, Token: token, ExpiresAt: expiresAt})
+}
+
+// Logout thu hồi token của caller: verify OK thì ghi hash vào denylist tới
+// đúng thời điểm token tự hết hạn, rồi purge lazy. Thiếu/giả token ⇒ 401 và
+// KHÔNG ghi store. Không bao giờ echo token hay log token.
+func (h *AuthHandler) Logout(w http.ResponseWriter, r *http.Request) {
+	token, ok := BearerToken(r)
+	if !ok {
+		WriteError(w, http.StatusUnauthorized, ErrCodeAuthInvalidCredentials, "missing or malformed authorization header")
+		return
+	}
+	if _, _, err := h.issuer.Verify(token); err != nil {
+		WriteError(w, http.StatusUnauthorized, ErrCodeAuthInvalidCredentials, "invalid or expired token")
+		return
+	}
+	expiresAt, err := h.issuer.Expiry(token)
+	if err != nil {
+		WriteError(w, http.StatusUnauthorized, ErrCodeAuthInvalidCredentials, "invalid or expired token")
+		return
+	}
+	if err := h.revoker.Revoke(r.Context(), security.HashToken(token), expiresAt); err != nil {
+		log.Printf("[auth-api] revoke error trace_id=%s: %v", TraceIDFrom(r), err)
+		WriteError(w, http.StatusInternalServerError, CodeInternalError,
+			"lỗi nội bộ, vui lòng báo lại mã trace_id")
+		return
+	}
+	_ = h.revoker.PurgeExpired(r.Context())
+	WriteSuccess(w, map[string]bool{"revoked": true})
 }
 
 // writeAuthDomainError phân loại lỗi service → mã HTTP. Message sai credentials

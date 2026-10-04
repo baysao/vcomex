@@ -7,7 +7,7 @@
 // Hết hạn theo `expires_at` ⇒ coi như chưa đăng nhập. Logout xóa cả hai.
 // KHÔNG lưu password ở bất kỳ đâu.
 
-import React, { createContext, useContext, useState } from 'react';
+import React, { createContext, useContext, useEffect, useState } from 'react';
 import {
   login as apiLogin,
   logout as apiLogout,
@@ -23,6 +23,7 @@ interface BackofficeContextType {
   currentUserId: string;
   currentUserName: string;
   isAuthenticated: boolean;
+  sessionReady: boolean;
   login: (username: string, password: string) => Promise<boolean>;
   logout: () => void;
 }
@@ -48,6 +49,7 @@ const BackofficeContext = createContext<BackofficeContextType>({
   currentUserId: '',
   currentUserName: '',
   isAuthenticated: false,
+  sessionReady: false,
   login: async () => false,
   logout: () => {},
 });
@@ -57,9 +59,17 @@ export function useBackoffice() {
 }
 
 export function BackofficeProvider({ children }: { children: React.ReactNode }) {
-  // Lazy init từ localStorage; getStoredSession đã bọc try/catch cho SSR
-  // và tự loại session hết hạn.
-  const [session, setSession] = useState<BackofficeSession | null>(() => getStoredSession());
+  // 09-19-FIX: two-pass khởi tạo — server và lần render client đầu tiên đều
+  // ra `null` (HTML khớp, hết hydration mismatch). Session thật chỉ đọc từ
+  // localStorage trong effect sau mount. KHÔNG lazy-init từ storage trong
+  // useState (đó chính là nguồn lệch server/client).
+  const [session, setSession] = useState<BackofficeSession | null>(null);
+  const [sessionReady, setSessionReady] = useState(false);
+
+  useEffect(() => {
+    setSession(getStoredSession());
+    setSessionReady(true);
+  }, []);
 
   const login = async (username: string, password: string): Promise<boolean> => {
     // Lỗi (AuthApiError) ném thẳng cho caller hiện message — không nuốt.
@@ -75,8 +85,11 @@ export function BackofficeProvider({ children }: { children: React.ReactNode }) 
   };
 
   const logout = () => {
-    apiLogout();
+    // Gọi server TRƯỚC khi xóa state để apiLogout còn đọc được token từ
+    // storage; state xóa ngay để UI phản ứng tức thì (redirect ở layout).
+    const done = apiLogout();
     setSession(null);
+    void done;
   };
 
   const user = session?.user ?? null;
@@ -87,6 +100,7 @@ export function BackofficeProvider({ children }: { children: React.ReactNode }) 
       currentUserId: user?.id ?? '',
       currentUserName: user?.full_name ?? '',
       isAuthenticated: session !== null,
+      sessionReady,
       login,
       logout,
     }}>

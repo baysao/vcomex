@@ -224,38 +224,17 @@ function ChildLinks({ hrefs }: { hrefs: string[] }) {
 function BackofficeShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { currentRole, currentUserId, currentUserName, isAuthenticated, logout } = useBackoffice();
+  const { currentRole, currentUserId, currentUserName, isAuthenticated, sessionReady, logout } = useBackoffice();
+
+  // 09-19-FIX: TẤT CẢ hooks nằm trên mọi early return — render đi đường nào
+  // cũng chạy cùng số hooks (hết lỗi rendered-more-hooks). Thứ tự hooks cố
+  // định, không phụ thuộc auth/pathname.
   const [theme, setTheme] = useState<AppTheme>('dark');
-
-  // 09-19: guard đăng nhập. Chưa auth mà vào trang con ⇒ về login; đã auth
-  // mà ở login ⇒ về dashboard. Trang login render trần (không sidebar) để
-  // không flash nội dung vận hành trước redirect.
-  const isLoginPage = pathname === '/backoffice/login';
-  useEffect(() => {
-    if (!isAuthenticated && !isLoginPage) {
-      router.replace('/backoffice/login');
-    } else if (isAuthenticated && isLoginPage) {
-      router.replace('/backoffice');
-    }
-  }, [isAuthenticated, isLoginPage, router]);
-
-  if (isLoginPage) {
-    return <>{children}</>;
-  }
-  if (!isAuthenticated) {
-    return null;
-  }
 
   // Đồng bộ với theme đã persisted sau mount (SSR luôn dark → tránh lệch hydration).
   useEffect(() => {
     setTheme(getStoredTheme());
   }, []);
-
-  const toggleTheme = () => {
-    const next: AppTheme = theme === 'dark' ? 'light' : 'dark';
-    setTheme(next);
-    applyTheme(next);
-  };
 
   // 09-01-FIX UAT-002: tree menu expanded state. Default: group containing
   // current route open; user toggles preserved afterwards.
@@ -266,6 +245,37 @@ function BackofficeShell({ children }: { children: React.ReactNode }) {
       setExpanded((prev) => (prev[hit.label] ? prev : { ...prev, [hit.label]: true }));
     }
   }, [pathname]);
+
+  // 09-19(-FIX): guard đăng nhập. Chưa auth mà vào trang con ⇒ về login;
+  // đã auth mà ở login ⇒ về dashboard. Chỉ redirect khi session đã ready để
+  // không đá nhầm trong nhịp blank đầu. Trang login render trần (không
+  // sidebar) để không flash nội dung vận hành trước redirect.
+  const isLoginPage = pathname === '/backoffice/login';
+  useEffect(() => {
+    if (!sessionReady) return;
+    if (!isAuthenticated && !isLoginPage) {
+      router.replace('/backoffice/login');
+    } else if (isAuthenticated && isLoginPage) {
+      router.replace('/backoffice');
+    }
+  }, [sessionReady, isAuthenticated, isLoginPage, router]);
+
+  // Render sau khi mọi hooks đã chạy xong ở trên.
+  if (!sessionReady) {
+    return null;
+  }
+  if (isLoginPage) {
+    return <>{children}</>;
+  }
+  if (!isAuthenticated) {
+    return null;
+  }
+
+  const toggleTheme = () => {
+    const next: AppTheme = theme === 'dark' ? 'light' : 'dark';
+    setTheme(next);
+    applyTheme(next);
+  };
 
   const toggleGroup = (label: string) => {
     setExpanded((prev) => ({ ...prev, [label]: !prev[label] }));
