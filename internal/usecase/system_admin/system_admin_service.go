@@ -8,6 +8,7 @@ import (
 
 	"fcom-trading-platform/internal/domain/entity"
 	"fcom-trading-platform/internal/domain/port"
+	"fcom-trading-platform/internal/infrastructure/security"
 )
 
 var (
@@ -18,10 +19,32 @@ var (
 
 type SystemAdminService struct {
 	repo port.SystemAdminRepository
+	// rbacGuard chỉ dùng để GHI VẾT vi phạm SoD. SoD vẫn được chặn bởi so sánh
+	// `MakerID == checkerID` tại chỗ (giữ nguyên lỗi trả về ⇒ không đổi contract
+	// HTTP); guard bổ sung phần **kiểm toán** mà so sánh trần không có.
+	//
+	// 09-28: trước đây hai chỗ này chặn SoD rồi bỏ qua, không ghi `audit_logs` ⇒
+	// vi phạm maker-tự-duyệt trên chi nhánh không có dấu vết SEV-1.
+	rbacGuard *security.RBACGuard
 }
 
-func NewSystemAdminService(repo port.SystemAdminRepository) *SystemAdminService {
-	return &SystemAdminService{repo: repo}
+// NewSystemAdminService nhận `rbacGuard` (có thể nil ở test) để ghi vết vi phạm
+// SoD. Truyền nil vẫn hành xử đúng như trước (chặn SoD, không ghi vết) — nhưng
+// production **phải** truyền guard thật, xem `main.go`.
+func NewSystemAdminService(repo port.SystemAdminRepository, guard *security.RBACGuard) *SystemAdminService {
+	return &SystemAdminService{repo: repo, rbacGuard: guard}
+}
+
+// logSoDBreach ghi vết vi phạm maker-tự-duyệt vào chuỗi audit bất biến.
+//
+// Dùng `EnforceSoD` như một **side-effect**: nó trả lỗi khi `checkerID == makerID`
+// — đúng trường hợp ta đang ở — và ghi bản ghi SEV-1 trước khi trả. Bỏ qua giá
+// trị về (`_ =`) vì caller đã tự trả `ErrMakerCheckerSame` để giữ nguyên contract.
+func (s *SystemAdminService) logSoDBreach(checkerID, resource, resourceID string) {
+	if s.rbacGuard == nil {
+		return
+	}
+	_ = s.rbacGuard.EnforceSoD(checkerID, checkerID, resource+"/"+resourceID)
 }
 
 // Branch Management (Maker-Checker GD 9999/9998/9997)
@@ -58,6 +81,7 @@ func (s *SystemAdminService) ApproveBranch(ctx context.Context, reqUserRole, bra
 
 	// SoD Rule: Checker cannot be Maker
 	if branch.MakerID == checkerID {
+		s.logSoDBreach(checkerID, "branch", branch.ID)
 		return ErrMakerCheckerSame
 	}
 
@@ -82,6 +106,7 @@ func (s *SystemAdminService) RejectBranch(ctx context.Context, reqUserRole, bran
 	}
 
 	if branch.MakerID == checkerID {
+		s.logSoDBreach(checkerID, "branch", branch.ID)
 		return ErrMakerCheckerSame
 	}
 

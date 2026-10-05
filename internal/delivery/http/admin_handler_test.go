@@ -29,7 +29,7 @@ func newSystemAdminRepo() port.SystemAdminRepository {
 
 func newAdminTestMux() *http.ServeMux {
 	mux := http.NewServeMux()
-	NewAdminHandler(system_admin.NewSystemAdminService(newSystemAdminRepo())).Register(mux)
+	NewAdminHandler(system_admin.NewSystemAdminService(newSystemAdminRepo(), nil)).Register(mux)
 	return mux
 }
 
@@ -195,7 +195,7 @@ func TestAdminHandler_MakerCannotSelfApprove(t *testing.T) {
 
 // Không phải Admin thì không đụng được vào nhánh ghi.
 func TestAdminHandler_NonAdminForbidden(t *testing.T) {
-	svc := system_admin.NewSystemAdminService(newSystemAdminRepo())
+	svc := system_admin.NewSystemAdminService(newSystemAdminRepo(), nil)
 	mux := http.NewServeMux()
 	NewAdminHandler(svc).Register(mux)
 
@@ -271,7 +271,7 @@ func TestAdminHandler_CalendarAndTemplateAndSessions(t *testing.T) {
 // tay — gate trước đây không thấy.
 func TestAdminHandler_KillSessionPaths(t *testing.T) {
 	sysRepo := newSystemAdminRepo()
-	svc := system_admin.NewSystemAdminService(sysRepo)
+	svc := system_admin.NewSystemAdminService(sysRepo, nil)
 	mux := http.NewServeMux()
 	NewAdminHandler(svc).Register(mux)
 	ctx := t.Context()

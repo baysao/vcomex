@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"time"
 
 	"fcom-trading-platform/internal/domain/entity"
@@ -14,8 +15,8 @@ import (
 
 // Sentinel errors cho Backoffice Approval
 var (
-	ErrTransactionNotFound             = errors.New("cash transaction not found")
-	ErrTransactionNotPending           = errors.New("transaction is not in pending status")
+	ErrTransactionNotFound              = errors.New("cash transaction not found")
+	ErrTransactionNotPending            = errors.New("transaction is not in pending status")
 	ErrMakerCannotApproveOwnTransaction = errors.New("SoD violation: maker cannot approve own transaction")
 )
 
@@ -62,6 +63,19 @@ func NewCashApprovalUseCase(
 	}
 }
 
+// logSoDBreach ghi vết vi phạm maker-tự-duyệt vào chuỗi audit bất biến.
+//
+// Dùng `EnforceSoD` như **side-effect**: nó trả lỗi khi `checkerID == makerID` —
+// đúng trường hợp ta đang ở — và ghi bản ghi SEV-1 trước khi trả. Bỏ qua giá
+// trị về (`_ =`) vì caller đã tự trả `ErrMakerCannotApproveOwnTransaction` để
+// giữ nguyên contract HTTP.
+func (uc *CashApprovalUseCase) logSoDBreach(checkerID, resource, resourceID string) {
+	if uc.rbacGuard == nil {
+		return
+	}
+	_ = uc.rbacGuard.EnforceSoD(checkerID, checkerID, resource+"/"+resourceID)
+}
+
 // GetPendingTransactions truy vấn giao dịch có trạng thái PENDING/PENDING_APPROVAL
 func (uc *CashApprovalUseCase) GetPendingTransactions(ctx context.Context, filter PendingFilter) ([]entity.CashTransaction, error) {
 	return uc.txnRepo.FindPending(ctx, filter)
@@ -80,8 +94,15 @@ func (uc *CashApprovalUseCase) ApproveTransaction(
 		return fmt.Errorf("%w: id=%d", ErrTransactionNotFound, transID)
 	}
 
-	// 2. Kiểm tra nguyên tắc Bất kiêm nhiệm: maker_id != checker_id
+	// 2. Kiểm tra nguyên tắc Bất kiêm nhiệm: maker_id != checker_id.
+	//
+	// 09-28: trước đây so sánh thẳng ở đây, **không** gọi `RBACGuard.EnforceSoD`
+	// dù use case đã giữ sẵn `uc.rbacGuard`. Hệ quả: vi phạm SoD bị chặn đúng
+	// (HTTP 403) nhưng **không ghi vào `audit_logs`** ⇒ mất dấu vết SEV-1.
+	// Gọi guard để có cả chặn lẫn ghi vết; vẫn trả lỗi cũ để không đổi contract
+	// HTTP của caller.
 	if trans.MakerID == checkerID {
+		uc.logSoDBreach(checkerID, "cash_transaction", strconv.FormatInt(transID, 10))
 		return ErrMakerCannotApproveOwnTransaction
 	}
 
@@ -170,8 +191,9 @@ func (uc *CashApprovalUseCase) RejectTransaction(
 		return fmt.Errorf("%w: id=%d", ErrTransactionNotFound, transID)
 	}
 
-	// 2. Kiểm tra SoD
+	// 2. Kiểm tra SoD — gọi guard để ghi vết SEV-1, xem giải thích ở `ApproveTransaction`.
 	if trans.MakerID == checkerID {
+		uc.logSoDBreach(checkerID, "cash_transaction", strconv.FormatInt(transID, 10))
 		return ErrMakerCannotApproveOwnTransaction
 	}
 

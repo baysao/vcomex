@@ -57,6 +57,11 @@ func (m *mockAuditTrailRepo) MarkWORMUploaded(ctx context.Context, logIDs []int6
 	return nil
 }
 
+// GetChain thêm ở 09-28 khi `port.AuditTrailRepository` yêu cầu đọc cả chuỗi.
+func (m *mockAuditTrailRepo) GetChain(ctx context.Context, limit int) ([]*entity.AuditLog, error) {
+	return nil, nil
+}
+
 func TestAlertDispatcher_DispatchCallMargin(t *testing.T) {
 	ctx := context.Background()
 	notifier := &mockAlertNotifier{}

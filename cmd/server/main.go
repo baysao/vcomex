@@ -464,7 +464,10 @@ func main() {
 	} else {
 		log.Printf("permission: DB_HOST unset — running IN-MEMORY (data not persisted)")
 	}
-	permService := permission.NewPermissionService(permRepo, security.NewRBACGuard(nil))
+	// Giữ tham chiếu tới guard để `SetAuditLogger` gắn WORM logger sau khi có
+	// `dbPool` (09-28) — xem ghi chú ở `RBACGuard.SetAuditLogger`.
+	permGuard := security.NewRBACGuard(nil)
+	permService := permission.NewPermissionService(permRepo, permGuard)
 	if envOr("DB_HOST", "") == "" {
 		// Seed 1 group ACTIVE + 1 admin để dev-server mở lên là có dữ liệu mẫu
 		// như INITIAL_USERS của frontend.
@@ -493,14 +496,51 @@ func main() {
 	} else {
 		log.Printf("customer: DB_HOST unset - running IN-MEMORY (data not persisted)")
 	}
+	// `custGuard` giữ tham chiếu để gắn WORM logger sau (09-28) — xem
+	// `RBACGuard.SetAuditLogger`.
+	custGuard := security.NewRBACGuard(nil)
 	custService := customer.NewCustomerService(
 		custRepo,
 		subRepo,
-		security.NewRBACGuard(nil),
+		custGuard,
 		&customer.MockEventPublisher{},
 		&customer.MockMXVClient{},
 	)
 	custHandler := deliveryhttp.NewCustomerHandler(custService)
+
+	// ── 09-28: Audit trail (chuỗi băm bất biến) ────────────────────────────
+	//
+	// Trước đây `audit_logs` có bảng (từ `000003`) nhưng **không có adapter nào**
+	// và `main.go` truyền `nil` cho cả 3 `NewRBACGuard(...)` ⇒ mọi vi phạm SEV-1
+	// của RBAC/SoD bị `logViolation` vứt đi im lặng, bảng luôn rỗng.
+	//
+	// `ChainAuditLogger` là lớp nối duy nhất giữa `RBACGuard` (tầng hạ tầng) và
+	// `HashChainService` (tầng domain); nó **không tự tính hash** — `AppendLog` đã
+	// lo việc đó. Xem `internal/infrastructure/security/chain_audit_logger.go`.
+	//
+	// Đặt ở đây (sau khi `dbPool` sẵn sàng) vì `loanGuard`/`permService`/
+	// `custService` ở trên đã dựng với logger nil; chúng chỉ dùng logger để ghi
+	// vi phạm nên guard **trỏ cùng một** instance sau khi dựng ở đây.
+	auditMemRepo := inmemory.NewInMemoryAuditTrailRepository()
+	var auditTrailRepo port.AuditTrailRepository = auditMemRepo
+	if dbPool != nil {
+		auditTrailRepo = postgres.NewPgAuditTrailRepository(dbPool)
+		auditCfg := postgres.ConfigFromEnv()
+		log.Printf("security: PostgreSQL enabled host=%s db=%s; audit_logs persistent "+
+			"(hash chain SHA-256, WORM retention 5 nam)", auditCfg.Host, auditCfg.Database)
+	} else {
+		log.Printf("security: DB_HOST unset - audit trail IN-MEMORY (khong phai WORM, mat khi restart)")
+	}
+	auditLogger, err := security.NewChainAuditLogger(auditTrailRepo)
+	if err != nil {
+		// Không fallback im lặng: mất audit trail là mất dấu vết tuân thủ. Chặn
+		// khởi động thành công với log thiếu kiểm toán là cách sai.
+		log.Fatalf("khong khoi dong duoc audit logger: %v", err)
+	}
+	// Gắn lại logger vào các guard đã dựng với nil.
+	loanGuard.SetAuditLogger(auditLogger)
+	permGuard.SetAuditLogger(auditLogger)
+	custGuard.SetAuditLogger(auditLogger)
 
 	// Orders/Operations (09-24): PG adapter khi co DB (song sot restart),
 	// RAM khi in-memory. Duong nong FIX (`POST /orders`, orderUC tren
@@ -547,9 +587,19 @@ func main() {
 	} else {
 		log.Printf("risk: DB_HOST unset - running IN-MEMORY (data not persisted)")
 	}
-	sysAdminService := systemadmin.NewSystemAdminService(sysAdminRepo)
+	// Truyền guard CÓ audit logger: hai chỗ SoD của service này (duyệt/từ chối
+	// chi nhánh) dùng nó chỉ để ghi vết SEV-1 — xem `logSoDBreach` (09-28).
+	sysAdminService := systemadmin.NewSystemAdminService(sysAdminRepo, security.NewRBACGuard(auditLogger))
 	adminHandler := deliveryhttp.NewAdminHandler(sysAdminService)
 	paramsHandler := deliveryhttp.NewParamsHandler(productConfigRepo)
+	// Màn RBAC & Audit Trail: đọc chuỗi băm + xác thực toàn vẹn thật (09-28).
+	// `auditChainSvc` dùng chung `auditTrailRepo` với `ChainAuditLogger` nên
+	// đỉnh chuỗi mà endpoint báo là cùng chuỗi mà vi phạm SEV-1 được ghi vào.
+	auditChainSvc, err := security.NewHashChainService(auditTrailRepo)
+	if err != nil {
+		log.Fatalf("khong khoi dong duoc hash chain service: %v", err)
+	}
+	securityHandler := deliveryhttp.NewSecurityHandler(auditTrailRepo, auditChainSvc)
 	// `orderBrokerRepo` đã dùng cho `ordersHandler` — truyền chung để RiskService
 	// hủy lệnh chờ ghi đúng nơi lệnh đang nằm (PG khi có DB).
 	riskService := risk.NewRiskService(riskRepo, orderBrokerRepo)
@@ -588,6 +638,7 @@ func main() {
 	// phien + 7 aggregate tham so. Qua Bearer middleware ben duoi.
 	adminHandler.Register(mux)
 	paramsHandler.Register(mux)
+	securityHandler.Register(mux)
 	// Risk (09-26 Task 2) envelope §1.3: trạng thái AF, vi phạm ký quỹ, lệnh
 	// chờ hủy, vị thế buộc đóng. Qua Bearer middleware bên dưới.
 	riskHandler.Register(mux)

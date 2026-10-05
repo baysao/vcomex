@@ -85,6 +85,15 @@ const nextConfig = {
         source: '/api/v1/backoffice/risk/:path*',
         destination: `${apiOrigin}/api/v1/backoffice/risk/:path*`,
       },
+      // 09-28 Task 2: security (chuỗi audit bất biến). Thiếu mục này thì
+      // `/api/v1/backoffice/security/audit` rơi vào router của Next ⇒ trả
+      // **HTML 404** chứ không phải JSON, và client báo "Phản hồi không phải
+      // JSON hợp lệ" — đúng loại lỗi mà màn dữ liệu mô phỏng đã che giấu suốt
+      // từ trước.
+      {
+        source: '/api/v1/backoffice/security/:path*',
+        destination: `${apiOrigin}/api/v1/backoffice/security/:path*`,
+      },
     ];
   },
 };

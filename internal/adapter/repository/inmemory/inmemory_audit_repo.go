@@ -93,6 +93,21 @@ func (r *InMemoryAuditTrailRepository) MarkWORMUploaded(ctx context.Context, log
 	return nil
 }
 
+// GetChain trả chuỗi băm theo thứ tự mắt xích (cũ → mới), xem `port.AuditTrailRepository.GetChain`.
+func (r *InMemoryAuditTrailRepository) GetChain(ctx context.Context, limit int) ([]*entity.AuditLog, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	list := make([]*entity.AuditLog, 0, len(r.logs))
+	for _, l := range r.logs {
+		if limit > 0 && len(list) >= limit {
+			break
+		}
+		copied := *l
+		list = append(list, &copied)
+	}
+	return list, nil
+}
+
 // GetAll trả về toàn bộ bản ghi audit log
 func (r *InMemoryAuditTrailRepository) GetAll() []*entity.AuditLog {
 	r.mu.RLock()

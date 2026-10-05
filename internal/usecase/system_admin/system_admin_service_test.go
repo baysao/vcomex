@@ -13,7 +13,7 @@ import (
 
 func TestSystemAdminService_BranchMakerChecker(t *testing.T) {
 	repo := inmemory.NewInMemorySystemAdminRepository()
-	svc := system_admin.NewSystemAdminService(repo)
+	svc := system_admin.NewSystemAdminService(repo, nil)
 	ctx := context.Background()
 
 	// 1. Non-admin create fails
@@ -53,7 +53,7 @@ func TestSystemAdminService_BranchMakerChecker(t *testing.T) {
 
 func TestSystemAdminService_CalendarAndTemplates(t *testing.T) {
 	repo := inmemory.NewInMemorySystemAdminRepository()
-	svc := system_admin.NewSystemAdminService(repo)
+	svc := system_admin.NewSystemAdminService(repo, nil)
 	ctx := context.Background()
 
 	// Calendar
@@ -97,7 +97,7 @@ func TestSystemAdminService_CalendarAndTemplates(t *testing.T) {
 
 func TestSystemAdminService_SessionManagement(t *testing.T) {
 	repo := inmemory.NewInMemorySystemAdminRepository()
-	svc := system_admin.NewSystemAdminService(repo)
+	svc := system_admin.NewSystemAdminService(repo, nil)
 	ctx := context.Background()
 
 	sess1 := &entity.SystemSession{SessionID: "s1", UserID: "U001", UserRole: "ROLE_BROKER", IPAddress: "10.0.0.1", UserAgent: "Chrome"}

@@ -90,7 +90,18 @@ func NewAuditLog(
 		return nil, errors.New("audit action fields are required")
 	}
 
-	now := time.Now().UTC()
+	// PHẢI cắt còn **microsecond** trước khi băm.
+	//
+	// `time.Now()` trả nanosecond, còn `TIMESTAMPTZ` của PostgreSQL chỉ lưu
+	// microsecond. `CalculateHash` băm trên `Timestamp.Format(RFC3339Nano)`, nên
+	// bản ghi lưu xong đọc lại sẽ có chuỗi thời gian khác ⇒ hash tính lại lệch ⇒
+	// `VerifyIntegrity` báo "tampered" trên **bản ghi chưa từng bị sửa**. Lỗi này
+	// vô hình khi chỉ chạy RAM (không đi qua DB); chỉ lộ khi lưu PostgreSQL
+	// (phát hiện 09-28 khi làm `PgAuditTrailRepository`).
+	//
+	// Nguyên tắc: **chỉ băm những gì lưu trữ còn giữ được.** Cắt trước khi băm
+	// còn sửa được; để adapter tự cắt lúc ghi thì hash đã tính trên giá trị khác.
+	now := time.Now().UTC().Truncate(time.Microsecond)
 	retentionUntil := now.AddDate(5, 0, 0) // Lưu trữ 5 năm theo quy chuẩn pháp lý
 
 	log := &AuditLog{

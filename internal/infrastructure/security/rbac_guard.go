@@ -81,7 +81,7 @@ type SecurityViolationEntry struct {
 	Severity          string    `json:"severity"`
 	ViolationType     string    `json:"violation_type"`
 	ActorUserID       string    `json:"actor_user_id"`
-	ActorUsername      string    `json:"actor_username"`
+	ActorUsername     string    `json:"actor_username"`
 	ActorRole         string    `json:"actor_role"`
 	AttemptedAction   string    `json:"attempted_action"`
 	AttemptedResource string    `json:"attempted_resource"`
@@ -103,6 +103,23 @@ type RBACGuard struct {
 // NewRBACGuard khởi tạo RBAC Guard với WORM Audit Logger
 func NewRBACGuard(logger AuditLogger) *RBACGuard {
 	return &RBACGuard{auditLogger: logger}
+}
+
+// SetAuditLogger gắn WORM audit logger SAU khi guard đã được dựng.
+//
+// 09-28: `RBACGuard` được dựng ở nhiều nơi trong `main.go` **trước** khi
+// `dbPool` sẵn sàng, nên lúc đó chưa thể tạo logger cần pool. Thay vì dựng lại
+// cả 4 guard (kéo theo dời hàng loạt lời gọi `NewXxxService`), setter này gắn
+// logger vào đúng instance đang chạy.
+//
+// Cần thiết vì `auditLogger == nil` khiến `logViolation`/`EnforceSoD` **vứt im
+// lặng** mọi vi phạm SEV-1 — một trạng thái "chạy được nhưng không kiểm toán".
+// `SetAuditLogger` phải được gọi trước khi phục vụ request đầu tiên.
+//
+// Không đồng bộ: chỉ gọi lúc khởi động, trước khi server nhận traffic. Nếu sau
+// này cần đổi logger khi đang chạy thì phải khoá lại — chưa cần, không thêm.
+func (g *RBACGuard) SetAuditLogger(logger AuditLogger) {
+	g.auditLogger = logger
 }
 
 // SetDynamicChecker thiết lập dynamic permission checker
@@ -192,7 +209,7 @@ func (g *RBACGuard) logViolation(actor Actor, action string, resource string, vi
 		Severity:          "SEV-1",
 		ViolationType:     violationType,
 		ActorUserID:       actor.UserID,
-		ActorUsername:      actor.Username,
+		ActorUsername:     actor.Username,
 		ActorRole:         actor.Role,
 		AttemptedAction:   action,
 		AttemptedResource: resource,

@@ -21,6 +21,17 @@ type AuditTrailRepository interface {
 	GetLogsByResource(ctx context.Context, resource, resourceID string, limit int) ([]*entity.AuditLog, error)
 	GetPendingWORMBatch(ctx context.Context, limit int) ([]*entity.AuditLog, error)
 	MarkWORMUploaded(ctx context.Context, logIDs []int64, s3URI string) error
+	// GetChain trả chuỗi băm **theo đúng thứ tự mắt xích** (cũ → mới).
+	//
+	// Thêm ở 09-28 vì hai nhu cầu đều không đáp ứng được bằng method có sẵn:
+	//  1. Màn RBAC & Audit Trail cần **danh sách tất cả** bản ghi — port cũ chỉ
+	//     có `GetLogsByResource` (bắt buộc biết trước resource + id).
+	//  2. `HashChainService.VerifyFullChain` chỉ xác thực được trên **toàn chuỗi
+	//     liên tục**; đọc một đoạn rời rạc sẽ báo "broken link" giả.
+	//
+	// `limit <= 0` ⇒ không giới hạn. Thứ tự là **cũ trước** — ngược với
+	// `GetLogsByResource` (mới trước), vì đây là thứ tự kiểm toán.
+	GetChain(ctx context.Context, limit int) ([]*entity.AuditLog, error)
 }
 
 // WORMStoragePort định nghĩa Driven Port tương tác AWS S3 Object Lock (Compliance Mode 5 năm)
