@@ -32,6 +32,19 @@ const (
 )
 
 // CommodityConfig đại diện cho cấu hình Hàng hóa (HDSD 2.2.8)
+// CommodityConfig đọc bộ cột **`09_09`** của bảng `commodities`
+// (`exchange`, `min_tick_step`, `margin_original_currency`, `margin_vnd`,
+// `commodity_fee`, `price_limit_*`, `maker_id`/`checker_id`/`version_id`).
+//
+// ⇒ Bảng mang **HAI bộ tên cột**: bộ `09_09` ở đây, và bộ `000002`
+// (`exchange_code`, `min_price_step`, `initial_margin_orig`, …) đọc bởi
+// `Commodity` trong `entity/contract.go`, dùng cho core order engine.
+// Nguồn tạo thật của bảng là `migrations/000002_commodities_and_cash.up.sql`;
+// `09_09` dùng `CREATE TABLE IF NOT EXISTS` nên bị bỏ qua âm thầm, và
+// `migrations/09_27_product_config_additive_columns.up.sql` đã **thêm cột** cho
+// bộ `09_09` mà không đổi tên cột nào (quyết định option-a).
+//
+// Đổi tên bất kỳ cột nào ở đây sẽ phá miền order engine.
 type CommodityConfig struct {
 	ID                     string          `db:"id" json:"id"`
 	CommodityCode          string          `db:"commodity_code" json:"commodity_code"`
@@ -68,6 +81,11 @@ func (c *CommodityConfig) CalculateVNDMargin(fxRate decimal.Decimal) decimal.Dec
 }
 
 // ContractConfig đại diện cho hợp đồng giao dịch phái sinh cụ thể (HDSD 2.2.8)
+//
+// Đọc bộ cột **`09_09`** (`last_trading_day`, `first_notice_day`,
+// `reference_price`, `maker_id`/`checker_id`/`version_id`); bộ `000002`
+// (`last_trading_date`, `first_notice_date`, `ref_price`) đọc bởi `Contract`
+// trong `entity/contract.go` cho core order engine. Xem `CommodityConfig`.
 type ContractConfig struct {
 	ID              string          `db:"id" json:"id"`
 	CommodityCode   string          `db:"commodity_code" json:"commodity_code"`
@@ -104,27 +122,27 @@ type MarginRatioBasket struct {
 }
 
 type MarginRatioBasketItem struct {
-	ID                        string          `db:"id" json:"id"`
-	BasketID                  string          `db:"basket_id" json:"basket_id"`
-	ContractCode              string          `db:"contract_code" json:"contract_code"`
-	IndividualMarginRatioPct  decimal.Decimal `db:"individual_margin_ratio_pct" json:"individual_margin_ratio_pct"`
-	CorporateMarginRatioPct   decimal.Decimal `db:"corporate_margin_ratio_pct" json:"corporate_margin_ratio_pct"`
+	ID                       string          `db:"id" json:"id"`
+	BasketID                 string          `db:"basket_id" json:"basket_id"`
+	ContractCode             string          `db:"contract_code" json:"contract_code"`
+	IndividualMarginRatioPct decimal.Decimal `db:"individual_margin_ratio_pct" json:"individual_margin_ratio_pct"`
+	CorporateMarginRatioPct  decimal.Decimal `db:"corporate_margin_ratio_pct" json:"corporate_margin_ratio_pct"`
 }
 
 // PositionLimitBasket đại diện cho Rổ hạn mức vị thế (HDSD 2.2.10)
 type PositionLimitBasket struct {
-	ID             string                     `db:"id" json:"id"`
-	BasketCode     string                     `db:"basket_code" json:"basket_code"`
-	BasketName     string                     `db:"basket_name" json:"basket_name"`
-	Nature         string                     `db:"nature" json:"nature"` // SYSTEM, COMPLIANCE, NORMAL
-	EffectiveDate  time.Time                  `db:"effective_date" json:"effective_date"`
-	ExpiryDate     *time.Time                 `db:"expiry_date" json:"expiry_date,omitempty"`
-	Status         string                     `db:"status" json:"status"`
-	ApprovalStatus string                     `db:"approval_status" json:"approval_status"`
-	Items          []PositionLimitBasketItem  `json:"items,omitempty"`
-	MakerID        string                     `db:"maker_id" json:"maker_id"`
-	CheckerID      string                     `db:"checker_id" json:"checker_id"`
-	VersionID      int64                      `db:"version_id" json:"version_id"`
+	ID             string                    `db:"id" json:"id"`
+	BasketCode     string                    `db:"basket_code" json:"basket_code"`
+	BasketName     string                    `db:"basket_name" json:"basket_name"`
+	Nature         string                    `db:"nature" json:"nature"` // SYSTEM, COMPLIANCE, NORMAL
+	EffectiveDate  time.Time                 `db:"effective_date" json:"effective_date"`
+	ExpiryDate     *time.Time                `db:"expiry_date" json:"expiry_date,omitempty"`
+	Status         string                    `db:"status" json:"status"`
+	ApprovalStatus string                    `db:"approval_status" json:"approval_status"`
+	Items          []PositionLimitBasketItem `json:"items,omitempty"`
+	MakerID        string                    `db:"maker_id" json:"maker_id"`
+	CheckerID      string                    `db:"checker_id" json:"checker_id"`
+	VersionID      int64                     `db:"version_id" json:"version_id"`
 }
 
 type PositionLimitBasketItem struct {
@@ -142,8 +160,8 @@ type FeeScheduleConfig struct {
 	FeeCode       string            `db:"fee_code" json:"fee_code"`
 	FeeName       string            `db:"fee_name" json:"fee_name"`
 	FeeType       string            `db:"fee_type" json:"fee_type"` // TRADING_FEE, CASH_INTEREST, IM_INTEREST
-	Nature        string            `db:"nature" json:"nature"`   // SYSTEM, NORMAL, CUSTOMER
-	Scope         string            `db:"scope" json:"scope"`     // ALL, COMMODITY, CONTRACT
+	Nature        string            `db:"nature" json:"nature"`     // SYSTEM, NORMAL, CUSTOMER
+	Scope         string            `db:"scope" json:"scope"`       // ALL, COMMODITY, CONTRACT
 	MinFee        decimal.Decimal   `db:"min_fee" json:"min_fee"`
 	MaxFee        decimal.Decimal   `db:"max_fee" json:"max_fee"`
 	CalcType      string            `db:"calc_type" json:"calc_type"`   // FIXED, PERCENTAGE
@@ -169,22 +187,31 @@ type FeeScheduleItem struct {
 }
 
 // AccountTypeConfig đại diện cho Khai báo Loại hình Tài khoản (HDSD 2.2.12)
+// AccountTypeConfig đọc bộ cột **`09_09`** của bảng `account_types`
+// (`account_type_code`, `account_category`, `maintenance_margin_pct`,
+// `call_margin_pct`, `force_close_pct`, `applicable_subtype`); bộ `000001`
+// (`account_type_id`, `category`, `margin_maintenance_ratio`, …) đọc bởi
+// `AccountType` trong `entity/account.go` và bởi seed 09-23.
+//
+// 3 ngưỡng ký quỹ ở đây là `decimal.Decimal` — Rule #1. Cùng ý nghĩa với 3
+// trường `float64`→`decimal.Decimal` bên `AccountType` (09-27 sửa cả hai).
+// Xem `CommodityConfig` về cơ chế hai bộ cột.
 type AccountTypeConfig struct {
-	ID                    string          `db:"id" json:"id"`
-	AccountTypeCode       string          `db:"account_type_code" json:"account_type_code"`
-	AccountTypeName       string          `db:"account_type_name" json:"account_type_name"`
-	AccountCategory       string          `db:"account_category" json:"account_category"` // MARGIN_M, TRADING_T
-	Nature                string          `db:"nature" json:"nature"`                     // COMPLIANCE_C, SYSTEM_S, NORMAL_N
-	MarginBasketID        string          `db:"margin_basket_id" json:"margin_basket_id"`
-	LimitBasketID         string          `db:"limit_basket_id" json:"limit_basket_id"`
-	MaintenanceMarginPct  decimal.Decimal `db:"maintenance_margin_pct" json:"maintenance_margin_pct"`
-	CallMarginPct         decimal.Decimal `db:"call_margin_pct" json:"call_margin_pct"`
-	ForceClosePct         decimal.Decimal `db:"force_close_pct" json:"force_close_pct"`
-	ApplicableSubtype     string          `db:"applicable_subtype" json:"applicable_subtype"` // STANDARD, LME, SPREAD, NANO
-	Status                string          `db:"status" json:"status"`
-	MakerID               string          `db:"maker_id" json:"maker_id"`
-	CheckerID             string          `db:"checker_id" json:"checker_id"`
-	VersionID             int64           `db:"version_id" json:"version_id"`
+	ID                   string          `db:"id" json:"id"`
+	AccountTypeCode      string          `db:"account_type_code" json:"account_type_code"`
+	AccountTypeName      string          `db:"account_type_name" json:"account_type_name"`
+	AccountCategory      string          `db:"account_category" json:"account_category"` // MARGIN_M, TRADING_T
+	Nature               string          `db:"nature" json:"nature"`                     // COMPLIANCE_C, SYSTEM_S, NORMAL_N
+	MarginBasketID       string          `db:"margin_basket_id" json:"margin_basket_id"`
+	LimitBasketID        string          `db:"limit_basket_id" json:"limit_basket_id"`
+	MaintenanceMarginPct decimal.Decimal `db:"maintenance_margin_pct" json:"maintenance_margin_pct"`
+	CallMarginPct        decimal.Decimal `db:"call_margin_pct" json:"call_margin_pct"`
+	ForceClosePct        decimal.Decimal `db:"force_close_pct" json:"force_close_pct"`
+	ApplicableSubtype    string          `db:"applicable_subtype" json:"applicable_subtype"` // STANDARD, LME, SPREAD, NANO
+	Status               string          `db:"status" json:"status"`
+	MakerID              string          `db:"maker_id" json:"maker_id"`
+	CheckerID            string          `db:"checker_id" json:"checker_id"`
+	VersionID            int64           `db:"version_id" json:"version_id"`
 }
 
 func (a *AccountTypeConfig) Validate() error {

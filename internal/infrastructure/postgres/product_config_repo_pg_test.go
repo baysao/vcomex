@@ -180,46 +180,151 @@ func TestPgProductConfig_ParityWithRAM(t *testing.T) {
 		t.Fatalf("ListTradingMembers: %v", err)
 	}
 
-	// ── 4/5. Commodity + Contract — BLOCKER schema drift ─────────────────────
+	// ── 4. Commodity (gỡ chặn ở 09-27) ────────────────────────────────────────
 	//
-	// KHÔNG test ở đây. `09_09` dùng `CREATE TABLE IF NOT EXISTS` nên đã bị
-	// **bỏ qua âm thầm**: `commodities`/`contracts` đã được `000001_core_and_
-	// accounts` tạo trước với tên cột khác hẳn (`min_price_step` vs
-	// `min_tick_step`, `initial_margin_orig` vs `margin_original_currency`,
-	// `exchange_code` vs `exchange`, không có `id`/`margin_vnd`/`version_id`…).
-	// Xem `TestPgProductConfig_SchemaDriftBlocksThreeAggregates`.
-	// Tạm dùng một mã hợp đồng chỉ để các mục sau có tham chiếu.
-	const contractCode = pfx + "GOLDH6"
+	// Trước 09-27: `errSchemaDrift`. Nay migration `09_27_product_config_
+	// additive_columns` đã **thêm cột** bộ `09_09` vào bảng `000002` — adapter
+	// đọc/ghi bộ `09_09`, còn core order engine vẫn đọc bộ `000002`.
+	// Chú ý: **không** cấu hình `CommodityConfig` nào có trường cho
+	// `min_price_step`/`initial_margin_orig`/`exchange_code`/`currency` — đó là
+	// bộ cột của `000002`. Adapter tự ghi chúng từ cặp trường `09_09` tương
+	// ứng (xem `SaveCommodity`). Bảng thật bắt buộc có chúng NOT NULL.
+	comm := &entity.CommodityConfig{
+		ID: pfx + "GOLD", CommodityCode: pfx + "GOLD", CommodityName: "Vàng",
+		CommodityGroup: "METALS", Exchange: "SGT", CountryCode: "SG",
+		MinTickStep: dec25("0.01000"),
+		// `margin_original_currency` > 0: CHECK `chk_commodities_imr` của 000002
+		// áp cho cột dùng chung ⇒ `margin_vnd` về 0 sẽ bị từ chối.
+		MarginOriginalCurrency: dec25("1800.0000"),
+		ContractSize:           "1000",
+		ContractUnit:           "Gram",
+		Lot:                    1,
+		MinQty:                 1,
+		PriceQuoteDesc:         "USD/gram",
+		PriceQuoteUnit:         dec25("1.0000"),
+		ExpirationMonths:       "M1,M3,M6",
+		CurrencyCode:           "USD",
+		CommodityFee:           dec25("1.5000"),
+		Status:                 "ACTIVE",
+		PriceLimitType:         "ABSOLUTE",
+		PriceLimitValue:        dec25("2500.0000"),
+		TradingHours:           "09:00-17:00",
+		Notes:                  "test",
+		MakerID:                "maker1",
+	}
+	if err := pg.SaveCommodity(ctx, comm); err != nil {
+		t.Fatalf("SaveCommodity: %v", err)
+	}
+	if comm.VersionID != 1 {
+		t.Errorf("dòng mới phải có VersionID=1, got %d", comm.VersionID)
+	}
+	gotComm, err := pg.GetCommodity(ctx, pfx+"GOLD")
+	if err != nil {
+		t.Fatalf("GetCommodity: %v", err)
+	}
+	// Cột 09_09 phải sống sót; cột 000002 dùng chung (`contract_size`) cũng vậy.
+	if gotComm.Exchange != "SGT" || gotComm.CommodityFee.String() != "1.5" {
+		t.Errorf("đọc sai cột 09_09: %+v", gotComm)
+	}
+	if !gotComm.MinTickStep.Equal(dec25("0.01000")) || gotComm.ContractSize != "1000" {
+		t.Errorf("đọc sai cột dùng chung: %+v", gotComm)
+	}
+	if list, err := pg.ListCommodities(ctx); err != nil || len(list) == 0 {
+		t.Errorf("ListCommodities: %d dòng, err=%v", len(list), err)
+	}
+	if _, err := pg.GetCommodity(ctx, pfx+"KHONG-CO"); !errors.Is(err, persistence.ErrProductConfigNotFound) {
+		t.Errorf("GetCommodity id không tồn tại = %v, cần ErrProductConfigNotFound", err)
+	}
 
-	// 9 method bị chặn phải **báo lỗi tường minh** (`errSchemaDrift`), không
-	// được âm thầm trả zero value và cũng không được đẩy lỗi SQL khó đọc xuống
-	// tầng dưới. Đây là hợp đồng với tầng handler ở Task 4.
-	if _, err := pg.GetCommodity(ctx, pfx+"GOLD"); !errors.Is(err, errSchemaDrift) {
-		t.Fatalf("GetCommodity phải trả errSchemaDrift, got %v", err)
+	// AC-3: optimistic lock cho commodity — version lệch phải bị chặn VÀ giá
+	// trị cũ phải còn nguyên (không ghi đè âm thầm).
+	comm.CommodityFee = dec25("9.9000")
+	comm.VersionID = 99 // sai
+	if err := pg.SaveCommodity(ctx, comm); !errors.Is(err, persistence.ErrOptimisticLocking) {
+		t.Errorf("commodity version lệch phải trả ErrOptimisticLocking, got %v", err)
 	}
-	if _, err := pg.ListCommodities(ctx); !errors.Is(err, errSchemaDrift) {
-		t.Fatalf("ListCommodities phải trả errSchemaDrift, got %v", err)
+	stillComm, err := pg.GetCommodity(ctx, pfx+"GOLD")
+	if err != nil || stillComm.CommodityFee.String() != "1.5" {
+		t.Errorf("bản stale không được ghi đè: fee=%s err=%v (cần 1.5)", stillComm.CommodityFee, err)
 	}
-	if err := pg.SaveCommodity(ctx, &entity.CommodityConfig{}); !errors.Is(err, errSchemaDrift) {
-		t.Fatalf("SaveCommodity phải trả errSchemaDrift, got %v", err)
+	// Version đúng ⇒ tăng đúng 1, biểu phí mới thắng.
+	comm.VersionID = 1
+	if err := pg.SaveCommodity(ctx, comm); err != nil {
+		t.Errorf("commodity update hợp lệ: %v", err)
 	}
-	if _, err := pg.GetContract(ctx, contractCode); !errors.Is(err, errSchemaDrift) {
-		t.Fatalf("GetContract phải trả errSchemaDrift, got %v", err)
+	if comm.VersionID != 2 {
+		t.Errorf("commodity version sau update = %d, cần 2", comm.VersionID)
 	}
-	if _, err := pg.ListContracts(ctx, ""); !errors.Is(err, errSchemaDrift) {
-		t.Fatalf("ListContracts phải trả errSchemaDrift, got %v", err)
+	if got, err := pg.GetCommodity(ctx, pfx+"GOLD"); err != nil || got.CommodityFee.String() != "9.9" {
+		t.Errorf("biểu phí mới phải thắng: %s err=%v (cần 9.9)", got.CommodityFee, err)
 	}
-	if err := pg.SaveContract(ctx, &entity.ContractConfig{}); !errors.Is(err, errSchemaDrift) {
-		t.Fatalf("SaveContract phải trả errSchemaDrift, got %v", err)
+
+	// ── 5. Contract (gỡ chặn ở 09-27) ─────────────────────────────────────────
+	//
+	// FK `commodity_code` → `commodities`, nên phải tạo hàng cha trước (vừa xong).
+	const contractCode = pfx + "GOLDH6"
+	lastTrading := time.Date(2026, 5, 25, 0, 0, 0, 0, time.UTC)
+	contract := &entity.ContractConfig{
+		ID: pfx + "GOLDH6", CommodityCode: pfx + "GOLD", ContractCode: contractCode,
+		ContractName: "Vàng tháng 6/2026",
+		// Ngày là *time.Time — `first_notice_day` NULLable nên để nil (ngữ nghĩa
+		// "chưa đăng ký" là hợp lệ). `last_trading_day` thì **bắt buộc** vì cột
+		// `000002` tương ứng `last_trading_date` là NOT NULL ⇒ entity bắt buộc
+		// có, adapter copy sang. Nếu nil thì Postgres từ chối.
+		LastTradingDay: &lastTrading, FirstNoticeDay: nil,
+		ExpiryMonth: 6, ExpiryYear: 2026,
+		FloorPrice: dec25("2300.0000"), CeilingPrice: dec25("2700.0000"),
+		ReferencePrice: dec25("2500.0000"), SettlementPrice: dec25("2490.0000"),
+		Status: "TRADING", MakerID: "maker1",
 	}
-	if _, err := pg.GetAccountType(ctx, pfx+"AT"); !errors.Is(err, errSchemaDrift) {
-		t.Fatalf("GetAccountType phải trả errSchemaDrift, got %v", err)
+	if err := pg.SaveContract(ctx, contract); err != nil {
+		t.Fatalf("SaveContract: %v", err)
 	}
-	if _, err := pg.ListAccountTypes(ctx); !errors.Is(err, errSchemaDrift) {
-		t.Fatalf("ListAccountTypes phải trả errSchemaDrift, got %v", err)
+	if contract.VersionID != 1 {
+		t.Errorf("VersionID dòng mới = %d, cần 1", contract.VersionID)
 	}
-	if err := pg.SaveAccountType(ctx, &entity.AccountTypeConfig{}); !errors.Is(err, errSchemaDrift) {
-		t.Fatalf("SaveAccountType phải trả errSchemaDrift, got %v", err)
+	gotContract, err := pg.GetContract(ctx, contractCode)
+	if err != nil {
+		t.Fatalf("GetContract: %v", err)
+	}
+	// `first_notice_day` NULL (chưa đăng ký) phải đọc về nil, **không** phải
+	// zero time — cột nullable đọc vào `*time.Time`.
+	if gotContract.FirstNoticeDay != nil {
+		t.Errorf("first_notice_day NULL phai doc ve nil, got %v", *gotContract.FirstNoticeDay)
+	}
+	if gotContract.LastTradingDay == nil || !gotContract.LastTradingDay.Equal(lastTrading) {
+		t.Errorf("last_trading_day = %v, cần %v", gotContract.LastTradingDay, lastTrading)
+	}
+	// Cột lệch tên 09_09 (`reference_price`) khác cột 000002 (`ref_price`).
+	if gotContract.ReferencePrice.String() != "2500" {
+		t.Errorf("reference_price = %s, cần 2500", gotContract.ReferencePrice)
+	}
+	if list, err := pg.ListContracts(ctx, pfx+"GOLD"); err != nil || len(list) != 1 {
+		t.Errorf("ListContracts lọc theo commodity: %d dòng, err=%v (cần 1)", len(list), err)
+	}
+	if list, err := pg.ListContracts(ctx, pfx+"HANG-KHAC"); err != nil || len(list) != 0 {
+		t.Errorf("ListContracts lọc commodity khác: %d dòng, err=%v (cần 0)", len(list), err)
+	}
+	if _, err := pg.GetContract(ctx, pfx+"KHONG-CO"); !errors.Is(err, persistence.ErrProductConfigNotFound) {
+		t.Errorf("GetContract id không tồn tại = %v", err)
+	}
+
+	// AC-3: optimistic lock cho contract.
+	contract.CeilingPrice = dec25("9999.0000")
+	contract.VersionID = 99
+	if err := pg.SaveContract(ctx, contract); !errors.Is(err, persistence.ErrOptimisticLocking) {
+		t.Errorf("contract version lệch phải trả ErrOptimisticLocking, got %v", err)
+	}
+	stillC, err := pg.GetContract(ctx, contractCode)
+	if err != nil || stillC.CeilingPrice.String() != "2700" {
+		t.Errorf("bản stale không được ghi đè: ceiling=%s err=%v (cần 2700)", stillC.CeilingPrice, err)
+	}
+	contract.VersionID = 1
+	if err := pg.SaveContract(ctx, contract); err != nil {
+		t.Errorf("contract update hợp lệ: %v", err)
+	}
+	if contract.VersionID != 2 {
+		t.Errorf("contract version sau update = %d, cần 2", contract.VersionID)
 	}
 
 	// ── 6. Margin ratio basket + ITEMS ───────────────────────────────────────
@@ -333,14 +438,62 @@ func TestPgProductConfig_ParityWithRAM(t *testing.T) {
 		t.Fatalf("ListFeeSchedules: %v", err)
 	}
 
-	// ── 9. AccountType — BLOCKER schema drift ───────────────────────────────
+	// ── 9. AccountType (gỡ chặn ở 09-27) ─────────────────────────────────────
 	//
-	// `account_types` thuộc hạt giống: đã có từ `000001` với cột
-	// `account_type_id`/`category`/`margin_maintenance_ratio`… và **đang được
-	// code 09-23 đã ship dùng** (seed `STD_MARGIN`). Đổi shape sẽ phá 09-23.
-	// Xem `TestPgProductConfig_SchemaDriftBlocksThreeAggregates`.
-	if _, err := pg.ListAccountTypes(ctx); !errors.Is(err, errSchemaDrift) {
-		t.Fatalf("ListAccountTypes phải trả errSchemaDrift, got %v", err)
+	// Trước 09-27: `errSchemaDrift`. Nay migration thêm cột bộ `09_09` mà
+	// **không đổi bộ `000001`** ⇒ seed 09-23 (`STD_MARGIN`) không phải sửa.
+	//
+	// Hàng do seed 09-23 tạo đã được backfill `id = account_type_id` nên đọc
+	// được qua `GetAccountType` dù gọi bằng khoá nào.
+	if _, err := pg.GetAccountType(ctx, "STD_MARGIN"); err != nil {
+		t.Fatalf("GetAccountType phải đọc được hàng seed 09-23: %v", err)
+	}
+	if list, err := pg.ListAccountTypes(ctx); err != nil || len(list) == 0 {
+		t.Fatalf("ListAccountTypes: %d dòng, err=%v", len(list), err)
+	}
+	accType := &entity.AccountTypeConfig{
+		ID: pfx + "AT1", AccountTypeCode: pfx + "AT1", AccountTypeName: "Loại test",
+		AccountCategory: "MARGIN_M", Nature: "NORMAL_N",
+		MaintenanceMarginPct: dec25("80.00"), CallMarginPct: dec25("70.00"),
+		ForceClosePct: dec25("50.00"), ApplicableSubtype: "STANDARD",
+		Status: "ACTIVE", MakerID: "maker1",
+	}
+	if err := pg.SaveAccountType(ctx, accType); err != nil {
+		t.Fatalf("SaveAccountType: %v", err)
+	}
+	if accType.VersionID != 1 {
+		t.Errorf("VersionID dòng mới = %d, cần 1", accType.VersionID)
+	}
+	gotAT, err := pg.GetAccountType(ctx, pfx+"AT1")
+	if err != nil {
+		t.Fatalf("GetAccountType: %v", err)
+	}
+	// Ngưỡng ký quỹ là **số tài chính** → phải khớp tuyệt đối, không làm tròn.
+	if !gotAT.MaintenanceMarginPct.Equal(dec25("80.00")) ||
+		!gotAT.CallMarginPct.Equal(dec25("70.00")) ||
+		!gotAT.ForceClosePct.Equal(dec25("50.00")) {
+		t.Errorf("ngưỡng ký quỹ sai: %+v", gotAT)
+	}
+	if _, err := pg.GetAccountType(ctx, pfx+"KHONG-CO"); !errors.Is(err, persistence.ErrProductConfigNotFound) {
+		t.Errorf("GetAccountType id không tồn tại = %v", err)
+	}
+
+	// AC-3: optimistic lock cho account type.
+	accType.CallMarginPct = dec25("65.00")
+	accType.VersionID = 99
+	if err := pg.SaveAccountType(ctx, accType); !errors.Is(err, persistence.ErrOptimisticLocking) {
+		t.Errorf("account type version lệch phải trả ErrOptimisticLocking, got %v", err)
+	}
+	stillAT, err := pg.GetAccountType(ctx, pfx+"AT1")
+	if err != nil || stillAT.CallMarginPct.String() != "70" {
+		t.Errorf("bản stale không được ghi đè: call=%s err=%v (cần 70)", stillAT.CallMarginPct, err)
+	}
+	accType.VersionID = 1
+	if err := pg.SaveAccountType(ctx, accType); err != nil {
+		t.Errorf("account type update hợp lệ: %v", err)
+	}
+	if accType.VersionID != 2 {
+		t.Errorf("account type version sau update = %d, cần 2", accType.VersionID)
 	}
 
 	// ── 10. Approval transactions (KHÔNG có version_id) ─────────────────────
@@ -395,73 +548,8 @@ func TestPgProductConfig_ParityWithRAM(t *testing.T) {
 
 // TestPgProductConfig_SurvivesRestart chứng minh AC-1: sửa tham số xong tái tạo
 // pool (tương đương restart backend) thì giá trị mới vẫn còn.
-// TestPgProductConfig_SchemaDriftBlocksThreeAggregates khoá lại BLOCKER đã
-// phát hiện: 3 trong 10 bảng của `09_09` **không** khớp entity vì
-// `CREATE TABLE IF NOT EXISTS` bị bỏ qua âm thầm.
-//
-// Test này FAIL khi ai đó sửa schema cho khớp — đó là điểm cần update lại
-// adapter + bỏ chặn 3 aggregate. Trước khi sửa, nó xanh và ghi rõ cái gì
-// đang lệch để không ai phải tra cứu lại.
-func TestPgProductConfig_SchemaDriftBlocksThreeAggregates(t *testing.T) {
-	pool := requirePostgres(t)
-
-	// `commodities` thực tế: PK là commodity_code, KHÔNG có `id`.
-	var pkCols []string
-	rows, err := pool.Query(context.Background(),
-		`SELECT a.attname FROM pg_index i
-		 JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY(i.indkey)
-		 WHERE i.indrelid = 'commodities'::regclass AND i.indisprimary`)
-	if err != nil {
-		t.Fatalf("đọc PK commodities: %v", err)
-	}
-	for rows.Next() {
-		var c string
-		if err := rows.Scan(&c); err != nil {
-			t.Fatalf("scan PK: %v", err)
-		}
-		pkCols = append(pkCols, c)
-	}
-	rows.Close()
-	if len(pkCols) != 1 || pkCols[0] != "commodity_code" {
-		t.Fatalf("commodities PK đã đổi thành %v — cập nhật lại adapter CommodityConfig", pkCols)
-	}
-
-	// Các cột mà `entity.CommodityConfig` (09_09) cần nhưng bảng thật không có.
-	for _, col := range []string{
-		"id", "min_tick_step", "margin_original_currency", "margin_vnd",
-		"exchange", "commodity_fee", "price_limit_type", "version_id",
-	} {
-		var exists bool
-		err := pool.QueryRow(context.Background(),
-			`SELECT EXISTS (SELECT 1 FROM information_schema.columns
-				WHERE table_schema='public' AND table_name='commodities' AND column_name=$1)`,
-			col).Scan(&exists)
-		if err != nil {
-			t.Fatalf("kiểm tra cột %s: %v", col, err)
-		}
-		if exists {
-			t.Fatalf("cột `commodities.%s` đã tồn tại — schema drift ĐÃ ĐƯỢC SỬA. "+
-				"Cập nhật lại PgProductConfigRepository.Get/SaveCommodity và bật lại test cho aggregate này.", col)
-		}
-	}
-
-	// `account_types` đã bị code 09-23 chiếm dụng với shape 000001.
-	var atCols int
-	err = pool.QueryRow(context.Background(),
-		`SELECT count(*) FROM information_schema.columns
-		 WHERE table_schema='public' AND table_name='account_types'`).Scan(&atCols)
-	if err != nil {
-		t.Fatalf("đếm cột account_types: %v", err)
-	}
-	if atCols != 10 {
-		t.Fatalf("account_types có %d cột (09_09 cần 15) — schema drift đã đổi, "+
-			"cần đánh giá lại seed 09-23 (`account_type_id`/`margin_maintenance_ratio`) trước khi map", atCols)
-	}
-
-	t.Logf("BLOCKER xác nhận: commodities/contracts/account_types lệch với entity 09_09; " +
-		"21/30 method (7 aggregate sạch) đã có test và PASS trên PostgreSQL thật")
-}
-
+// Cảm biến đảo chiều của blocker 09-27 nằm ở
+// `product_config_schema_reconciled_test.go` (`..._AdditiveColumnsReconciled`).
 func TestPgProductConfig_SurvivesRestart(t *testing.T) {
 	pool := requirePostgres(t)
 	ctx := context.Background()

@@ -517,22 +517,151 @@ func TestParamsHandler_CreateVsUpdateContract(t *testing.T) {
 	}
 }
 
-// 3 aggregate bị chặn phải trả 501 nêu rõ kế hoạch gỡ, KHÔNG phải 500 chung chung.
-func TestParamsHandler_BlockedAggregatesReturn501(t *testing.T) {
+// 3 aggregate đã gỡ blocker ở 09-27: route phải tồn tại và trả dữ liệu THẬT
+// (RAM oracle ở unit test, PostgreSQL ở `postgres` package + browser).
+//
+// Test trước đây (`..._BlockedAggregatesReturn501`) khẳng định điều NGƯỢC lại:
+// route **không** được đăng ký. Nay nghịch đảo thành kiểm chứng route có, để
+// ai đó xoá nhầm route sẽ bị bắt ngay.
+func TestParamsHandler_UnblockedAggregatesHaveRealRoutes(t *testing.T) {
 	repo := persistence.NewInMemoryProductConfigRepository()
 	mux := http.NewServeMux()
 	NewParamsHandler(repo).Register(mux)
 
-	// Handler dùng RAM nên không bị chặn; chỉ kiểm chứng các route KHÔNG tồn tại
-	// cho 3 aggregate đó (đã cố ý không đăng ký) để UI không nhận dữ liệu sai.
-	for _, p := range []string{
-		"/api/v1/backoffice/params/commodities",
-		"/api/v1/backoffice/params/contracts",
-		"/api/v1/backoffice/params/account-types",
+	// Ghi trước để route trả dữ liệu thật, không phải mảng rỗng — trả 200 với
+	// `[]` rỗng vẫn đúng nhưng không chứng minh được đường đọc chạy tới dữ liệu.
+	ctx := t.Context()
+	if err := repo.SaveCommodity(ctx, &entity.CommodityConfig{
+		ID: "C1", CommodityCode: "C1", CommodityName: "Vàng", CommodityGroup: "METALS",
+		Exchange: "SGT", CountryCode: "SG", MinTickStep: decOf("0.01000"),
+		MarginOriginalCurrency: decOf("1800.0000"), ContractSize: "1000",
+		ContractUnit: "Gram", Lot: 1, MinQty: 1, PriceQuoteUnit: decOf("1.0000"),
+		CurrencyCode: "USD", CommodityFee: decOf("1.5000"), Status: "ACTIVE",
+		PriceLimitType: "ABSOLUTE", PriceLimitValue: decOf("2500.0000"),
+		TradingHours: "09:00-17:00", MakerID: "m1",
+	}); err != nil {
+		t.Fatalf("seed commodity: %v", err)
+	}
+	if err := repo.SaveAccountType(ctx, &entity.AccountTypeConfig{
+		ID: "AT1", AccountTypeCode: "AT1", AccountTypeName: "Loại test",
+		AccountCategory: "MARGIN_M", Nature: "NORMAL_N",
+		MaintenanceMarginPct: decOf("80.00"), CallMarginPct: decOf("70.00"),
+		ForceClosePct: decOf("50.00"), ApplicableSubtype: "STANDARD",
+		Status: "ACTIVE", MakerID: "m1",
+	}); err != nil {
+		t.Fatalf("seed account type: %v", err)
+	}
+
+	for _, tc := range []struct {
+		path string
+		want int
+	}{
+		{"/api/v1/backoffice/params/commodities", 1},
+		{"/api/v1/backoffice/params/commodities/C1", -1},
+		{"/api/v1/backoffice/params/account-types", 1},
+		{"/api/v1/backoffice/params/account-types/AT1", -1},
 	} {
-		code, _ := doJSON(t, mux, "GET", p, nil)
-		if code == http.StatusOK {
-			t.Fatalf("%s trả 200 — nghĩa là đang phục vụ dữ liệu giả cho aggregate bị chặn", p)
+		code, body := doJSON(t, mux, "GET", tc.path, nil)
+		if code != http.StatusOK {
+			t.Errorf("GET %s = %d, want 200 (%v)", tc.path, code, body)
+			continue
 		}
+		envelopeOK(t, body)
+		if tc.want < 0 {
+			continue
+		}
+		items, _ := body["data"].([]any)
+		if len(items) != tc.want {
+			t.Errorf("GET %s trả %d dòng, cần %d (%v)", tc.path, len(items), tc.want, body)
+		}
+	}
+
+	// `contracts` không seed (FK `commodity_code` → `commodities` cần hàng cha
+	// trước) — kiểm chỉ route tồn tại và trả mảng rỗng, không phải 404.
+	code, body := doJSON(t, mux, "GET", "/api/v1/backoffice/params/contracts", nil)
+	if code != http.StatusOK {
+		t.Errorf("GET contracts = %d, want 200 (%v)", code, body)
+	}
+	if items, _ := body["data"].([]any); len(items) != 0 {
+		t.Errorf("contracts chưa seed mà ra %d dòng", len(items))
+	}
+}
+
+// AC-1 của 09-27: `PUT` tạo mới trả 201, sửa trả 200, version lệch ⇒ 409,
+// và ngưỡng ký quỹ là **chuỗi** (Rule #1) + thứ tự ngưỡng bị chặn ở biên.
+func TestParamsHandler_AccountTypeWriteContract(t *testing.T) {
+	repo := persistence.NewInMemoryProductConfigRepository()
+	mux := http.NewServeMux()
+	NewParamsHandler(repo).Register(mux)
+	const path = "/api/v1/backoffice/params/account-types/AT27"
+
+	// Tạo mới (không version_id) ⇒ 201.
+	code, body := doJSON(t, mux, "PUT", path, map[string]any{
+		"account_type_name":      "Ký quỹ 09-27",
+		"maintenance_margin_pct": "80.00",
+		"call_margin_pct":        "70.00",
+		"force_close_pct":        "50.00",
+	})
+	if code != http.StatusCreated {
+		t.Fatalf("tạo mới = %d, want 201 (%v)", code, body)
+	}
+	envelopeOK(t, body)
+	created, _ := body["data"].(map[string]any)
+	ver, _ := created["version_id"].(float64)
+	if ver != 1 {
+		t.Fatalf("version_id dòng mới = %v, cần 1", created["version_id"])
+	}
+	// Ngưỡng phải ra CHUỖI, không phải số JSON.
+	for _, f := range []string{"maintenance_margin_pct", "call_margin_pct", "force_close_pct"} {
+		v, ok := created[f].(string)
+		if !ok {
+			t.Fatalf("%s phải là chuỗi decimal, thực tế %T (%v)", f, created[f], created[f])
+		}
+		if v != "80" && v != "80.00" && v != "70" && v != "70.00" && v != "50" && v != "50.00" {
+			t.Errorf("%s = %q, mất chữ số là hỏng ngưỡng", f, v)
+		}
+	}
+
+	// Version lệch ⇒ 409 (không ghi đè). Giá trị phải **vẫn hợp lệ về thứ tự
+	// ngưỡng** — nếu không, kiểm tra thứ tự ở biên sẽ trả 400 trước và che mất
+	// kết luận của kiểm tra optimistic lock.
+	code, body = doJSON(t, mux, "PUT", path, map[string]any{
+		"maintenance_margin_pct": "85.00", "version_id": 99,
+	})
+	if code != http.StatusConflict {
+		t.Errorf("version lệch = %d, want 409 (%v)", code, body)
+	}
+	after, err := repo.GetAccountType(t.Context(), "AT27")
+	if err != nil || after.MaintenanceMarginPct.String() != "80" {
+		t.Errorf("bản stale không được ghi đè: %+v err=%v", after, err)
+	}
+
+	// Version đúng ⇒ 200 và giá trị mới thắng.
+	code, body = doJSON(t, mux, "PUT", path, map[string]any{
+		"maintenance_margin_pct": "82.50", "version_id": 1,
+	})
+	if code != http.StatusOK {
+		t.Fatalf("sửa hợp lệ = %d, want 200 (%v)", code, body)
+	}
+	if final, err := repo.GetAccountType(t.Context(), "AT27"); err != nil ||
+		final.MaintenanceMarginPct.String() != "82.5" {
+		t.Errorf("giá trị mới phải thắng: %+v err=%v", final, err)
+	}
+
+	// Thứ tự ngưỡng sai ⇒ 400 ở biên.
+	code, body = doJSON(t, mux, "PUT", path, map[string]any{
+		"maintenance_margin_pct": "60.00", "call_margin_pct": "70.00",
+		"force_close_pct": "50.00", "version_id": 2,
+	})
+	if code != http.StatusBadRequest {
+		t.Errorf("thứ tự ngưỡng sai = %d, want 400 (%v)", code, body)
+	}
+
+	// Số dạng float JSON ⇒ 400.
+	code, _ = doJSON(t, mux, "PUT", path, map[string]any{
+		"maintenance_margin_pct": 80.5, "version_id": 2,
+	})
+	if code != http.StatusBadRequest {
+		t.Errorf("float JSON = %d, want 400 (Rule #1)", code)
 	}
 }

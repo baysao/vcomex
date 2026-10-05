@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/shopspring/decimal"
 
@@ -77,6 +78,452 @@ func (h *ParamsHandler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/v1/backoffice/params/fees/{id}", h.SaveFeeSchedule)
 
 	mux.HandleFunc("GET /api/v1/backoffice/params/approvals", h.ListPendingApprovals)
+
+	// 09-27 Task 5: 3 aggregate đã gỡ blocker (migration `09_27_…` thêm cột bộ
+	// `09_09`). Đường ghi dùng **PUT** theo khoá nghiệp vụ, giống 7 aggregate
+	// sạch phía trên: `PUT /commodities/{code}` vừa tạo mới (201) vừa sửa (200).
+	mux.HandleFunc("GET /api/v1/backoffice/params/commodities", h.ListCommodities)
+	mux.HandleFunc("GET /api/v1/backoffice/params/commodities/{code}", h.GetCommodity)
+	mux.HandleFunc("PUT /api/v1/backoffice/params/commodities/{code}", h.SaveCommodity)
+
+	mux.HandleFunc("GET /api/v1/backoffice/params/contracts", h.ListContracts)
+	mux.HandleFunc("GET /api/v1/backoffice/params/contracts/{code}", h.GetContract)
+	mux.HandleFunc("PUT /api/v1/backoffice/params/contracts/{code}", h.SaveContract)
+
+	mux.HandleFunc("GET /api/v1/backoffice/params/account-types", h.ListAccountTypes)
+	mux.HandleFunc("GET /api/v1/backoffice/params/account-types/{code}", h.GetAccountType)
+	mux.HandleFunc("PUT /api/v1/backoffice/params/account-types/{code}", h.SaveAccountType)
+}
+
+// ── Commodities / Contracts / Account types (09-27) ──────────────────────────
+//
+// Cùng quy tắc tiền như 7 aggregate sạch: mọi số là **chuỗi decimal** parse bằng
+// `decimal.NewFromString`, không qua float (Rule #1); `version_id` bắt buộc khi
+// sửa dòng đã có, vắng thì 400 (xem `requireVersion`).
+
+func (h *ParamsHandler) ListCommodities(w http.ResponseWriter, r *http.Request) {
+	list, err := h.repo.ListCommodities(r.Context())
+	if err != nil {
+		writeParamsDomainError(w, err)
+		return
+	}
+	WriteSuccess(w, list)
+}
+
+func (h *ParamsHandler) GetCommodity(w http.ResponseWriter, r *http.Request) {
+	c, err := h.repo.GetCommodity(r.Context(), r.PathValue("code"))
+	if err != nil {
+		writeParamsDomainError(w, err)
+		return
+	}
+	WriteSuccess(w, c)
+}
+
+type saveCommodityRequest struct {
+	CommodityName          string `json:"commodity_name"`
+	CommodityGroup         string `json:"commodity_group"`
+	Exchange               string `json:"exchange"`
+	CountryCode            string `json:"country_code"`
+	MinTickStep            string `json:"min_tick_step"`
+	ContractSize           string `json:"contract_size"`
+	ContractUnit           string `json:"contract_unit"`
+	Lot                    int    `json:"lot"`
+	MinQty                 int    `json:"min_qty"`
+	PriceQuoteDesc         string `json:"price_quote_desc"`
+	PriceQuoteUnit         string `json:"price_quote_unit"`
+	ExpirationMonths       string `json:"expiration_months"`
+	MarginOriginalCurrency string `json:"margin_original_currency"`
+	MarginVND              string `json:"margin_vnd"`
+	CurrencyCode           string `json:"currency_code"`
+	CommodityFee           string `json:"commodity_fee"`
+	Status                 string `json:"status"`
+	PriceLimitType         string `json:"price_limit_type"`
+	PriceLimitValue        string `json:"price_limit_value"`
+	TradingHours           string `json:"trading_hours"`
+	Notes                  string `json:"notes"`
+	MakerID                string `json:"maker_id"`
+	VersionID              int64  `json:"version_id"`
+}
+
+func (h *ParamsHandler) SaveCommodity(w http.ResponseWriter, r *http.Request) {
+	code := strings.TrimSpace(r.PathValue("code"))
+	if err := appsec.ValidateID(code); err != nil {
+		paramsBadRequest(w, "commodity_code không hợp lệ: "+err.Error())
+		return
+	}
+	var req saveCommodityRequest
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	comm, ok := loadOrNew(w, r, code, h.repo.GetCommodity, func() *entity.CommodityConfig {
+		// Dòng mới phải có `margin_original_currency` > 0 và `min_tick_step` > 0:
+		// đó là CHECK của bộ cột `000002` dùng chung (xem SaveCommodity adapter).
+		// Giá trị mặc định ở đây chỉ để dòng hợp lệ; UI gửi giá trị thật.
+		return &entity.CommodityConfig{
+			CommodityCode:          code,
+			MinTickStep:            decimal.RequireFromString("0.00001"),
+			MarginOriginalCurrency: decimal.RequireFromString("0.0001"),
+			PriceQuoteUnit:         decimal.RequireFromString("1.0000"),
+			Status:                 "ACTIVE",
+			Exchange:               "UNKNOWN",
+			CurrencyCode:           "USD",
+			CommodityGroup:         "AGRICULTURE",
+		}
+	})
+	if !ok {
+		return
+	}
+	isNew := comm.VersionID == 0
+	if !requireVersion(w, isNew, req.VersionID) {
+		return
+	}
+	if req.CommodityName != "" {
+		comm.CommodityName = strings.TrimSpace(req.CommodityName)
+	}
+	if req.CommodityGroup != "" {
+		comm.CommodityGroup = strings.TrimSpace(req.CommodityGroup)
+	}
+	if req.Exchange != "" {
+		comm.Exchange = strings.TrimSpace(req.Exchange)
+	}
+	if req.CountryCode != "" {
+		comm.CountryCode = strings.TrimSpace(req.CountryCode)
+	}
+	if req.ContractSize != "" {
+		comm.ContractSize = strings.TrimSpace(req.ContractSize)
+	}
+	if req.ContractUnit != "" {
+		comm.ContractUnit = strings.TrimSpace(req.ContractUnit)
+	}
+	if req.Lot > 0 {
+		comm.Lot = req.Lot
+	}
+	if req.MinQty > 0 {
+		comm.MinQty = req.MinQty
+	}
+	if req.PriceQuoteDesc != "" {
+		comm.PriceQuoteDesc = strings.TrimSpace(req.PriceQuoteDesc)
+	}
+	if req.ExpirationMonths != "" {
+		comm.ExpirationMonths = strings.TrimSpace(req.ExpirationMonths)
+	}
+	if req.CurrencyCode != "" {
+		comm.CurrencyCode = strings.TrimSpace(req.CurrencyCode)
+	}
+	if req.Status != "" {
+		comm.Status = strings.TrimSpace(req.Status)
+	}
+	if req.PriceLimitType != "" {
+		comm.PriceLimitType = strings.TrimSpace(req.PriceLimitType)
+	}
+	if req.TradingHours != "" {
+		comm.TradingHours = strings.TrimSpace(req.TradingHours)
+	}
+	if req.Notes != "" {
+		comm.Notes = strings.TrimSpace(req.Notes)
+	}
+	if req.MakerID != "" {
+		comm.MakerID = strings.TrimSpace(req.MakerID)
+	}
+
+	// Số: parse từ CHUỖI, bỏ qua nếu client không gửi (giữ giá trị cũ).
+	for _, f := range []struct {
+		label string
+		raw   string
+		dst   *decimal.Decimal
+	}{
+		{"min_tick_step", req.MinTickStep, &comm.MinTickStep},
+		{"price_quote_unit", req.PriceQuoteUnit, &comm.PriceQuoteUnit},
+		{"margin_original_currency", req.MarginOriginalCurrency, &comm.MarginOriginalCurrency},
+		{"margin_vnd", req.MarginVND, &comm.MarginVND},
+		{"commodity_fee", req.CommodityFee, &comm.CommodityFee},
+		{"price_limit_value", req.PriceLimitValue, &comm.PriceLimitValue},
+	} {
+		if f.raw == "" {
+			continue
+		}
+		d, perr := decimal.NewFromString(f.raw)
+		if perr != nil {
+			paramsBadRequest(w, f.label+" phải là số thập phân dạng chuỗi, ví dụ \"1.5000\"")
+			return
+		}
+		*f.dst = d
+	}
+
+	comm.VersionID = req.VersionID
+	if err := h.repo.SaveCommodity(r.Context(), comm); err != nil {
+		writeParamsDomainError(w, err)
+		return
+	}
+	if isNew {
+		WriteCreated(w, comm)
+		return
+	}
+	WriteSuccess(w, comm)
+}
+
+func (h *ParamsHandler) ListContracts(w http.ResponseWriter, r *http.Request) {
+	list, err := h.repo.ListContracts(r.Context(), strings.TrimSpace(r.URL.Query().Get("commodity_code")))
+	if err != nil {
+		writeParamsDomainError(w, err)
+		return
+	}
+	WriteSuccess(w, list)
+}
+
+func (h *ParamsHandler) GetContract(w http.ResponseWriter, r *http.Request) {
+	c, err := h.repo.GetContract(r.Context(), r.PathValue("code"))
+	if err != nil {
+		writeParamsDomainError(w, err)
+		return
+	}
+	WriteSuccess(w, c)
+}
+
+type saveContractRequest struct {
+	CommodityCode   string `json:"commodity_code"`
+	ContractName    string `json:"contract_name"`
+	LastTradingDay  string `json:"last_trading_day"`
+	FirstNoticeDay  string `json:"first_notice_day"`
+	ExpiryMonth     int    `json:"expiry_month"`
+	ExpiryYear      int    `json:"expiry_year"`
+	FloorPrice      string `json:"floor_price"`
+	CeilingPrice    string `json:"ceiling_price"`
+	ReferencePrice  string `json:"reference_price"`
+	SettlementPrice string `json:"settlement_price"`
+	Status          string `json:"status"`
+	MakerID         string `json:"maker_id"`
+	VersionID       int64  `json:"version_id"`
+}
+
+func (h *ParamsHandler) SaveContract(w http.ResponseWriter, r *http.Request) {
+	code := strings.TrimSpace(r.PathValue("code"))
+	if err := appsec.ValidateID(code); err != nil {
+		paramsBadRequest(w, "contract_code không hợp lệ: "+err.Error())
+		return
+	}
+	var req saveContractRequest
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	contract, ok := loadOrNew(w, r, code, h.repo.GetContract, func() *entity.ContractConfig {
+		return &entity.ContractConfig{ContractCode: code, Status: "PENDING_TRADING"}
+	})
+	if !ok {
+		return
+	}
+	isNew := contract.VersionID == 0
+	if !requireVersion(w, isNew, req.VersionID) {
+		return
+	}
+	if req.CommodityCode != "" {
+		contract.CommodityCode = strings.TrimSpace(req.CommodityCode)
+	}
+	if req.ContractName != "" {
+		contract.ContractName = strings.TrimSpace(req.ContractName)
+	}
+	if req.ExpiryMonth > 0 {
+		contract.ExpiryMonth = req.ExpiryMonth
+	}
+	if req.ExpiryYear > 0 {
+		contract.ExpiryYear = req.ExpiryYear
+	}
+	if req.Status != "" {
+		contract.Status = strings.TrimSpace(req.Status)
+	}
+	if req.MakerID != "" {
+		contract.MakerID = strings.TrimSpace(req.MakerID)
+	}
+
+	// Ngày: chuỗi ISO `YYYY-MM-DD`. Để trống ⇒ giữ nguyên (NULL hợp lệ cho
+	// `first_notice_day`; `last_trading_day` NOT NULL nên client phải gửi).
+	if raw := strings.TrimSpace(req.FirstNoticeDay); raw != "" {
+		d, perr := time.Parse("2006-01-02", raw)
+		if perr != nil {
+			paramsBadRequest(w, "first_notice_day phải là ngày YYYY-MM-DD")
+			return
+		}
+		contract.FirstNoticeDay = &d
+	}
+	if raw := strings.TrimSpace(req.LastTradingDay); raw != "" {
+		d, perr := time.Parse("2006-01-02", raw)
+		if perr != nil {
+			paramsBadRequest(w, "last_trading_day phải là ngày YYYY-MM-DD")
+			return
+		}
+		contract.LastTradingDay = &d
+	}
+	if isNew && contract.LastTradingDay == nil {
+		paramsBadRequest(w, "last_trading_day là bắt buộc khi tạo hợp đồng mới")
+		return
+	}
+
+	for _, f := range []struct {
+		label string
+		raw   string
+		dst   *decimal.Decimal
+	}{
+		{"floor_price", req.FloorPrice, &contract.FloorPrice},
+		{"ceiling_price", req.CeilingPrice, &contract.CeilingPrice},
+		{"reference_price", req.ReferencePrice, &contract.ReferencePrice},
+		{"settlement_price", req.SettlementPrice, &contract.SettlementPrice},
+	} {
+		if f.raw == "" {
+			continue
+		}
+		d, perr := decimal.NewFromString(f.raw)
+		if perr != nil {
+			paramsBadRequest(w, f.label+" phải là số thập phân dạng chuỗi, ví dụ \"2500.0000\"")
+			return
+		}
+		*f.dst = d
+	}
+
+	contract.VersionID = req.VersionID
+	if err := h.repo.SaveContract(r.Context(), contract); err != nil {
+		writeParamsDomainError(w, err)
+		return
+	}
+	if isNew {
+		WriteCreated(w, contract)
+		return
+	}
+	WriteSuccess(w, contract)
+}
+
+func (h *ParamsHandler) ListAccountTypes(w http.ResponseWriter, r *http.Request) {
+	list, err := h.repo.ListAccountTypes(r.Context())
+	if err != nil {
+		writeParamsDomainError(w, err)
+		return
+	}
+	WriteSuccess(w, list)
+}
+
+func (h *ParamsHandler) GetAccountType(w http.ResponseWriter, r *http.Request) {
+	a, err := h.repo.GetAccountType(r.Context(), r.PathValue("code"))
+	if err != nil {
+		writeParamsDomainError(w, err)
+		return
+	}
+	WriteSuccess(w, a)
+}
+
+type saveAccountTypeRequest struct {
+	AccountTypeName      string `json:"account_type_name"`
+	AccountCategory      string `json:"account_category"`
+	Nature               string `json:"nature"`
+	MarginBasketID       string `json:"margin_basket_id"`
+	LimitBasketID        string `json:"limit_basket_id"`
+	MaintenanceMarginPct string `json:"maintenance_margin_pct"`
+	CallMarginPct        string `json:"call_margin_pct"`
+	ForceClosePct        string `json:"force_close_pct"`
+	ApplicableSubtype    string `json:"applicable_subtype"`
+	Status               string `json:"status"`
+	MakerID              string `json:"maker_id"`
+	VersionID            int64  `json:"version_id"`
+}
+
+func (h *ParamsHandler) SaveAccountType(w http.ResponseWriter, r *http.Request) {
+	code := strings.TrimSpace(r.PathValue("code"))
+	if err := appsec.ValidateID(code); err != nil {
+		paramsBadRequest(w, "account_type_code không hợp lệ: "+err.Error())
+		return
+	}
+	var req saveAccountTypeRequest
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	accType, ok := loadOrNew(w, r, code, h.repo.GetAccountType, func() *entity.AccountTypeConfig {
+		// `id` và `account_type_code` cùng lấy theo khoá trên path: RAM oracle khoá
+		// map theo `ID` còn adapter PG khoá theo `account_type_code`. Đặt cả hai
+		// bằng khoá này thì hai backend hành xử giống nhau, và giá trị `id` cũng
+		// khớp `account_type_id` mà migration 09-27 backfill cho dữ liệu seed.
+		return &entity.AccountTypeConfig{
+			ID:                   code,
+			AccountTypeCode:      code,
+			AccountTypeName:      code,
+			AccountCategory:      "MARGIN_M",
+			Nature:               "NORMAL_N",
+			MaintenanceMarginPct: decimal.RequireFromString("80.00"),
+			CallMarginPct:        decimal.RequireFromString("70.00"),
+			ForceClosePct:        decimal.RequireFromString("50.00"),
+			ApplicableSubtype:    "STANDARD",
+			Status:               "ACTIVE",
+		}
+	})
+	if !ok {
+		return
+	}
+	isNew := accType.VersionID == 0
+	if !requireVersion(w, isNew, req.VersionID) {
+		return
+	}
+	if req.AccountTypeName != "" {
+		accType.AccountTypeName = strings.TrimSpace(req.AccountTypeName)
+	}
+	if req.AccountCategory != "" {
+		accType.AccountCategory = strings.TrimSpace(req.AccountCategory)
+	}
+	if req.Nature != "" {
+		accType.Nature = strings.TrimSpace(req.Nature)
+	}
+	if req.MarginBasketID != "" {
+		accType.MarginBasketID = strings.TrimSpace(req.MarginBasketID)
+	}
+	if req.LimitBasketID != "" {
+		accType.LimitBasketID = strings.TrimSpace(req.LimitBasketID)
+	}
+	if req.ApplicableSubtype != "" {
+		accType.ApplicableSubtype = strings.TrimSpace(req.ApplicableSubtype)
+	}
+	if req.Status != "" {
+		accType.Status = strings.TrimSpace(req.Status)
+	}
+	if req.MakerID != "" {
+		accType.MakerID = strings.TrimSpace(req.MakerID)
+	}
+
+	// Ngưỡng ký quỹ là **số tài chính** (Rule #1): chỉ nhận chuỗi decimal.
+	for _, f := range []struct {
+		label string
+		raw   string
+		dst   *decimal.Decimal
+	}{
+		{"maintenance_margin_pct", req.MaintenanceMarginPct, &accType.MaintenanceMarginPct},
+		{"call_margin_pct", req.CallMarginPct, &accType.CallMarginPct},
+		{"force_close_pct", req.ForceClosePct, &accType.ForceClosePct},
+	} {
+		if f.raw == "" {
+			continue
+		}
+		d, perr := decimal.NewFromString(f.raw)
+		if perr != nil {
+			paramsBadRequest(w, f.label+" phải là số thập phân dạng chuỗi, ví dụ \"80.00\"")
+			return
+		}
+		*f.dst = d
+	}
+
+	// Thứ tự ngưỡng là bất biến nghiệp vụ: duy trì ≥ gọi ký quỹ ≥ buộc đóng.
+	// Kiểm ở BIÊN để trả 400 rõ ràng thay vì đẩy xuống tầng dưới (giống
+	// `AccountTypeConfig.Validate`, nhưng lỗi 400 + thông điệp cụ thể hơn).
+	if accType.MaintenanceMarginPct.LessThan(accType.CallMarginPct) ||
+		accType.CallMarginPct.LessThan(accType.ForceClosePct) {
+		paramsBadRequest(w, "thứ tự ngưỡng sai: maintenance_margin_pct phải ≥ call_margin_pct ≥ force_close_pct")
+		return
+	}
+
+	accType.VersionID = req.VersionID
+	if err := h.repo.SaveAccountType(r.Context(), accType); err != nil {
+		writeParamsDomainError(w, err)
+		return
+	}
+	if isNew {
+		WriteCreated(w, accType)
+		return
+	}
+	WriteSuccess(w, accType)
 }
 
 // ── System parameters ────────────────────────────────────────────────────────

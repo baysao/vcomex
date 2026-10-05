@@ -4,6 +4,8 @@ import (
 	"errors"
 	"strings"
 	"time"
+
+	"github.com/shopspring/decimal"
 )
 
 // CustomerType phân loại khách hàng
@@ -138,17 +140,33 @@ type TradingAccount struct {
 }
 
 // AccountType đại diện cho cấu hình loại hình tài khoản DTA/DMA
+//
+// Đọc bộ cột **`000001`** của bảng `account_types` (`account_type_id`,
+// `margin_maintenance_ratio`, …) — dùng bởi miền ký quỹ/tài khoản.
+// Phân hệ tham số Backoffice đọc bộ cột `09_09` qua
+// `AccountTypeConfig` (`internal/domain/entity/product_config.go`). Cả hai bộ
+// mô tả cùng một ngưỡng; xem `migrations/09_27_product_config_additive_
+// columns.up.sql`.
+//
+// 09-27 (Rule #1): 3 trường tỷ lệ trước đây là `float64` — vi phạm strict rule
+// "không float cho số tài chính" và không nhất quán với `entity/risk.go`
+// (`AFRatio decimal.Decimal`). Ba tỷ lệ này quyết định ngưỡng gọi ký quỹ /
+// buộc đóng nên là số tài chính theo đúng nghĩa của rule.
+//
+// Hệ quả JSON: `decimal.Decimal` marshal ra **chuỗi** (`"80.00"`), không phải
+// số. Client nào hiển thị 3 trường này phải dùng formatter chuỗi, tuyệt đối
+// không `Number(...)`.
 type AccountType struct {
-	AccountTypeID          string    `db:"account_type_id" json:"account_type_id"`
-	AccountTypeName        string    `db:"account_type_name" json:"account_type_name"`
-	Category               string    `db:"category" json:"category"` // M, T
-	Nature                 string    `db:"nature" json:"nature"`     // SYSTEM, COMPLIANCE, NORMAL
-	MarginMaintenanceRatio float64   `db:"margin_maintenance_ratio" json:"margin_maintenance_ratio"`
-	MarginCallPendingRatio float64   `db:"margin_call_pending_ratio" json:"margin_call_pending_ratio"`
-	ForceCloseRatio        float64   `db:"force_close_ratio" json:"force_close_ratio"`
-	TargetSubAccountType   string    `db:"target_sub_account_type" json:"target_sub_account_type"`
-	Status                 string    `db:"status" json:"status"`
-	CreatedAt              time.Time `db:"created_at" json:"created_at"`
+	AccountTypeID          string          `db:"account_type_id" json:"account_type_id"`
+	AccountTypeName        string          `db:"account_type_name" json:"account_type_name"`
+	Category               string          `db:"category" json:"category"` // M, T
+	Nature                 string          `db:"nature" json:"nature"`     // SYSTEM, COMPLIANCE, NORMAL
+	MarginMaintenanceRatio decimal.Decimal `db:"margin_maintenance_ratio" json:"margin_maintenance_ratio"`
+	MarginCallPendingRatio decimal.Decimal `db:"margin_call_pending_ratio" json:"margin_call_pending_ratio"`
+	ForceCloseRatio        decimal.Decimal `db:"force_close_ratio" json:"force_close_ratio"`
+	TargetSubAccountType   string          `db:"target_sub_account_type" json:"target_sub_account_type"`
+	Status                 string          `db:"status" json:"status"`
+	CreatedAt              time.Time       `db:"created_at" json:"created_at"`
 }
 
 // AccountBankAccount đại diện cho tài khoản thụ hưởng ngân hàng của NĐT

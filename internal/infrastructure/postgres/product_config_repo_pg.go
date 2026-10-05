@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/shopspring/decimal"
 
 	"fcom-trading-platform/internal/domain/entity"
 	"fcom-trading-platform/internal/infrastructure/persistence"
@@ -309,60 +311,464 @@ RETURNING version_id`
 	return nil
 }
 
-// ── 4. Commodities (3) — BLOCKED by schema drift ─────────────────────────────
-
-// errSchemaDrift: `09_09` dùng `CREATE TABLE IF NOT EXISTS` nên đã bị bỏ qua
-// âm thầm cho `commodities`/`contracts`/`account_types` — bảng thật do
-// `000001_core_and_accounts` tạo trước, với tên cột khác hẳn (xem
-// TestPgProductConfig_SchemaDriftBlocksThreeAggregates). 9 method dưới đây
-// **cố tình** trả lỗi này thay vì chạy SQL chắc chắn hỏng: một thông báo rõ
-// còn hơn lỗi SQL khó đọc lúc chạy thật, và không ai vô tình wire chúng vào
-// handler rồi nhận 500. Gỡ chặn khi sửa schema — xem 09-27-PLAN.md.
-var errSchemaDrift = fmt.Errorf("product-config: commodities/contracts/account_types " +
-	"chưa khớp entity (09_09 bị bỏ qua bởi CREATE TABLE IF NOT EXISTS); xem 09-27-PLAN.md")
-
-func (r *PgProductConfigRepository) GetCommodity(context.Context, string) (*entity.CommodityConfig, error) {
-	return nil, errSchemaDrift
-}
-
-func (r *PgProductConfigRepository) ListCommodities(context.Context) ([]entity.CommodityConfig, error) {
-	return nil, errSchemaDrift
-}
-
-func (r *PgProductConfigRepository) SaveCommodity(context.Context, *entity.CommodityConfig) error {
-	return errSchemaDrift
-}
-
-// ── 5. Contracts (3) — BLOCKED by schema drift ───────────────────────────────
-
-func (r *PgProductConfigRepository) GetContract(context.Context, string) (*entity.ContractConfig, error) {
-	return nil, errSchemaDrift
-}
-
-func (r *PgProductConfigRepository) ListContracts(context.Context, string) ([]entity.ContractConfig, error) {
-	return nil, errSchemaDrift
-}
-
-func (r *PgProductConfigRepository) SaveContract(context.Context, *entity.ContractConfig) error {
-	return errSchemaDrift
-}
-
-// ── 9. AccountTypes (3) — BLOCKED by schema drift ─────────────────────────────
+// ── 4. Commodities (3) ────────────────────────────────────────────────────────
 //
-// `account_types` còn bị code 09-23 đã ship chiếm dụng theo shape 000001
-// (`account_type_id`, `category`, `margin_maintenance_ratio`, ...). Đổi shape
-// sẽ phá seed của 09-23 ⇒ cần quyết định schema trước, không tự map.
+// Bảng `commodities` mang **hai bộ tên cột** (xem `09_27_…up.sql`): bộ `000002`
+// cho `entity/commodity.go` (`Commodity`, dùng bởi core order engine) và bộ
+// `09_09` cho `CommodityConfig` ở đây. Migration chỉ **thêm cột**, không đổi
+// tên, nên adapter này **chỉ đọc/ghi bộ `09_09`** và không đụng cột nào của miền
+// order engine.
+//
+// `contract_size`/`contract_unit`/`trading_hours` trùng tên ở cả hai bộ và cùng
+// ý nghĩa (HDSD 2.2) nên dùng chung một cột — không thêm bản sao.
 
-func (r *PgProductConfigRepository) GetAccountType(context.Context, string) (*entity.AccountTypeConfig, error) {
-	return nil, errSchemaDrift
+const cfgCommodityColumns = `id, commodity_code, commodity_name, commodity_group, exchange,
+	country_code, min_tick_step, contract_size, contract_unit, lot, min_qty,
+	price_quote_desc, price_quote_unit, expiration_months, margin_original_currency,
+	margin_vnd, currency_code, commodity_fee, status, price_limit_type,
+	price_limit_value, trading_hours, notes, maker_id, checker_id, version_id`
+
+func scanCfgCommodity(row pgx.Row) (*entity.CommodityConfig, error) {
+	c := &entity.CommodityConfig{}
+	// `maker_id`/`checker_id` là **NULLable** (hàng mới chưa qua duyệt) nhưng
+	// `CommodityConfig` khai `string` không phải `*string`. Quét thẳng vào
+	// `string` ⇒ mọi dòng chưa duyệt đều **không đọc được**
+	// (`cannot scan NULL into *string`) — đúng bẫy đã dính ở 09-25 §3.5 và
+	// 09-26 §3.4. Phải quét qua `*string` rồi rút về zero value.
+	// Bảy cột NULLable quét vào `*string`: `country_code`/`price_quote_desc`/
+	// `expiration_months`/`price_limit_type`/`price_limit_value`/`notes`/
+	// `maker_id`/`checker_id`. `CommodityConfig` khai tất cả là `string`, nên quét
+	// thẳng sẽ làm **mọi dòng có NULL ở bất kỳ cột nào** không đọc được.
+	// Đây là bẫy đã dính 3 lần trong phase này (09-25 §3.5, 09-26 §3.4, và chính
+	// lần này) — cột nullable trong schema + `string` ở entity = dòng không đọc
+	// được. Test `..._ParityWithRAM` chỉ truyền cột có giá trị nên không bắt được;
+	// bắt được là test HTTP thật ở Task 5.
+	// Bảy cột NULLable quét vào `*string`: `country_code`/`price_quote_desc`/
+	// `expiration_months`/`price_limit_type`/`notes`/`trading_hours`/`maker_id`/
+	// `checker_id`. `CommodityConfig` khai tất cả là `string`, nên quét thẳng sẽ
+	// làm **mọi dòng có NULL ở bất kỳ cột nào** không đọc được.
+	//
+	// Đây là bẫy đã dính **4 lần** trong phase này (09-25 §3.5, 09-26 §3.4, và
+	// 2 lần trong chính 09-27) — lần này tôi bỏ sót `trading_hours` vì test
+	// `..._ParityWithRAM` truyền đầy đủ mọi trường, còn hàng tạo từ form UI thì
+	// để trống ⇒ NULL ⇒ 500. Bài học thật: **validate NULL bằng dữ liệu thật, không
+	// bằng fixture đầy đủ.** `TestPgProductConfig_CommodityToleratesNullOptional
+	// Columns` giờ dựng hàng với MỌI cột nullable đều NULL.
+	var countryCode, quoteDesc, expiration, priceLimitType, notes *string
+	var tradingHours, maker, checker *string
+	var priceLimitValue *decimal.Decimal
+	err := row.Scan(&c.ID, &c.CommodityCode, &c.CommodityName, &c.CommodityGroup, &c.Exchange,
+		&countryCode, &c.MinTickStep, &c.ContractSize, &c.ContractUnit, &c.Lot, &c.MinQty,
+		&quoteDesc, &c.PriceQuoteUnit, &expiration, &c.MarginOriginalCurrency,
+		&c.MarginVND, &c.CurrencyCode, &c.CommodityFee, &c.Status, &priceLimitType,
+		&priceLimitValue, &tradingHours, &notes, &maker, &checker, &c.VersionID)
+	if err != nil {
+		return nil, err
+	}
+	c.CountryCode = derefString(countryCode)
+	c.PriceQuoteDesc = derefString(quoteDesc)
+	c.ExpirationMonths = derefString(expiration)
+	c.PriceLimitType = derefString(priceLimitType)
+	c.Notes = derefString(notes)
+	c.TradingHours = derefString(tradingHours)
+	c.MakerID = derefString(maker)
+	c.CheckerID = derefString(checker)
+	if priceLimitValue != nil {
+		c.PriceLimitValue = *priceLimitValue
+	}
+	return c, nil
 }
 
-func (r *PgProductConfigRepository) ListAccountTypes(context.Context) ([]entity.AccountTypeConfig, error) {
-	return nil, errSchemaDrift
+// derefString rút *string về string, nil => zero value "".
+func derefString(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
 }
 
-func (r *PgProductConfigRepository) SaveAccountType(context.Context, *entity.AccountTypeConfig) error {
-	return errSchemaDrift
+func (r *PgProductConfigRepository) GetCommodity(ctx context.Context, code string) (*entity.CommodityConfig, error) {
+	c, err := scanCfgCommodity(r.pool.QueryRow(ctx,
+		`SELECT `+cfgCommodityColumns+` FROM commodities WHERE commodity_code = $1`, code))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, persistence.ErrProductConfigNotFound
+	}
+	return c, err
+}
+
+// ListCommodities trả về mảng rỗng (không phải nil) khi không có dòng — khớp RAM
+// (`make([]entity.CommodityConfig, 0, …)`) để handler không trả `data: null`.
+func (r *PgProductConfigRepository) ListCommodities(ctx context.Context) ([]entity.CommodityConfig, error) {
+	rows, err := r.pool.Query(ctx, `SELECT `+cfgCommodityColumns+` FROM commodities ORDER BY commodity_code`)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]entity.CommodityConfig, 0)
+	err = collectRows(rows, func(row pgx.Rows) error {
+		c, err := scanCfgCommodity(row)
+		if err != nil {
+			return err
+		}
+		out = append(out, *c)
+		return nil
+	})
+	return out, err
+}
+
+// SaveCommodity upsert theo khoá nghiệp vụ `commodity_code` — RAM khoá map theo
+// `comm.CommodityCode`, và `commodity_code` cũng là PK thật trong Postgres.
+// Nhánh INSERT đặt `version_id` = hằng `1` (RAM gán 1 cho dòng mới); **không**
+// dùng `COALESCE($n,1)` vì `COALESCE(0,1)` vẫn là 0 (đã dính ở 09-25).
+//
+// `id` mặc định lấy theo `commodity_code` khi trống — cột NOT NULL DEFAULT ” và
+// có UNIQUE index, nên hai hàng cùng `id` rỗng sẽ đụng unique.
+func (r *PgProductConfigRepository) SaveCommodity(ctx context.Context, comm *entity.CommodityConfig) error {
+	if strings.TrimSpace(comm.ID) == "" {
+		comm.ID = comm.CommodityCode
+	}
+	// Bộ cột `000002` **không có** trường tương ứng trong `CommodityConfig` nhưng
+	// là NOT NULL + có CHECK, nên phải ghi kèm để Postgres không từ chối:
+	//   min_price_step      <- min_tick_step              (CHECK > 0)
+	//   initial_margin_orig <- margin_original_currency   (CHECK > 0)
+	//   exchange_code       <- exchange
+	//   currency            <- currency_code
+	//   price_quotation_unit<- price_quote_desc
+	//     (`price_quotation_unit` là VARCHAR còn `price_quote_unit` là NUMERIC —
+	//      khác kiểu nên **không** quy đổi được; migration đã ghi rõ đây là cột
+	//      để trống cho tới khi có người nhập. Vì NOT NULL nên adapter vẫn phải
+	//      ghi một giá trị: lấy `price_quote_desc` vì đó là cột mô tả đơn vị.)
+	// 6 cột này **không có trường trong `CommodityConfig`** vì thuộc bộ `000002`.
+	// `margin_vnd` là số tiền VND quy đổi — entity có thể đã tính sẵn qua
+	// `CalculateVNDMargin`; nếu chưa thì dùng `margin_original_currency` làm
+	// cùng đơn vị để không vi phạm CHECK (giá trị đúng sẽ được tính lại khi có
+	// tỷ giá trong nghiệp vụ margin).
+	marginOrig := comm.MarginOriginalCurrency
+	if marginOrig.IsZero() {
+		marginOrig = comm.MinTickStep
+	}
+	marginVND := comm.MarginVND
+	if marginVND.IsZero() {
+		marginVND = marginOrig
+	}
+	exchange := comm.Exchange
+	if exchange == "" {
+		exchange = "UNKNOWN"
+	}
+	currency := comm.CurrencyCode
+	if currency == "" {
+		currency = "USD"
+	}
+
+	quoteUnit := comm.PriceQuoteDesc
+	if quoteUnit == "" {
+		quoteUnit = comm.ContractUnit
+	}
+
+	const q = `
+INSERT INTO commodities (` + cfgCommodityColumns + `,
+	min_price_step, initial_margin_orig, exchange_code, currency, price_quotation_unit)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,1,
+	$26,$27,$28,$29,$30)
+ON CONFLICT (commodity_code) DO UPDATE SET
+	commodity_name=EXCLUDED.commodity_name, commodity_group=EXCLUDED.commodity_group,
+	exchange=EXCLUDED.exchange, country_code=EXCLUDED.country_code,
+	min_tick_step=EXCLUDED.min_tick_step, contract_size=EXCLUDED.contract_size,
+	contract_unit=EXCLUDED.contract_unit, lot=EXCLUDED.lot, min_qty=EXCLUDED.min_qty,
+	price_quote_desc=EXCLUDED.price_quote_desc, price_quote_unit=EXCLUDED.price_quote_unit,
+	expiration_months=EXCLUDED.expiration_months,
+	margin_original_currency=EXCLUDED.margin_original_currency, margin_vnd=EXCLUDED.margin_vnd,
+	currency_code=EXCLUDED.currency_code, commodity_fee=EXCLUDED.commodity_fee,
+	status=EXCLUDED.status, price_limit_type=EXCLUDED.price_limit_type,
+	price_limit_value=EXCLUDED.price_limit_value, trading_hours=EXCLUDED.trading_hours,
+	notes=EXCLUDED.notes, maker_id=EXCLUDED.maker_id, checker_id=EXCLUDED.checker_id,
+	version_id=commodities.version_id+1,
+	min_price_step=EXCLUDED.min_price_step, initial_margin_orig=EXCLUDED.initial_margin_orig,
+	exchange_code=EXCLUDED.exchange_code, currency=EXCLUDED.currency,
+	price_quotation_unit=EXCLUDED.price_quotation_unit
+WHERE commodities.version_id = $31
+RETURNING version_id`
+	// Thứ tự tham số theo đúng câu VALUES: 25 cột đầu, rồi 5 cột bộ `000002`
+	// ($26..$30), cuối cùng là version_id cho điều kiện optimistic lock ($31).
+	// `version_id` trong VALUES là **hằng `1`**, không phải tham số — dòng mới
+	// luôn bắt đầu ở 1 (RAM cũng vậy).
+	next, err := upsertVersioned(ctx, r.pool, q, comm.ID, comm.CommodityCode, comm.CommodityName,
+		comm.CommodityGroup, comm.Exchange, comm.CountryCode, comm.MinTickStep,
+		comm.ContractSize, comm.ContractUnit, comm.Lot, comm.MinQty, comm.PriceQuoteDesc,
+		comm.PriceQuoteUnit, comm.ExpirationMonths, marginOrig, marginVND,
+		comm.CurrencyCode, comm.CommodityFee, comm.Status, comm.PriceLimitType,
+		comm.PriceLimitValue, nullString(comm.TradingHours), nullString(comm.Notes),
+		nullString(comm.MakerID), nullString(comm.CheckerID),
+		comm.MinTickStep, marginOrig, exchange, currency, quoteUnit, comm.VersionID)
+	if err != nil {
+		return err
+	}
+	comm.VersionID = next
+	return nil
+}
+
+// ── 5. Contracts (3) ──────────────────────────────────────────────────────────
+//
+// Cùng hai bộ cột như `commodities`: adapter đọc bộ `09_09`
+// (`last_trading_day`, `first_notice_day`, `reference_price`), còn
+// `entity/contract.go` đọc bộ `000002` (`last_trading_date`, …).
+
+const contractColumns = `id, commodity_code, contract_code, contract_name, last_trading_day,
+	first_notice_day, expiry_month, expiry_year, floor_price, ceiling_price,
+	reference_price, settlement_price, status, maker_id, checker_id, version_id`
+
+func scanContract(row pgx.Row) (*entity.ContractConfig, error) {
+	c := &entity.ContractConfig{}
+	// `maker_id`/`checker_id` NULLable — xem `scanCfgCommodity`.
+	var maker, checker *string
+	err := row.Scan(&c.ID, &c.CommodityCode, &c.ContractCode, &c.ContractName, &c.LastTradingDay,
+		&c.FirstNoticeDay, &c.ExpiryMonth, &c.ExpiryYear, &c.FloorPrice, &c.CeilingPrice,
+		&c.ReferencePrice, &c.SettlementPrice, &c.Status, &maker, &checker, &c.VersionID)
+	if err != nil {
+		return nil, err
+	}
+	if maker != nil {
+		c.MakerID = *maker
+	}
+	if checker != nil {
+		c.CheckerID = *checker
+	}
+	return c, nil
+}
+
+func (r *PgProductConfigRepository) GetContract(ctx context.Context, code string) (*entity.ContractConfig, error) {
+	c, err := scanContract(r.pool.QueryRow(ctx,
+		`SELECT `+contractColumns+` FROM contracts WHERE contract_code = $1`, code))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, persistence.ErrProductConfigNotFound
+	}
+	return c, err
+}
+
+// ListContracts lọc theo `commodity_code`; chuỗi rỗng = không lọc (khớp RAM).
+func (r *PgProductConfigRepository) ListContracts(ctx context.Context, commodityCode string) ([]entity.ContractConfig, error) {
+	rows, err := r.pool.Query(ctx,
+		`SELECT `+contractColumns+` FROM contracts
+		 WHERE ($1 = '' OR commodity_code = $1) ORDER BY contract_code`, commodityCode)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]entity.ContractConfig, 0)
+	err = collectRows(rows, func(row pgx.Rows) error {
+		c, err := scanContract(row)
+		if err != nil {
+			return err
+		}
+		out = append(out, *c)
+		return nil
+	})
+	return out, err
+}
+
+// SaveContract upsert theo `contract_code` — RAM khoá map theo `ContractCode`.
+func (r *PgProductConfigRepository) SaveContract(ctx context.Context, contract *entity.ContractConfig) error {
+	if strings.TrimSpace(contract.ID) == "" {
+		contract.ID = contract.ContractCode
+	}
+	// Cột bộ `000002` phải ghi kèm (không có trường trong `ContractConfig`):
+	//   last_trading_date <- last_trading_day  (**NOT NULL**)
+	//   first_notice_date <- first_notice_day  (nullable)
+	//   ref_price         <- reference_price
+	// `last_trading_date` NOT NULL ⇒ `last_trading_day` nil sẽ bị Postgres từ
+	// chối. Không tự bịa ngày thay khách hàng: để lỗi NOT NULL nổi lên, vì ngày
+	// đáo hạn là dữ liệu nghiệp vụ bắt buộc và bỏ trống là sai.
+	lastTrading := nullTime2(contract.LastTradingDay)
+	const q = `
+INSERT INTO contracts (` + contractColumns + `, last_trading_date, first_notice_date, ref_price)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,1,$16,$17,$18)
+ON CONFLICT (contract_code) DO UPDATE SET
+	commodity_code=EXCLUDED.commodity_code, contract_name=EXCLUDED.contract_name,
+	last_trading_day=EXCLUDED.last_trading_day, first_notice_day=EXCLUDED.first_notice_day,
+	expiry_month=EXCLUDED.expiry_month, expiry_year=EXCLUDED.expiry_year,
+	floor_price=EXCLUDED.floor_price, ceiling_price=EXCLUDED.ceiling_price,
+	reference_price=EXCLUDED.reference_price, settlement_price=EXCLUDED.settlement_price,
+	status=EXCLUDED.status, maker_id=EXCLUDED.maker_id, checker_id=EXCLUDED.checker_id,
+	version_id=contracts.version_id+1,
+	last_trading_date=EXCLUDED.last_trading_date, first_notice_date=EXCLUDED.first_notice_date,
+	ref_price=EXCLUDED.ref_price
+WHERE contracts.version_id = $19
+RETURNING version_id`
+	next, err := upsertVersioned(ctx, r.pool, q, contract.ID, contract.CommodityCode,
+		contract.ContractCode, contract.ContractName, lastTrading,
+		nullTime2(contract.FirstNoticeDay), contract.ExpiryMonth, contract.ExpiryYear,
+		contract.FloorPrice, contract.CeilingPrice, contract.ReferencePrice,
+		contract.SettlementPrice, contract.Status, nullString(contract.MakerID),
+		nullString(contract.CheckerID),
+		lastTrading, nullTime2(contract.FirstNoticeDay), contract.ReferencePrice,
+		contract.VersionID)
+	if err != nil {
+		return err
+	}
+	contract.VersionID = next
+	return nil
+}
+
+// ── 9. AccountTypes (3) ───────────────────────────────────────────────────────
+//
+// `account_types` cũng mang hai bộ cột: `000001` (`account_type_id`, `category`,
+// `margin_maintenance_ratio`, …) cho seed 09-23 + `entity/account.go`, và `09_09`
+// (`account_type_code`, `account_category`, `maintenance_margin_pct`, …) cho
+// `AccountTypeConfig`. Migration chỉ thêm cột ⇒ seed 09-23 **không phải sửa**.
+//
+// Khoá nghiệp vụ là `account_type_code` (RAM khoá map theo `accType.ID`, mà
+// migration backfill `id = account_type_id` ⇒ hai khoá trùng nhau trên dữ liệu
+// seed; xem `SaveAccountType`).
+
+const accountTypeColumns = `id, account_type_code, account_type_name, account_category, nature,
+	margin_basket_id, limit_basket_id, maintenance_margin_pct, call_margin_pct,
+	force_close_pct, applicable_subtype, status, maker_id, checker_id, version_id`
+
+func scanAccountType(row pgx.Row) (*entity.AccountTypeConfig, error) {
+	a := &entity.AccountTypeConfig{}
+	// Cột NULLable quét vào `string` làm dòng không đọc được (bẫy 09-25 §3.5):
+	// `margin_basket_id`/`limit_basket_id`/`maker_id`/`checker_id` đều có thể
+	// NULL — hàng seed 09-23 không gán 2 cột basket, hàng mới chưa qua duyệt
+	// không có checker.
+	var basket, limitBasket, maker, checker *string
+	err := row.Scan(&a.ID, &a.AccountTypeCode, &a.AccountTypeName, &a.AccountCategory, &a.Nature,
+		&basket, &limitBasket, &a.MaintenanceMarginPct, &a.CallMarginPct,
+		&a.ForceClosePct, &a.ApplicableSubtype, &a.Status, &maker, &checker, &a.VersionID)
+	if err != nil {
+		return nil, err
+	}
+	if basket != nil {
+		a.MarginBasketID = *basket
+	}
+	if limitBasket != nil {
+		a.LimitBasketID = *limitBasket
+	}
+	if maker != nil {
+		a.MakerID = *maker
+	}
+	if checker != nil {
+		a.CheckerID = *checker
+	}
+	return a, nil
+}
+
+// GetAccountType nhận **khoá nghiệp vụ** (`id` hoặc `account_type_code`) vì dữ
+// liệu seed 09-23 có `id == account_type_code`; tra cả hai truy vấn để không
+// phụ thuộc vào việc ai đã gán khoá nào.
+func (r *PgProductConfigRepository) GetAccountType(ctx context.Context, key string) (*entity.AccountTypeConfig, error) {
+	a, err := scanAccountType(r.pool.QueryRow(ctx,
+		`SELECT `+accountTypeColumns+` FROM account_types
+		 WHERE account_type_code = $1 OR id = $1 LIMIT 1`, key))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, persistence.ErrProductConfigNotFound
+	}
+	return a, err
+}
+
+func (r *PgProductConfigRepository) ListAccountTypes(ctx context.Context) ([]entity.AccountTypeConfig, error) {
+	rows, err := r.pool.Query(ctx, `SELECT `+accountTypeColumns+` FROM account_types ORDER BY account_type_code`)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]entity.AccountTypeConfig, 0)
+	err = collectRows(rows, func(row pgx.Rows) error {
+		a, err := scanAccountType(row)
+		if err != nil {
+			return err
+		}
+		out = append(out, *a)
+		return nil
+	})
+	return out, err
+}
+
+// SaveAccountType upsert theo `account_type_code`.
+//
+// Lệch khoá so với RAM: RAM khoá map theo `accType.ID`. Migration backfill
+// `id = account_type_id` cho dữ liệu seed nên `id` và `account_type_code` trùng
+// nhau ở đó; nhưng hàng **mới** tạo từ UI có thể `id` khác `account_type_code`.
+// Vì vậy conflict target là `account_type_code` (khoá nghiệp vụ có UNIQUE) và
+// `id` được backfill từ chính nó khi trống — hai khoá lúc đó bằng nhau, nên
+// hành vi khớp RAM cho mọi dữ liệu đã tồn tại.
+func (r *PgProductConfigRepository) SaveAccountType(ctx context.Context, accType *entity.AccountTypeConfig) error {
+	if strings.TrimSpace(accType.AccountTypeCode) == "" {
+		accType.AccountTypeCode = accType.ID
+	}
+	if strings.TrimSpace(accType.ID) == "" {
+		accType.ID = accType.AccountTypeCode
+	}
+	// Cột bộ `000001` phải ghi kèm (không có trường trong `AccountTypeConfig`):
+	//   margin_maintenance_ratio <- maintenance_margin_pct   (NOT NULL)
+	//   margin_call_pending_ratio <- call_margin_pct        (NOT NULL)
+	//   force_close_ratio        <- force_close_pct        (NOT NULL)
+	//   category                 <- account_category       (NOT NULL)
+	//   target_sub_account_type  <- applicable_subtype     (NOT NULL)
+	// Cả hai bộ cột mô tả **cùng một ngưỡng** ⇒ ghi kèm bảo đảm miền ký quỹ
+	// (đọc `000001`) và phân hệ tham số (đọc `09_09`) không lệch nhau.
+	//
+	// `account_type_id` cũng phải ghi kèm: đó là **PK thật** của bảng, không có
+	// trường tương ứng trong `AccountTypeConfig`. Migration backfill
+	// `id = account_type_id` cho dữ liệu seed nên dùng `account_type_code`.
+	//
+	// KHÔNG liệt kê lại `account_type_name`/`nature`/`status` trong phần ghi kèm:
+	// chúng đã nằm trong `accountTypeColumns` (cùng tên, cùng ý nghĩa ở cả hai bộ)
+	// ⇒ khai lại sẽ ra `specified more than once`.
+	accountTypeName := accType.AccountTypeName
+	if accountTypeName == "" {
+		accountTypeName = accType.AccountTypeCode
+	}
+	nature := accType.Nature
+	if nature == "" {
+		nature = "NORMAL_N"
+	}
+	status := accType.Status
+	if status == "" {
+		status = "ACTIVE"
+	}
+	category := accType.AccountCategory
+	if category == "" {
+		category = "MARGIN_M"
+	}
+	subtype := accType.ApplicableSubtype
+	if subtype == "" {
+		subtype = "STANDARD"
+	}
+
+	const q = `
+INSERT INTO account_types (` + accountTypeColumns + `, account_type_id, category,
+	target_sub_account_type, margin_maintenance_ratio, margin_call_pending_ratio,
+	force_close_ratio)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,1,
+	$15,$16,$17,$18,$19,$20)
+ON CONFLICT (account_type_code) DO UPDATE SET
+	account_type_name=EXCLUDED.account_type_name, account_category=EXCLUDED.account_category,
+	nature=EXCLUDED.nature, margin_basket_id=EXCLUDED.margin_basket_id,
+	limit_basket_id=EXCLUDED.limit_basket_id, maintenance_margin_pct=EXCLUDED.maintenance_margin_pct,
+	call_margin_pct=EXCLUDED.call_margin_pct, force_close_pct=EXCLUDED.force_close_pct,
+	applicable_subtype=EXCLUDED.applicable_subtype, status=EXCLUDED.status,
+	maker_id=EXCLUDED.maker_id, checker_id=EXCLUDED.checker_id,
+	version_id=account_types.version_id+1,
+	account_type_id=EXCLUDED.account_type_id, category=EXCLUDED.category,
+	target_sub_account_type=EXCLUDED.target_sub_account_type,
+	margin_maintenance_ratio=EXCLUDED.margin_maintenance_ratio,
+	margin_call_pending_ratio=EXCLUDED.margin_call_pending_ratio,
+	force_close_ratio=EXCLUDED.force_close_ratio
+WHERE account_types.version_id = $21
+RETURNING version_id`
+	// Thứ tự: 14 cột đầu của `accountTypeColumns`, `version_id` là hằng 1,
+	// rồi 6 cột bộ `000001` ($15..$20), cuối cùng `version_id` cho optimistic
+	// lock ($21).
+	next, err := upsertVersioned(ctx, r.pool, q, accType.ID, accType.AccountTypeCode,
+		accountTypeName, category, nature,
+		nullString(accType.MarginBasketID), nullString(accType.LimitBasketID),
+		accType.MaintenanceMarginPct, accType.CallMarginPct, accType.ForceClosePct,
+		subtype, status, nullString(accType.MakerID), nullString(accType.CheckerID),
+		accType.AccountTypeCode, category, subtype,
+		accType.MaintenanceMarginPct, accType.CallMarginPct, accType.ForceClosePct,
+		accType.VersionID)
+	if err != nil {
+		return err
+	}
+	accType.VersionID = next
+	return nil
 }
 
 // ── 6. Margin ratio baskets (3) + items ───────────────────────────────────────
@@ -791,4 +1197,17 @@ func nullString(s string) *string {
 		return nil
 	}
 	return &s
+}
+
+// nullTime2 tra *time.Time cho cot nullable; con tro nil => NULL.
+//
+// Tách khỏi `nullTime` (system_admin_repo_pg.go) vì cái đó nhận `time.Time`
+// (non-pointer) cho cột NOT NULL DEFAULT now(). Ở đây entity khai
+// `LastTradingDay *time.Time` — cột nullable, nên cần con trỏ nil để phân biệt
+// "không đặt ngày" với "đặt ngày 0001-01-01".
+func nullTime2(t *time.Time) *time.Time {
+	if t == nil || t.IsZero() {
+		return nil
+	}
+	return t
 }

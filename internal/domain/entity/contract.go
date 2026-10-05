@@ -7,6 +7,17 @@ import (
 )
 
 // Commodity đại diện cho danh mục mặt hàng phái sinh liên thông qua MXV
+//
+// Đọc bộ cột **`000002`** (`exchange_code`, `min_price_step`,
+// `initial_margin_orig`, `price_quotation_unit`, `currency`) — đây là shape
+// thật do `migrations/000002_commodities_and_cash.up.sql` tạo, và là bộ mà
+// core order engine dùng.
+//
+// ⇒ Cùng bảng `commodities` còn mang bộ cột `09_09` cho phân hệ tham số
+// Backoffice, đọc bởi `CommodityConfig` trong `entity/product_config.go`.
+// `migrations/09_27_product_config_additive_columns.up.sql` **thêm** bộ thứ hai
+// mà không đổi tên cột nào của bộ này (quyết định option-a) — nên đổi tên bất
+// kỳ cột nào ở đây sẽ phá adapter tham số và ngược lại.
 type Commodity struct {
 	CommodityCode      string          `db:"commodity_code" json:"commodity_code"` // ZLE, CLE, ZSE...
 	CommodityName      string          `db:"commodity_name" json:"commodity_name"`
@@ -24,6 +35,11 @@ type Commodity struct {
 }
 
 // Contract đại diện cho kỳ hạn hợp đồng cụ thể
+//
+// Đọc bộ cột **`000002`** (`last_trading_date`, `first_notice_date`,
+// `ref_price`) cho core order engine. Bộ `09_09` (`last_trading_day`,
+// `first_notice_day`, `reference_price`) do `ContractConfig` trong
+// `entity/product_config.go` đọc cho phân hệ tham số. Xem `Commodity`.
 type Contract struct {
 	ContractCode    string          `db:"contract_code" json:"contract_code"` // ZLEK25, SILF26...
 	CommodityCode   string          `db:"commodity_code" json:"commodity_code"`
