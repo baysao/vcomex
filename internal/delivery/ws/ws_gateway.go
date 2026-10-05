@@ -19,9 +19,13 @@ import (
 
 // Tên header/query theo quy ước delivery/http có sẵn (X-User-ID...).
 const (
-	HeaderUserID  = "X-User-ID"
-	QuerySub      = "sub"
-	QuerySymbol   = "symbol"
+	HeaderUserID = "X-User-ID"
+	QuerySub     = "sub"
+	QuerySymbol  = "symbol"
+	// QueryUser là đường dự phòng cho trình duyệt (07-14): `new WebSocket()`
+	// không gửi được header tuỳ ý, nên client browser truyền danh tính qua
+	// `?user=`. Đường này KHÔNG bỏ qua bước validate nào (xem ServeHTTP).
+	QueryUser     = "user"
 	defaultSymbol = "ZLEK25"
 )
 
@@ -119,8 +123,15 @@ func (g *Gateway) Count() int {
 
 // ServeHTTP xu ly handshake WS: auth -> sub ton tai -> throttle -> cap -> upgrade.
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	// 1) Auth: thieu X-User-ID -> 401; dinh danh sai format (A03/A07) -> 401
+	// 1) Auth: thieu X-User-ID -> 401; dinh danh sai format (A03/A07) -> 401.
+	// 07-14: trình duyệt `new WebSocket()` không gửi được header tuỳ ý nên cho
+	// phép lấy danh tính từ query `?user=` làm dự phòng. Cả hai đường đều qua
+	// `security.ValidateID` như cũ — không có đường nào bỏ validate, và throttle
+	// (bước 3) vẫn tính trên cùng `userID` đã validate nên TC-WS-THR-01 giữ nguyên.
 	userID := strings.TrimSpace(r.Header.Get(HeaderUserID))
+	if userID == "" {
+		userID = strings.TrimSpace(r.URL.Query().Get(QueryUser))
+	}
 	if userID == "" {
 		http.Error(w, "missing X-User-ID", http.StatusUnauthorized)
 		return

@@ -92,8 +92,14 @@ const nextConfig = {
       // từ trước.
       {
         source: '/api/v1/backoffice/security/:path*',
-        destination: `${apiOrigin}/api/v1/backoffice/security/:path*`,
-      },
+destination: `${apiOrigin}/api/v1/backoffice/security/:path*`,
+          },
+          // 07-14: đăng nhập nhà đầu tư — cùng lý do CORS như các API backoffice:
+          // proxy `/api/v1/trading/auth/*` sang máy Go, giữ cùng origin.
+          {
+            source: '/api/v1/trading/auth/:path*',
+            destination: `${apiOrigin}/api/v1/trading/auth/:path*`,
+          },
     ];
   },
 };

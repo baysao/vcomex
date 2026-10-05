@@ -372,6 +372,55 @@ func seedPermissionAdmin(ctx context.Context, pgRepo *postgres.PgPermissionRepos
 	log.Printf("permission seed: admin %q created", cfg.Username)
 }
 
+// investorSeedConfig giữ thông tin seed tài khoản dev đọc từ env (07-14).
+type investorSeedConfig struct {
+	Username string
+	Password string
+	Email    string
+}
+
+// investorSeedConfigFromEnv đọc INVESTOR_DEV_* từ env.
+// Thiếu biến ⇒ skip=true, KHÔNG lỗi và KHÔNG seed tài khoản mặc định (fail-closed).
+// Không bao giờ trả password về log — caller chỉ log tên biến.
+func investorSeedConfigFromEnv(dbMode bool) (cfg investorSeedConfig, skip bool) {
+	if !dbMode {
+		return investorSeedConfig{}, true
+	}
+	username := strings.TrimSpace(os.Getenv("INVESTOR_DEV_USERNAME"))
+	password := os.Getenv("INVESTOR_DEV_PASSWORD")
+	email := strings.TrimSpace(os.Getenv("INVESTOR_DEV_EMAIL"))
+	if username == "" || strings.TrimSpace(password) == "" {
+		log.Printf("investor seed: thiếu INVESTOR_DEV_USERNAME/INVESTOR_DEV_PASSWORD — bỏ qua (không seed tài khoản mặc định)")
+		return investorSeedConfig{}, true
+	}
+	if email == "" {
+		email = username + "@fcom.local"
+	}
+	return investorSeedConfig{Username: username, Password: password, Email: email}, false
+}
+
+// seedInvestorDev tạo tài khoản dev nếu chưa có; đã có thì bỏ qua và KHÔNG đụng
+// password (tránh reset mật khẩu đã đổi qua API mỗi lần reboot) — đúng ý
+// `seedPermissionAdmin`.
+func seedInvestorDev(ctx context.Context, repo *postgres.PgInvestorAuthRepository, cfg investorSeedConfig) {
+	if _, err := repo.GetByUsername(ctx, cfg.Username); err == nil {
+		log.Printf("investor seed: %q already exists — skipping (password untouched)", cfg.Username)
+		return
+	}
+	hash, err := permission.NewBcryptPasswordHasher(0).HashPassword(ctx, cfg.Password)
+	if err != nil {
+		log.Fatalf("investor seed: cannot hash password: %v", err)
+	}
+	id, err := repo.Create(ctx, &entity.User{
+		Username: cfg.Username, PasswordHash: hash, Email: cfg.Email,
+		Status: entity.StatusActive,
+	})
+	if err != nil {
+		log.Fatalf("investor seed: cannot create dev user: %v", err)
+	}
+	log.Printf("investor seed: %q created (user_id=%d)", cfg.Username, id)
+}
+
 // seedLoanProduct nap cau hinh san pham vay ky quy cho moi truong DEV.
 //
 // Day KHONG phai du lieu san xuat: mau so san pham, lai suat va ky han la thong
@@ -573,6 +622,11 @@ func main() {
 		seedPermissionPostgres(context.Background(), pgUserRepo, permService)
 		if !skipAdmin {
 			seedPermissionAdmin(context.Background(), pgUserRepo, permService, adminCfg)
+		}
+		// 07-14: tài khoản dev cho nhà đầu tư (bảng `users`) — fail-closed khi thiếu
+		// env (không seed tài khoản mặc định, không crash).
+		if investorCfg, skipInvestor := investorSeedConfigFromEnv(true); !skipInvestor {
+			seedInvestorDev(context.Background(), postgres.NewPgInvestorAuthRepository(dbPool), investorCfg)
 		}
 	}
 	userHandler := deliveryhttp.NewUserHandler(permService)
@@ -776,6 +830,22 @@ func main() {
 	groupsHandler.Register(mux)
 	// Auth (09-18) login PUBLIC — middleware loại trừ prefix /auth/.
 	authHandler.Register(mux)
+	// Investor (07-14) login PUBLIC — `/api/v1/trading/*` không qua middleware
+	// Bearer (chỉ prefix `/api/v1/backoffice/*` mới được bảo vệ). Chung
+	// `authIssuer` với Backoffice — cùng định dạng token, phân biệt bằng `role`
+	// trong token ("INVESTOR" vs ADMIN/CHECKER/MAKER). Xem cảnh báo ở Register.
+	//
+	// Chỉ đăng ký khi có PostgreSQL: bảng `users` không tồn tại ở chế độ
+	// in-memory, nên để route 404 thay vì panic nil-pool — đúng hơn là trả 500 giả.
+	if dbPool != nil {
+		investorAuthHandler := deliveryhttp.NewInvestorAuthHandler(
+			postgres.NewPgInvestorAuthRepository(dbPool),
+			permission.NewBcryptPasswordHasher(0),
+			authIssuer, 0)
+		investorAuthHandler.Register(mux)
+	} else {
+		log.Printf("investor auth: DB_HOST unset — /api/v1/trading/auth/login không khả dụng (bảng `users` chỉ có trên PostgreSQL)")
+	}
 
 	// Health endpoints (Phase 17 / EPC-14, 17-01) cho K8s probes của 17-03.
 	// Đi qua cùng middleware như mọi route — không bypass.

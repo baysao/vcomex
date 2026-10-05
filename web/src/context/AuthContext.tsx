@@ -2,6 +2,7 @@
 
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { UserProfile, SubAccountInfo } from '@/types/auth';
+import { investorLogin, investorLogout, storeTradingSession, InvestorUser } from '@/lib/tradingAuth';
 
 interface AuthContextType {
   user: UserProfile | null;
@@ -20,17 +21,10 @@ const initialSubAccounts: SubAccountInfo[] = [
   { subAccountNo: '045C000123-2', accountType: 'NORMAL', status: 'ACTIVE', currency: 'VND', isDefault: false },
 ];
 
-const mockUser: UserProfile = {
-  userId: 'USR-8829',
-  username: '045C000123',
-  fullName: 'Nguyễn Văn An',
-  email: 'nguyenvana@fcom.vn',
-  phone: '0988123456',
-  identityNo: '001092008899',
-  isFirstLogin: false,
-  twoFactorEnabled: true,
-  twoFactorMethod: 'TOTP',
-};
+// 07-14: hằng `mockUser` đã xoá — đăng nhập so bằng API thật, không còn so
+// `pass === '123456'` trong trình duyệt (UAT-002). API `users` không trả
+// `fullName`/`identityNo` (bảng `users` không có 2 cột đó) nên map rỗng;
+// không component investor nào đọc 2 field này (đã grep 2026-10-05).
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
@@ -44,9 +38,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [isFirstLogin, setIsFirstLogin] = useState<boolean>(false);
 
   const login = async (username: string, pass: string, opts?: { forceChange?: boolean }): Promise<boolean> => {
-    // Giả lập logic đăng nhập thành công
+    // 07-14: đăng nhập bằng API thật (`POST /api/v1/trading/auth/login`).
     // 07-08: handoff quên-pass qua sessionStorage (forgot step 3 đặt cờ trước
-    // khi về /login); opts.forceChange là API tường minh cho backend thật sau này.
+    // khi về /login); opts.forceChange là API cho đổi-bắt-buộc (server hiện
+    // chưa trả cờ này — chỉ client quyết từ 2 nguồn dưới).
     let forceChange = opts?.forceChange === true;
     try {
       if (sessionStorage.getItem('sact_force_change') === '1') {
@@ -56,11 +51,26 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } catch {
       /* SSR/storage không khả dụng — bỏ qua cờ */
     }
+    // Lỗi server hiện nguyên văn (không map lại), đăng nhập thất bại ⇒ false
+    // chứ không throw — giữ đúng hợp đồng cũ của hook.
+    let result;
+    try {
+      result = await investorLogin(username, pass);
+    } catch {
+      return false;
+    }
+    storeTradingSession({ user: result.user, token: result.token, expiresAt: result.expires_at });
+    const apiUser: InvestorUser = result.user;
     const loggedUser: UserProfile = {
-      ...mockUser,
-      username,
-      // 07-08: mật khẩu tạm sau quên-pass cũng bắt đổi như pass mặc định
-      isFirstLogin: pass === '123456' || forceChange,
+      userId: String(apiUser.user_id),
+      username: apiUser.username,
+      fullName: '',
+      email: apiUser.email ?? '',
+      phone: apiUser.phone_number ?? '',
+      identityNo: '',
+      isFirstLogin: forceChange,
+      twoFactorEnabled: apiUser.is_two_factor_enabled === true,
+      twoFactorMethod: 'TOTP',
     };
     setUser(loggedUser);
     setIsAuthenticated(true);
@@ -69,6 +79,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const logout = () => {
+    // 07-14: investor chưa có endpoint thu hồi token phía server nên logout chỉ
+    // xoá phiên local (xem `investorLogout`). Token tự hết hạn theo expires_at.
+    // `void` vì `logout` của hook là sync còn xoá session là async fire-and-forget.
+    void investorLogout();
     setUser(null);
     setIsAuthenticated(false);
     setIsFirstLogin(false);
