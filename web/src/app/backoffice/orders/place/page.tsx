@@ -3,8 +3,11 @@
 import React, { useState } from 'react';
 import Link from 'next/link';
 import OrderForm from '@/components/backoffice/OrderForm';
+import { useBackoffice } from '../../context';
+import { createOrder, errText } from '@/lib/ordersApi';
 
 export default function BrokerOrderPlacePage() {
+  const { currentUserId } = useBackoffice();
   const [successMsg, setSuccessMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [isLoading, setIsLoading] = useState(false);
@@ -17,15 +20,36 @@ export default function BrokerOrderPlacePage() {
     usable_margin: 350000000,
   };
 
-  const handleCreateOrder = (formData: any) => {
+  const handleCreateOrder = async (formData: any) => {
     setIsLoading(true);
     setSuccessMsg('');
     setErrorMsg('');
-
-    setTimeout(() => {
+    try {
+      // Tiền là string 4 chữ số thập phân (Rule #1) — `toFixed` chỉ định dạng
+      // ô input number của form (KHÔNG phải tiền đang lưu trong state số).
+      const created = await createOrder(
+        {
+          sub_account_no: formData.sub_account_no,
+          customer_id: formData.account_no,
+          side: formData.side,
+          order_type: formData.order_type,
+          contract_code: String(formData.contract_code).toUpperCase(),
+          quantity: formData.quantity,
+          price: formData.order_type === 'MKT' ? '0.0000' : Number(formData.price).toFixed(4),
+          stop_price: Number(formData.stop_price) > 0 ? Number(formData.stop_price).toFixed(4) : '0.0000',
+          time_in_force: formData.time_in_force,
+          maker_id: currentUserId,
+        },
+        currentUserId,
+      );
+      setSuccessMsg(
+        `Đã khởi tạo lệnh ${created.order_id}: ${formData.side} ${formData.quantity} lô ${created.contract_code} (giá ${created.price}). Chờ duyệt SoD.`,
+      );
+    } catch (err) {
+      setErrorMsg(errText(err));
+    } finally {
       setIsLoading(false);
-      setSuccessMsg(`Đã khởi tạo lệnh Môi Giới MUA ${formData.quantity} lô ${formData.contract_code} (GD 9999). Chờ duyệt SoD.`);
-    }, 600);
+    }
   };
 
   return (

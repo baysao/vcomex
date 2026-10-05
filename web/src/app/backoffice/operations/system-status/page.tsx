@@ -5,18 +5,35 @@ import { useSearchParams } from 'next/navigation';
 import { notifyNav } from '@/lib/navSync';
 import { useBackoffice } from '../../context';
 import { SystemStatusCard } from '@/components/backoffice/SystemStatusCard';
+import { getSystemStatus, updateSystemStatus, errText, type SystemStatus } from '@/lib/operationsApi';
 
 function SystemStatusContent() {
   const { currentRole, currentUserId } = useBackoffice();
-  const [status, setStatus] = useState<'OPEN' | 'CLOSED'>('OPEN');
-  const [eodStatus, setEodStatus] = useState<'PENDING' | 'RUNNING' | 'COMPLETED' | 'FAILED'>('COMPLETED');
-  const [lastClosedBy, setLastClosedBy] = useState<string>('ADMIN01');
-  const [lastOpenedBy, setLastOpenedBy] = useState<string>('ADMIN01');
+  // Trạng thái sống từ PG — đọc 1 lần khi mount, cập nhật sau mỗi PUT (AC-2).
+  const [sys, setSys] = useState<SystemStatus | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [pendingStatus, setPendingStatus] = useState<'OPEN' | 'CLOSED'>('CLOSED');
   const [password, setPassword] = useState('');
   const [loginName, setLoginName] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+
+  useEffect(() => {
+    let stale = false;
+    (async () => {
+      try {
+        const s = await getSystemStatus(currentUserId);
+        if (!stale) setSys(s);
+      } catch (err) {
+        if (!stale) setErrorMsg(errText(err));
+      } finally {
+        if (!stale) setIsLoading(false);
+      }
+    })();
+    return () => {
+      stale = true;
+    };
+  }, [currentUserId]);
 
   // Deep-link từ submenu ("Đóng/Mở Cửa Hệ Thống"): ?action=close|open mở sẵn
   // modal xác nhận tương ứng. useSearchParams + dep params để sync cả khi
@@ -47,7 +64,7 @@ function SystemStatusContent() {
     setPassword('');
   };
 
-  const handleConfirmChange = () => {
+  const handleConfirmChange = async () => {
     if (!loginName.trim()) {
       setErrorMsg('Vui lòng nhập tên đăng nhập Admin');
       return;
@@ -56,18 +73,20 @@ function SystemStatusContent() {
       setErrorMsg('Vui lòng nhập mật khẩu xác nhận Admin');
       return;
     }
-
-    if (pendingStatus === 'CLOSED') {
-      setStatus('CLOSED');
-      setLastClosedBy(`${currentUserId} (Admin)`);
-    } else {
-      setStatus('OPEN');
-      setLastOpenedBy(`${currentUserId} (Admin)`);
+    setErrorMsg('');
+    try {
+      // Mật khẩu chỉ là xác nhận phía client — KHÔNG gửi lên server, không log.
+      const updated = await updateSystemStatus(
+        { action: pendingStatus === 'CLOSED' ? 'CLOSE' : 'OPEN', admin_id: loginName.trim() },
+        currentUserId,
+      );
+      setSys(updated);
+      setIsModalOpen(false);
+      setPassword('');
+      setLoginName('');
+    } catch (err) {
+      setErrorMsg(errText(err));
     }
-
-    setIsModalOpen(false);
-    setPassword('');
-    setLoginName('');
   };
 
   return (
@@ -84,14 +103,29 @@ function SystemStatusContent() {
         </p>
       </div>
 
-      <SystemStatusCard
-        status={status}
-        eodDate="2026-09-25"
-        eodStatus={eodStatus}
-        lastClosedBy={lastClosedBy}
-        lastOpenedBy={lastOpenedBy}
-        onToggleStatus={handleToggleRequest}
-      />
+      {!isModalOpen && errorMsg && (
+        <div style={{
+          marginBottom: 16, padding: 12, borderRadius: 6, fontSize: 13,
+          background: 'rgba(246,70,93,0.12)', border: '1px solid #f6465d', color: '#f6465d',
+        }}>
+          ✕ {errorMsg}
+        </div>
+      )}
+
+      {isLoading ? (
+        <div style={{ fontSize: 13, color: 'var(--text-secondary, #848e9c)' }}>
+          Đang tải trạng thái hệ thống...
+        </div>
+      ) : (
+        <SystemStatusCard
+          status={sys?.status ?? 'OPEN'}
+          eodDate={sys?.eod_date ? sys.eod_date.slice(0, 10) : '—'}
+          eodStatus={sys?.eod_status ?? 'PENDING'}
+          lastClosedBy={sys?.closed_by ?? '—'}
+          lastOpenedBy={sys?.opened_by ?? '—'}
+          onToggleStatus={handleToggleRequest}
+        />
+      )}
 
       {/* Confirmation Modal */}
       {isModalOpen && (

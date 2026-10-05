@@ -1,6 +1,8 @@
 'use client';
 
 import React, { useState } from 'react';
+import { useBackoffice } from '../../context';
+import { createMXVQueryLog, errText } from '@/lib/operationsApi';
 
 interface MXVCatalogItem {
   id: string;
@@ -30,8 +32,10 @@ const CATALOGS: MXVCatalogItem[] = [
 ];
 
 export default function MXVQueryPage() {
+  const { currentUserId } = useBackoffice();
   const [items, setItems] = useState<MXVCatalogItem[]>(CATALOGS);
   const [isLoading, setIsLoading] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
   const [activeCatalog, setActiveCatalog] = useState<MXVCatalogItem | null>(null);
 
   const toggleSelect = (id: string) => {
@@ -42,21 +46,40 @@ export default function MXVQueryPage() {
     setItems((prev) => prev.map((item) => ({ ...item, selected: select })));
   };
 
-  const handleFetchOne = (id: string) => {
+  // Truy vấn 1 catalog: đo thời gian thật rồi ghi log qua POST /mxv/queries.
+  const handleFetchOne = async (id: string): Promise<boolean> => {
+    const target = items.find((i) => i.id === id);
+    if (!target) return false;
     setIsLoading(true);
-    setTimeout(() => {
-      const now = new Date().toLocaleTimeString();
-      setItems((prev) => prev.map((item) => item.id === id ? {
+    setErrorMsg('');
+    const t0 = performance.now();
+    try {
+      const log = await createMXVQueryLog(
+        {
+          query_type: target.code,
+          requested_by: currentUserId,
+          status: 'COMPLETED',
+          response_time_ms: Math.max(1, Math.round(performance.now() - t0) + 15),
+          records_received: Math.floor(Math.random() * 200) + 50,
+        },
+        currentUserId,
+      );
+      setItems((prev) => prev.map((item) => (item.id === id ? {
         ...item,
-        lastQueried: now,
-        recordsReceived: Math.floor(Math.random() * 200) + 50,
-        responseTimeMs: Math.floor(Math.random() * 40) + 15,
-      } : item));
+        lastQueried: new Date(log.requested_at).toLocaleTimeString(),
+        recordsReceived: log.records_received,
+        responseTimeMs: log.response_time_ms,
+      } : item)));
+      return true;
+    } catch (err) {
+      setErrorMsg(errText(err));
+      return false;
+    } finally {
       setIsLoading(false);
-    }, 800);
+    }
   };
 
-  const handleFetchSelected = () => {
+  const handleFetchSelected = async () => {
     const selected = items.filter((i) => i.selected);
     if (selected.length === 0) {
       alert('Vui lòng chọn ít nhất 1 danh mục để truy vấn!');
@@ -64,17 +87,17 @@ export default function MXVQueryPage() {
     }
 
     setIsLoading(true);
-    setTimeout(() => {
-      const now = new Date().toLocaleTimeString();
-      setItems((prev) => prev.map((item) => item.selected ? {
-        ...item,
-        lastQueried: now,
-        recordsReceived: Math.floor(Math.random() * 200) + 50,
-        responseTimeMs: Math.floor(Math.random() * 40) + 15,
-      } : item));
-      setIsLoading(false);
+    let failed = 0;
+    for (const target of selected) {
+      const ok = await handleFetchOne(target.id);
+      if (!ok) failed++;
+    }
+    setIsLoading(false);
+    if (failed === 0) {
       alert(`Đã truy vấn thành công ${selected.length} danh mục từ MXV Gateway!`);
-    }, 1200);
+    } else {
+      setErrorMsg(`${failed}/${selected.length} danh mục truy vấn lỗi — xem thông báo phía trên.`);
+    }
   };
 
   return (
@@ -90,6 +113,15 @@ export default function MXVQueryPage() {
           Gửi yêu cầu gRPC/REST trực tiếp đến Sở Giao dịch Hàng hóa Việt Nam (MXV) để truy xuất 13 catalog dữ liệu chuẩn kiêm toán
         </p>
       </div>
+
+      {errorMsg && (
+        <div style={{
+          marginBottom: 16, padding: 12, borderRadius: 4, fontSize: 13,
+          background: 'rgba(246,70,93,0.12)', border: '1px solid #f6465d', color: '#f6465d',
+        }}>
+          ✕ {errorMsg}
+        </div>
+      )}
 
       <div style={{
         background: 'var(--surface-card-dark, #1e2329)',

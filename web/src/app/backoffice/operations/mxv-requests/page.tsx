@@ -1,70 +1,37 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 
-interface MXVRequest {
-  id: string;
-  requestCode: string;
-  generatedTransaction: string;
-  subAccountNo: string;
-  accountNumber: string;
-  quantityAmount: number;
-  description: string;
-  status: 'PENDING' | 'PENDING_MXV' | 'COMPLETED' | 'REJECTED';
-  mxvRejectReason?: string;
-  createdAt: string;
-  createdBy: string;
-}
-
-const INITIAL_REQUESTS: MXVRequest[] = [
-  {
-    id: 'REQ-001',
-    requestCode: 'REQ-20260925-001',
-    generatedTransaction: 'TX-MXV-88912',
-    subAccountNo: '00010001-01',
-    accountNumber: '00010001',
-    quantityAmount: 500000000,
-    description: 'Yêu cầu chuyển tiền nộp ký quỹ bổ sung MXV',
-    status: 'COMPLETED',
-    createdAt: '2026-09-25 09:15:30',
-    createdBy: 'GDV_LEVA',
-  },
-  {
-    id: 'REQ-002',
-    requestCode: 'REQ-20260925-002',
-    generatedTransaction: 'TX-MXV-88913',
-    subAccountNo: '00010002-01',
-    accountNumber: '00010002',
-    quantityAmount: 200000000,
-    description: 'Yêu cầu rút tiền ký quỹ dư thừa MXV',
-    status: 'REJECTED',
-    mxvRejectReason: 'Số dư ký quỹ khả dụng không đủ sau khi tính rổ rủi ro',
-    createdAt: '2026-09-25 10:45:12',
-    createdBy: 'GDV_TRANB',
-  },
-  {
-    id: 'REQ-003',
-    requestCode: 'REQ-20260925-003',
-    generatedTransaction: 'TX-MXV-88914',
-    subAccountNo: '00010003-01',
-    accountNumber: '00010003',
-    quantityAmount: 1000000000,
-    description: 'Yêu cầu nộp tiền đầu ngày',
-    status: 'PENDING_MXV',
-    createdAt: '2026-09-25 14:20:00',
-    createdBy: 'GDV_NGUYENC',
-  },
-];
+import { listMXVRequests, errText, fmtMoney, type MXVRequest } from '@/lib/operationsApi';
 
 export default function MXVRequestsPage() {
-  const [requests, setRequests] = useState<MXVRequest[]>(INITIAL_REQUESTS);
+  const [requests, setRequests] = useState<MXVRequest[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
 
+  // Lịch sử yêu cầu gửi MXV đọc từ PG — GET /operations/mxv/requests.
+  const load = useCallback(async () => {
+    try {
+      const list = await listMXVRequests();
+      setRequests(list);
+      setErrorMsg('');
+    } catch (err) {
+      setErrorMsg(errText(err));
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
   const filteredRequests = requests.filter((r) => {
     const matchesSearch =
-      r.requestCode.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      r.subAccountNo.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      r.request_code.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      r.sub_account_no.toLowerCase().includes(searchTerm.toLowerCase()) ||
       r.description.toLowerCase().includes(searchTerm.toLowerCase());
     const matchesStatus = statusFilter === 'ALL' || r.status === statusFilter;
     return matchesSearch && matchesStatus;
@@ -132,6 +99,14 @@ export default function MXVRequestsPage() {
         </div>
 
         {/* Table */}
+        {errorMsg && (
+          <div style={{
+            marginBottom: 12, padding: 12, borderRadius: 4, fontSize: 13,
+            background: 'rgba(246,70,93,0.12)', border: '1px solid #f6465d', color: '#f6465d',
+          }}>
+            ✕ Không tải được danh sách yêu cầu MXV: {errorMsg}
+          </div>
+        )}
         <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13, textAlign: 'left' }}>
           <thead>
             <tr style={{ borderBottom: '1px solid var(--hairline-on-dark, #2b3139)', color: 'var(--text-secondary, #848e9c)', fontSize: 11 }}>
@@ -146,15 +121,19 @@ export default function MXVRequestsPage() {
             </tr>
           </thead>
           <tbody>
-            {filteredRequests.map((r) => (
+            {isLoading ? (
+              <tr><td colSpan={8} style={{ padding: 20, textAlign: 'center', color: 'var(--text-secondary, #848e9c)' }}>Đang tải danh sách yêu cầu MXV...</td></tr>
+            ) : filteredRequests.length === 0 ? (
+              <tr><td colSpan={8} style={{ padding: 20, textAlign: 'center', color: 'var(--text-secondary, #848e9c)' }}>Không có yêu cầu MXV nào khớp bộ lọc</td></tr>
+            ) : filteredRequests.map((r) => (
               <tr key={r.id} style={{ borderBottom: '1px solid var(--hairline-on-dark, #2b3139)' }}>
                 <td style={{ padding: 10, fontWeight: 600, fontFamily: 'monospace', color: 'var(--primary, #fcd535)' }}>
-                  {r.requestCode}
+                  {r.request_code}
                 </td>
-                <td style={{ padding: 10, fontFamily: 'monospace' }}>{r.generatedTransaction}</td>
-                <td style={{ padding: 10, fontWeight: 600 }}>{r.subAccountNo}</td>
+                <td style={{ padding: 10, fontFamily: 'monospace' }}>{r.generated_transaction ?? '—'}</td>
+                <td style={{ padding: 10, fontWeight: 600 }}>{r.sub_account_no}</td>
                 <td style={{ padding: 10, textAlign: 'right', fontVariantNumeric: 'tabular-nums', fontWeight: 600 }}>
-                  {r.quantityAmount.toLocaleString()} VND
+                  {fmtMoney(r.quantity_amount)} VND
                 </td>
                 <td style={{ padding: 10, fontSize: 12, color: 'var(--text-secondary, #848e9c)' }}>{r.description}</td>
                 <td style={{ padding: 10 }}>
@@ -166,12 +145,12 @@ export default function MXVRequestsPage() {
                       r.status === 'REJECTED' ? '#f6465d' : 'var(--primary, #fcd535)',
                   }}>{r.status}</span>
                 </td>
-                <td style={{ padding: 10, fontSize: 12, color: r.mxvRejectReason ? '#f6465d' : 'var(--text-tertiary, #5e6673)' }}>
-                  {r.mxvRejectReason || '-'}
+                <td style={{ padding: 10, fontSize: 12, color: r.mxv_reject_reason ? '#f6465d' : 'var(--text-tertiary, #5e6673)' }}>
+                  {r.mxv_reject_reason || '-'}
                 </td>
                 <td style={{ padding: 10, fontSize: 12, color: 'var(--text-secondary, #848e9c)' }}>
-                  {r.createdAt}<br />
-                  <span style={{ fontSize: 11, color: 'var(--text-tertiary, #5e6673)' }}>by {r.createdBy}</span>
+                  {r.created_at.replace('T', ' ').slice(0, 19)}<br />
+                  <span style={{ fontSize: 11, color: 'var(--text-tertiary, #5e6673)' }}>by {r.created_by}</span>
                 </td>
               </tr>
             ))}

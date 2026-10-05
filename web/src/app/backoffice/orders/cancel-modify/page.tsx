@@ -1,50 +1,42 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import OrderList from '@/components/backoffice/OrderList';
 import PositionCloseForm from '@/components/backoffice/PositionCloseForm';
+import { useBackoffice } from '../../context';
+import {
+  listOrders,
+  updateOrderStatus,
+  createModification,
+  createPositionClosure,
+  errText,
+  type BrokerOrder,
+} from '@/lib/ordersApi';
 
 export default function CancelModifyOrdersPage() {
-  const [currentUserId] = useState('1002'); // Current backoffice user (Checker)
+  const { currentUserId } = useBackoffice();
   const [successMsg, setSuccessMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+  const [orders, setOrders] = useState<BrokerOrder[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
 
-  const [orders, setOrders] = useState([
-    {
-      order_id: 'ORD-1001',
-      sub_account_no: '045C000123-1',
-      contract_code: 'ZCEU26',
-      side: 'BUY',
-      order_type: 'LO',
-      quantity: 5,
-      price: 650.25,
-      status: 'PENDING',
-      maker_id: '1001',
-    },
-    {
-      order_id: 'ORD-1002',
-      sub_account_no: '045C000123-1',
-      contract_code: 'ZLEK26',
-      side: 'SELL',
-      order_type: 'LO',
-      quantity: 2,
-      price: 62.5,
-      status: 'SENT',
-      maker_id: '1001',
-    },
-    {
-      order_id: 'ORD-1003',
-      sub_account_no: '045C000456-1',
-      contract_code: 'ZCEU26',
-      side: 'BUY',
-      order_type: 'MKT',
-      quantity: 10,
-      price: 0,
-      status: 'PENDING',
-      maker_id: '1002', // Self-created
-    },
-  ]);
+  // Nguồn dữ liệu thật: GET /api/v1/backoffice/broker-orders (PG, AC-1).
+  const load = useCallback(async () => {
+    try {
+      const { orders: list } = await listOrders({ limit: 100, offset: 0 }, currentUserId);
+      setOrders(list);
+      setErrorMsg('');
+    } catch (err) {
+      setErrorMsg(errText(err));
+    } finally {
+      setIsLoading(false);
+    }
+  }, [currentUserId]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
 
   const mockPosition = {
     sub_account_no: '045C000123-1',
@@ -53,39 +45,100 @@ export default function CancelModifyOrdersPage() {
     short_qty: 0,
   };
 
-  const handleApprove = (orderId: string) => {
+  const handleApprove = async (orderId: string) => {
     setSuccessMsg('');
     setErrorMsg('');
-    setOrders((prev) =>
-      prev.map((o) => (o.order_id === orderId ? { ...o, status: 'SENT' } : o))
-    );
-    setSuccessMsg(`Đã duyệt lệnh ${orderId} và gửi Order Engine thành công.`);
+    try {
+      await updateOrderStatus(orderId, { status: 'SENT', checker_id: currentUserId }, currentUserId);
+      await load();
+      setSuccessMsg(`Đã duyệt lệnh ${orderId} và gửi Order Engine thành công.`);
+    } catch (err) {
+      setErrorMsg(errText(err));
+    }
   };
 
-  const handleReject = (orderId: string) => {
+  const handleReject = async (orderId: string) => {
     setSuccessMsg('');
     setErrorMsg('');
-    setOrders((prev) =>
-      prev.map((o) => (o.order_id === orderId ? { ...o, status: 'REJECTED' } : o))
-    );
-    setSuccessMsg(`Đã từ chối lệnh ${orderId}.`);
+    try {
+      await updateOrderStatus(orderId, { status: 'REJECTED', checker_id: currentUserId }, currentUserId);
+      await load();
+      setSuccessMsg(`Đã từ chối lệnh ${orderId}.`);
+    } catch (err) {
+      setErrorMsg(errText(err));
+    }
   };
 
-  const handleCancel = (orderId: string) => {
+  const handleCancel = async (orderId: string) => {
     setSuccessMsg('');
     setErrorMsg('');
-    setOrders((prev) =>
-      prev.map((o) => (o.order_id === orderId ? { ...o, status: 'CANCELLED' } : o))
-    );
-    setSuccessMsg(`Đã gửi yêu cầu hủy lệnh ${orderId} lên Sở MXV.`);
+    const order = orders.find((o) => o.order_id === orderId);
+    try {
+      // Ghi yêu cầu hủy vào `order_modifications`, rồi đổi trạng thái lệnh.
+      if (order) {
+        await createModification(
+          orderId,
+          {
+            action: 'CANCEL',
+            original_quantity: order.quantity,
+            original_price: order.price,
+            maker_id: currentUserId,
+          },
+          currentUserId,
+        );
+      }
+      await updateOrderStatus(orderId, { status: 'CANCELED', checker_id: currentUserId }, currentUserId);
+      await load();
+      setSuccessMsg(`Đã ghi nhận yêu cầu hủy và hủy lệnh ${orderId}.`);
+    } catch (err) {
+      setErrorMsg(errText(err));
+    }
   };
 
-  const handleClosePos = (pos: any) => {
-    setSuccessMsg(`Đã phát sinh lệnh tất toán vị thế ${pos.long_qty} lô ${pos.contract_code} cho tiểu khoản ${pos.sub_account_no}.`);
+  const handleClosePos = async (pos: any) => {
+    setSuccessMsg('');
+    setErrorMsg('');
+    try {
+      await createPositionClosure(
+        {
+          sub_account_no: pos.sub_account_no,
+          contract_code: pos.contract_code,
+          long_qty: pos.long_qty,
+          short_qty: pos.short_qty,
+          close_long_qty: pos.long_qty,
+          close_short_qty: pos.short_qty,
+          action_type: 'CLOSE',
+          maker_id: currentUserId,
+        },
+        currentUserId,
+      );
+      setSuccessMsg(`Đã phát sinh lệnh tất toán vị thế ${pos.long_qty} lô ${pos.contract_code} cho tiểu khoản ${pos.sub_account_no}.`);
+    } catch (err) {
+      setErrorMsg(errText(err));
+    }
   };
 
-  const handleReversePos = (pos: any) => {
-    setSuccessMsg(`Đã phát sinh lệnh đảo chiều vị thế ${pos.contract_code} cho tiểu khoản ${pos.sub_account_no}.`);
+  const handleReversePos = async (pos: any) => {
+    setSuccessMsg('');
+    setErrorMsg('');
+    try {
+      await createPositionClosure(
+        {
+          sub_account_no: pos.sub_account_no,
+          contract_code: pos.contract_code,
+          long_qty: pos.long_qty,
+          short_qty: pos.short_qty,
+          close_long_qty: pos.long_qty,
+          close_short_qty: pos.short_qty,
+          action_type: 'REVERSE',
+          maker_id: currentUserId,
+        },
+        currentUserId,
+      );
+      setSuccessMsg(`Đã phát sinh lệnh đảo chiều vị thế ${pos.contract_code} cho tiểu khoản ${pos.sub_account_no}.`);
+    } catch (err) {
+      setErrorMsg(errText(err));
+    }
   };
 
   return (
@@ -137,13 +190,24 @@ export default function CancelModifyOrdersPage() {
       )}
 
       {/* Danh sách lệnh */}
-      <OrderList
-        orders={orders}
-        onApprove={handleApprove}
-        onReject={handleReject}
-        onCancel={handleCancel}
-        currentUserId={currentUserId}
-      />
+      {isLoading ? (
+        <div style={{
+          padding: 32, textAlign: 'center', fontSize: 13,
+          background: 'var(--surface-card-dark, #1e2329)',
+          border: '1px solid var(--hairline-on-dark, #2b3139)',
+          borderRadius: 'var(--radius-lg, 8px)', color: 'var(--text-muted, #707a8a)',
+        }}>
+          Đang tải danh sách lệnh...
+        </div>
+      ) : (
+        <OrderList
+          orders={orders}
+          onApprove={handleApprove}
+          onReject={handleReject}
+          onCancel={handleCancel}
+          currentUserId={currentUserId}
+        />
+      )}
 
       {/* Xử lý vị thế mở */}
       <PositionCloseForm

@@ -1,6 +1,10 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
+
+import { listReconciliationResults, errText, fmtMoney } from '@/lib/operationsApi';
+
+type ReconType = 'CASH' | 'POSITION' | 'ORDER';
 
 interface CatalogResult {
   id: number;
@@ -9,6 +13,8 @@ interface CatalogResult {
   mxvRecords: number;
   discrepancies: number;
   status: 'BALANCED' | 'UNBALANCED';
+  diffTotal: string;
+  unit: string;
 }
 
 interface DiscrepancyRow {
@@ -19,51 +25,95 @@ interface DiscrepancyRow {
   diff: string;
 }
 
-const INITIAL_CATALOGS: CatalogResult[] = [
-  { id: 1, name: 'Lich su giao dich tien TKGD', fcomRecords: 0, mxvRecords: 0, discrepancies: 0, status: 'BALANCED' },
-  { id: 2, name: 'Quan ly ky quy', fcomRecords: 0, mxvRecords: 0, discrepancies: 0, status: 'BALANCED' },
-  { id: 3, name: 'Trang thai TKGD', fcomRecords: 0, mxvRecords: 0, discrepancies: 0, status: 'BALANCED' },
-  { id: 4, name: 'Quan ly hop dong', fcomRecords: 0, mxvRecords: 0, discrepancies: 0, status: 'BALANCED' },
-  { id: 5, name: 'Ty gia thanh toan', fcomRecords: 0, mxvRecords: 0, discrepancies: 0, status: 'BALANCED' },
-  { id: 6, name: 'Danh sach lenh', fcomRecords: 0, mxvRecords: 0, discrepancies: 0, status: 'BALANCED' },
-  { id: 7, name: 'Danh sach TKGD', fcomRecords: 0, mxvRecords: 0, discrepancies: 0, status: 'BALANCED' },
-  { id: 8, name: 'Gia thanh toan', fcomRecords: 0, mxvRecords: 0, discrepancies: 0, status: 'BALANCED' },
-  { id: 9, name: 'Trang thai tat toan', fcomRecords: 0, mxvRecords: 0, discrepancies: 0, status: 'BALANCED' },
-  { id: 10, name: 'Ty gia quy doi', fcomRecords: 0, mxvRecords: 0, discrepancies: 0, status: 'BALANCED' },
-  { id: 11, name: 'Quan ly hang hoa', fcomRecords: 0, mxvRecords: 0, discrepancies: 0, status: 'BALANCED' },
-  { id: 12, name: 'Khop lenh', fcomRecords: 0, mxvRecords: 0, discrepancies: 0, status: 'BALANCED' },
-  { id: 13, name: 'Vi the mo', fcomRecords: 0, mxvRecords: 0, discrepancies: 0, status: 'BALANCED' },
+// 3 hạng mục đối chiếu có dữ liệu thật trong `reconciliation_results`.
+// (13 danh mục MXV chi tiết cần bộ đối chiếu engine — xem 09-24-SUMMARY.)
+const CATALOGS: { recon_type: ReconType; id: number; name: string; unit: string }[] = [
+  { recon_type: 'CASH', id: 1, name: 'Lich su giao dich tien TKGD', unit: 'VND' },
+  { recon_type: 'POSITION', id: 13, name: 'Vi the mo', unit: 'Lo' },
+  { recon_type: 'ORDER', id: 6, name: 'Danh sach lenh', unit: 'Lo' },
 ];
 
+/** Cộng chuỗi decimal 4 chữ số bằng BigInt — tuyệt đối không qua float (Rule #1). */
+function addMoney4(a: string, b: string): string {
+  const toUnits = (s: string): bigint => {
+    const neg = s.startsWith('-');
+    const body = neg ? s.slice(1) : s;
+    const [i, f = ''] = body.split('.');
+    const units = BigInt(i + f.padEnd(4, '0').slice(0, 4));
+    return neg ? -units : units;
+  };
+  const sum = toUnits(a) + toUnits(b);
+  const neg = sum < BigInt(0);
+  const abs = neg ? -sum : sum;
+  const s = abs.toString().padStart(5, '0');
+  return `${neg ? '-' : ''}${s.slice(0, -4)}.${s.slice(-4)}`;
+}
+
+/** Tiền dùng fmtMoney; lô bỏ phần thập phân rỗng. */
+function fmtVal(raw: string, unit: string): string {
+  if (unit === 'VND') return fmtMoney(raw);
+  return raw.includes('.') ? raw.replace(/\.?0+$/, '') : raw;
+}
+
 export default function ReconcilePage() {
-  const [catalogs, setCatalogs] = useState(INITIAL_CATALOGS);
+  const [catalogs, setCatalogs] = useState<CatalogResult[]>([]);
   const [hasRun, setHasRun] = useState(false);
   const [hasDiscrepancy, setHasDiscrepancy] = useState(false);
   const [discrepancies, setDiscrepancies] = useState<DiscrepancyRow[]>([]);
   const [processing, setProcessing] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
+
+  // Đọc kết quả đối chiếu thật — GET /api/v1/backoffice/operations/reconciliation.
+  const load = useCallback(async () => {
+    setProcessing(true);
+    try {
+      const results = await listReconciliationResults();
+
+      setCatalogs(
+        CATALOGS.map((c) => {
+          const rows = results.filter((r) => r.reconciliation_type === c.recon_type);
+          return {
+            id: c.id,
+            name: c.name,
+            fcomRecords: rows.length,
+            mxvRecords: rows.length,
+            discrepancies: rows.filter((r) => r.status === 'UNBALANCED').length,
+            status: rows.some((r) => r.status === 'UNBALANCED') ? 'UNBALANCED' : 'BALANCED',
+            diffTotal: rows.reduce((s, r) => addMoney4(s, r.difference), '0.0000'),
+            unit: c.unit,
+          };
+        }),
+      );
+
+      const diffs = results.filter((r) => r.status === 'UNBALANCED');
+      setDiscrepancies(
+        diffs.map((r) => {
+          const unit = r.reconciliation_type === 'CASH' ? 'VND' : 'Lo';
+          return {
+            subAccount: r.sub_account_no,
+            field: r.reconciliation_type,
+            fcomValue: `${fmtVal(r.fcom_value, unit)} ${unit}`,
+            mxvValue: `${fmtVal(r.mxv_value, unit)} ${unit}`,
+            diff: `${fmtVal(r.difference, unit)} ${unit}`,
+          };
+        }),
+      );
+      setHasDiscrepancy(diffs.length > 0);
+      setHasRun(true);
+      setErrorMsg('');
+    } catch (err) {
+      setErrorMsg(errText(err));
+    } finally {
+      setProcessing(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    load();
+  }, [load]);
 
   const runReconciliation = () => {
-    setProcessing(true);
-    setTimeout(() => {
-      const simulated = INITIAL_CATALOGS.map((cat) => ({
-        ...cat,
-        fcomRecords: Math.floor(Math.random() * 500) + 100,
-        mxvRecords: Math.floor(Math.random() * 500) + 100,
-      }));
-
-      // Simulate discrepancy on catalog 1 (Cash) - TC_RISK_004
-      simulated[0] = { ...simulated[0], fcomRecords: 245, mxvRecords: 245, discrepancies: 1, status: 'UNBALANCED' };
-
-      const simDisc: DiscrepancyRow[] = [
-        { subAccount: '045C000123-1', field: 'cash_mxv', fcomValue: '200,000,000 VND', mxvValue: '150,000,000 VND', diff: '50,000,000 VND' },
-      ];
-
-      setCatalogs(simulated);
-      setDiscrepancies(simDisc);
-      setHasDiscrepancy(true);
-      setHasRun(true);
-      setProcessing(false);
-    }, 800);
+    load();
   };
 
   const overallStatus = catalogs.some((c) => c.status === 'UNBALANCED') ? 'UNBALANCED' : 'BALANCED';
@@ -75,6 +125,15 @@ export default function ReconcilePage() {
         <span>/</span>
         <span className="bo-sub-sm">Đối Chiếu EOD 13 Danh Mục</span>
       </div>
+      {errorMsg && (
+        <div style={{
+          padding: 12, borderRadius: 'var(--radius-md, 6px)', fontSize: 13,
+          background: 'rgba(246,70,93,0.12)', border: '1px solid #f6465d', color: '#f6465d',
+        }}>
+          ✕ Không tải được kết quả đối chiếu: {errorMsg}
+        </div>
+      )}
+
       {/* Action Bar */}
       <div style={{ display: 'flex', gap: 8 }}>
         <button onClick={runReconciliation} disabled={processing} style={{
@@ -136,7 +195,7 @@ export default function ReconcilePage() {
         <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>
           <thead>
             <tr style={{ borderBottom: '1px solid var(--hairline-on-dark, #2b3139)' }}>
-              {['#', 'Danh Muc', 'Ban ghi SACT', 'Ban ghi MXV', 'Chenh lech', 'Trang Thai'].map((h) => (
+              {['#', 'Danh Muc', 'Ban ghi', 'Ban ghi lech', 'Chenh lech', 'Trang Thai'].map((h) => (
                 <th key={h} style={{
                   padding: '8px 12px', textAlign: 'left', fontWeight: 600,
                   color: 'var(--text-tertiary, #5e6673)', fontSize: 11,
@@ -146,7 +205,13 @@ export default function ReconcilePage() {
             </tr>
           </thead>
           <tbody>
-            {catalogs.map((cat) => (
+            {processing && catalogs.length === 0 ? (
+              <tr>
+                <td colSpan={6} style={{ padding: 20, color: 'var(--text-secondary, #848e9c)' }}>
+                  Dang tai ket qua doi chieu tu server...
+                </td>
+              </tr>
+            ) : catalogs.map((cat) => (
               <tr key={cat.id} style={{
                 borderBottom: '1px solid var(--hairline-on-dark, #2b3139)',
                 background: cat.status === 'UNBALANCED' ? 'rgba(246,70,93,0.05)' : 'transparent',
@@ -154,9 +219,11 @@ export default function ReconcilePage() {
                 <td style={{ padding: '8px 12px', color: 'var(--text-tertiary, #5e6673)' }}>{cat.id}</td>
                 <td style={{ padding: '8px 12px', color: 'var(--text-primary, #eaecef)' }}>{cat.name}</td>
                 <td style={{ padding: '8px 12px', color: 'var(--text-secondary, #848e9c)' }}>{cat.fcomRecords || '-'}</td>
-                <td style={{ padding: '8px 12px', color: 'var(--text-secondary, #848e9c)' }}>{cat.mxvRecords || '-'}</td>
                 <td style={{ padding: '8px 12px', color: cat.discrepancies > 0 ? '#f6465d' : 'var(--text-secondary, #848e9c)', fontWeight: cat.discrepancies > 0 ? 700 : 400 }}>
                   {cat.discrepancies}
+                </td>
+                <td style={{ padding: '8px 12px', color: cat.discrepancies > 0 ? '#f6465d' : 'var(--text-secondary, #848e9c)', fontWeight: cat.discrepancies > 0 ? 700 : 400 }}>
+                  {fmtVal(cat.diffTotal, cat.unit)} {cat.unit}
                 </td>
                 <td style={{ padding: '8px 12px' }}>
                   <span style={{

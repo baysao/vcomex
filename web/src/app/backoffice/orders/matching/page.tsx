@@ -1,36 +1,41 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
+
+import { listMatches, errText, fmtMoney, type OrderMatch } from '@/lib/ordersApi';
 
 const thStyle: React.CSSProperties = { padding: 12 };
 
+const cellStyle: React.CSSProperties = { padding: 32, textAlign: 'center', color: 'var(--text-muted, #707a8a)', fontStyle: 'italic' };
+
 export default function RealtimeMatchingPage() {
   const [isStreaming, setIsStreaming] = useState(true);
+  const [matches, setMatches] = useState<OrderMatch[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState('');
 
-  const matches = [
-    {
-      match_id: 'M-990123',
-      order_id: 'ORD-1002',
-      sub_account_no: '045C000123-1',
-      contract_code: 'ZLEK26',
-      side: 'SELL',
-      quantity: 2,
-      price: 62.5,
-      fee: 25000,
-      matched_at: '2026-09-25 14:15:30',
-    },
-    {
-      match_id: 'M-990122',
-      order_id: 'ORD-1000',
-      sub_account_no: '045C000456-1',
-      contract_code: 'ZCEU26',
-      side: 'BUY',
-      quantity: 5,
-      price: 650.0,
-      fee: 62500,
-      matched_at: '2026-09-25 14:12:05',
-    },
-  ];
+  const load = useCallback(async () => {
+    try {
+      const list = await listMatches({ limit: 50 });
+      setMatches(list);
+      setErrorMsg('');
+    } catch (err) {
+      setErrorMsg(errText(err));
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  // Stream đang bật → poll 5s (chưa có endpoint WS cho khớp lệnh Backoffice).
+  useEffect(() => {
+    if (!isStreaming) return;
+    const id = setInterval(load, 5000);
+    return () => clearInterval(id);
+  }, [isStreaming, load]);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
@@ -92,10 +97,16 @@ export default function RealtimeMatchingPage() {
               </tr>
             </thead>
             <tbody style={{ fontFamily: 'var(--font-mono)' }}>
-              {matches.map((m) => (
+              {isLoading ? (
+                <tr><td colSpan={9} style={cellStyle}>Đang tải dữ liệu khớp lệnh...</td></tr>
+              ) : errorMsg ? (
+                <tr><td colSpan={9} style={{ ...cellStyle, color: 'var(--trading-down, #f6465d)' }}>Không tải được dữ liệu: {errorMsg}</td></tr>
+              ) : matches.length === 0 ? (
+                <tr><td colSpan={9} style={cellStyle}>Chưa có lệnh khớp nào</td></tr>
+              ) : matches.map((m) => (
                 <tr key={m.match_id} style={{ borderTop: '1px solid var(--hairline-on-dark, #2b3139)' }}>
                   <td style={{ ...thStyle, fontWeight: 500, color: 'var(--primary, #fcd535)' }}>{m.match_id}</td>
-                  <td className="tabular-nums" style={{ ...thStyle, color: 'var(--text-muted, #707a8a)' }}>{m.matched_at}</td>
+                  <td className="tabular-nums" style={{ ...thStyle, color: 'var(--text-muted, #707a8a)' }}>{m.matched_at.replace('T', ' ').slice(0, 19)}</td>
                   <td style={{ ...thStyle, color: 'var(--text-body, #eaecef)' }}>{m.order_id}</td>
                   <td style={thStyle}>{m.sub_account_no}</td>
                   <td style={{ ...thStyle, fontWeight: 600, color: 'var(--text-on-dark, #ffffff)' }}>{m.contract_code}</td>
@@ -113,8 +124,8 @@ export default function RealtimeMatchingPage() {
                     </span>
                   </td>
                   <td className="tabular-nums" style={{ ...thStyle, textAlign: 'right', fontWeight: 600, color: 'var(--text-on-dark, #ffffff)' }}>{m.quantity}</td>
-                  <td className="tabular-nums" style={{ ...thStyle, textAlign: 'right', color: 'var(--trading-up, #0ecb81)' }}>{m.price.toFixed(2)}</td>
-                  <td className="tabular-nums" style={{ ...thStyle, textAlign: 'right', color: 'var(--text-muted, #707a8a)' }}>{m.fee.toLocaleString('vi-VN')} VND</td>
+                  <td className="tabular-nums" style={{ ...thStyle, textAlign: 'right', color: 'var(--trading-up, #0ecb81)' }}>{fmtMoney(m.price)}</td>
+                  <td className="tabular-nums" style={{ ...thStyle, textAlign: 'right', color: 'var(--text-muted, #707a8a)' }}>{fmtMoney(m.fee)} VND</td>
                 </tr>
               ))}
             </tbody>

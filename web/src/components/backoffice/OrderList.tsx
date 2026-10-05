@@ -2,6 +2,8 @@
 
 import React from 'react';
 
+import { fmtMoney } from '@/lib/ordersApi';
+
 interface OrderListProps {
   orders: any[];
   onApprove?: (orderId: string) => void;
@@ -82,7 +84,7 @@ export default function OrderList({ orders, onApprove, onReject, onCancel, curre
                     <td style={{ ...thStyle, color: 'var(--text-muted, #707a8a)' }}>{o.order_type}</td>
                     <td className="tabular-nums" style={{ ...thStyle, textAlign: 'right', fontWeight: 600, color: 'var(--text-on-dark, #ffffff)' }}>{o.quantity}</td>
                     <td className="tabular-nums" style={{ ...thStyle, textAlign: 'right', color: 'var(--text-body, #eaecef)' }}>
-                      {o.order_type === 'MKT' ? 'MKT' : o.price?.toFixed(2)}
+                      {o.order_type === 'MKT' ? 'MKT' : fmtMoney(String(o.price ?? ''))}
                     </td>
                     <td style={{ ...thStyle, textAlign: 'center' }}>
                       <span style={statusPill(o.status)}>
@@ -123,7 +125,7 @@ export default function OrderList({ orders, onApprove, onReject, onCancel, curre
                           Từ Chối
                         </button>
                       )}
-                      {(o.status === 'SENT' || o.status === 'PARTIAL') && onCancel && (
+                      {(o.status === 'SENT' || o.status === 'PARTIAL_FILLED') && onCancel && (
                         <button
                           onClick={() => onCancel(o.order_id)}
                           style={{ ...smallBtnStyle, background: '#b45309', color: '#ffffff' }}

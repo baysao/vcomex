@@ -1,67 +1,64 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 
-interface AfterHoursOrder {
-  id: string;
-  subAccountNo: string;
-  contractCode: string;
-  side: 'BUY' | 'SELL';
-  quantity: number;
-  price: number;
-  orderType: string;
-  status: 'QUEUED' | 'PROCESSED' | 'FAILED';
-  queuedAt: string;
-}
-
-const INITIAL_ORDERS: AfterHoursOrder[] = [
-  {
-    id: 'AH-001',
-    subAccountNo: '00010001-01',
-    contractCode: 'ZCEZ26',
-    side: 'BUY',
-    quantity: 5,
-    price: 1250.50,
-    orderType: 'LO',
-    status: 'QUEUED',
-    queuedAt: '2026-09-25 18:30:15',
-  },
-  {
-    id: 'AH-002',
-    subAccountNo: '00010002-01',
-    contractCode: 'CLEZ26',
-    side: 'SELL',
-    quantity: 2,
-    price: 78.40,
-    orderType: 'LO',
-    status: 'QUEUED',
-    queuedAt: '2026-09-25 19:10:05',
-  },
-];
+import {
+  listAfterHoursOrders,
+  createAfterHoursOrder,
+  errText,
+  fmtMoney,
+  type AfterHoursOrder,
+} from '@/lib/operationsApi';
 
 export default function AfterHoursOrdersPage() {
-  const [orders, setOrders] = useState<AfterHoursOrder[]>(INITIAL_ORDERS);
+  const [orders, setOrders] = useState<AfterHoursOrder[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState('');
+  const [successMsg, setSuccessMsg] = useState('');
+  const [originalOrderId, setOriginalOrderId] = useState('');
   const [subAccountNo, setSubAccountNo] = useState('00010001-01');
   const [contractCode, setContractCode] = useState('ZCEZ26');
   const [side, setSide] = useState<'BUY' | 'SELL'>('BUY');
   const [quantity, setQuantity] = useState(1);
   const [price, setPrice] = useState(1250.0);
 
-  const handleQueueOrder = (e: React.FormEvent) => {
+  // Hàng chờ lệnh sau giờ đọc từ PG (AC-2) — GET /operations/after-hours.
+  const load = useCallback(async () => {
+    try {
+      const list = await listAfterHoursOrders();
+      setOrders(list);
+      setErrorMsg('');
+    } catch (err) {
+      setErrorMsg(errText(err));
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const handleQueueOrder = async (e: React.FormEvent) => {
     e.preventDefault();
-    const newOrd: AfterHoursOrder = {
-      id: `AH-00${orders.length + 1}`,
-      subAccountNo,
-      contractCode,
-      side,
-      quantity,
-      price,
-      orderType: 'LO',
-      status: 'QUEUED',
-      queuedAt: new Date().toLocaleString(),
-    };
-    setOrders([newOrd, ...orders]);
-    alert('Đã thêm Lệnh sau giờ vào hàng chờ (QUEUED) thành công!');
+    setSuccessMsg('');
+    setErrorMsg('');
+    try {
+      await createAfterHoursOrder({
+        original_order_id: originalOrderId.trim(),
+        sub_account_no: subAccountNo.trim(),
+        contract_code: contractCode.trim().toUpperCase(),
+        side,
+        quantity,
+        price: Number(price).toFixed(4),
+        order_type: 'LO',
+      });
+      await load();
+      setOriginalOrderId('');
+      setSuccessMsg('Đã thêm Lệnh sau giờ vào hàng chờ (QUEUED) thành công!');
+    } catch (err) {
+      setErrorMsg(errText(err));
+    }
   };
 
   return (
@@ -78,6 +75,23 @@ export default function AfterHoursOrdersPage() {
         </p>
       </div>
 
+      {successMsg && (
+        <div style={{
+          marginBottom: 16, padding: 12, borderRadius: 6, fontSize: 13,
+          background: 'rgba(14,203,129,0.12)', border: '1px solid #0ecb81', color: '#0ecb81',
+        }}>
+          ✓ {successMsg}
+        </div>
+      )}
+      {errorMsg && (
+        <div style={{
+          marginBottom: 16, padding: 12, borderRadius: 6, fontSize: 13,
+          background: 'rgba(246,70,93,0.12)', border: '1px solid #f6465d', color: '#f6465d',
+        }}>
+          ✕ {errorMsg}
+        </div>
+      )}
+
       <div style={{ display: 'grid', gridTemplateColumns: '320px 1fr', gap: 20 }}>
         {/* Form Đặt Lệnh Sau Giờ */}
         <div style={{
@@ -89,6 +103,22 @@ export default function AfterHoursOrdersPage() {
           <h3 style={{ margin: '0 0 16px', fontSize: 14, fontWeight: 600 }}>TẠO LỆNH SAU GIỜ</h3>
 
           <form onSubmit={handleQueueOrder} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div>
+              <label style={{ fontSize: 12, color: 'var(--text-secondary, #848e9c)' }}>Lệnh gốc (original_order_id)</label>
+              <input
+                type="text"
+                value={originalOrderId}
+                onChange={(e) => setOriginalOrderId(e.target.value)}
+                placeholder="VD: ORD-1728000000000"
+                required
+                style={{
+                  width: '100%', padding: '8px 10px', marginTop: 4, borderRadius: 4,
+                  border: '1px solid var(--hairline-on-dark, #2b3139)', background: 'var(--canvas-dark, #0b0e11)',
+                  color: '#ffffff', fontSize: 13, boxSizing: 'border-box',
+                }}
+              />
+            </div>
+
             <div>
               <label style={{ fontSize: 12, color: 'var(--text-secondary, #848e9c)' }}>Số tiểu khoản</label>
               <input
@@ -206,21 +236,25 @@ export default function AfterHoursOrdersPage() {
               </tr>
             </thead>
             <tbody>
-              {orders.map((o) => (
+              {isLoading ? (
+                <tr><td colSpan={8} style={{ padding: 20, textAlign: 'center', color: 'var(--text-secondary, #848e9c)' }}>Đang tải hàng chờ...</td></tr>
+              ) : orders.length === 0 ? (
+                <tr><td colSpan={8} style={{ padding: 20, textAlign: 'center', color: 'var(--text-secondary, #848e9c)' }}>Chưa có lệnh sau giờ nào trong hàng chờ</td></tr>
+              ) : orders.map((o) => (
                 <tr key={o.id} style={{ borderBottom: '1px solid var(--hairline-on-dark, #2b3139)' }}>
                   <td style={{ padding: 10, fontWeight: 600, fontFamily: 'monospace' }}>{o.id}</td>
-                  <td style={{ padding: 10 }}>{o.subAccountNo}</td>
-                  <td style={{ padding: 10, fontWeight: 600 }}>{o.contractCode}</td>
+                  <td style={{ padding: 10 }}>{o.sub_account_no}</td>
+                  <td style={{ padding: 10, fontWeight: 600 }}>{o.contract_code}</td>
                   <td style={{ padding: 10, color: o.side === 'BUY' ? '#0ecb81' : '#f6465d', fontWeight: 600 }}>{o.side}</td>
                   <td style={{ padding: 10, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{o.quantity}</td>
-                  <td style={{ padding: 10, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{o.price.toFixed(2)}</td>
+                  <td style={{ padding: 10, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{fmtMoney(o.price)}</td>
                   <td style={{ padding: 10 }}>
                     <span style={{
                       padding: '2px 8px', borderRadius: 4, background: 'rgba(252,213,53,0.15)',
                       color: 'var(--primary, #fcd535)', fontWeight: 600, fontSize: 11,
                     }}>{o.status}</span>
                   </td>
-                  <td style={{ padding: 10, fontSize: 12, color: 'var(--text-secondary, #848e9c)' }}>{o.queuedAt}</td>
+                  <td style={{ padding: 10, fontSize: 12, color: 'var(--text-secondary, #848e9c)' }}>{o.queued_at.replace('T', ' ').slice(0, 19)}</td>
                 </tr>
               ))}
             </tbody>

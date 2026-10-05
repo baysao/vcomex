@@ -1,6 +1,8 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
+
+import { listOrders, errText, fmtMoney } from '@/lib/ordersApi';
 
 const cardStyle: React.CSSProperties = {
   background: 'var(--surface-card-dark, #1e2329)',
@@ -15,24 +17,69 @@ const h2Style: React.CSSProperties = {
 
 const tdStyle: React.CSSProperties = { padding: 8 };
 
+interface BookLevel {
+  price: string;
+  qty: number;
+  orders: number;
+}
+
+// So sánh chuỗi số thập phân KHÔNG qua Number (Rule #1) — chỉ dùng để sắp xếp.
+function cmpDecimal(a: string, b: string): number {
+  const negA = a.startsWith('-');
+  const negB = b.startsWith('-');
+  if (negA !== negB) return negA ? -1 : 1;
+  const [ia, fa = ''] = (negA ? a.slice(1) : a).split('.');
+  const [ib, fb = ''] = (negB ? b.slice(1) : b).split('.');
+  const sign = negA ? -1 : 1;
+  if (ia.length !== ib.length) return sign * (ia.length - ib.length);
+  if (ia !== ib) return (ia < ib ? -1 : 1) * sign;
+  const maxLen = Math.max(fa.length, fb.length);
+  const fa2 = fa.padEnd(maxLen, '0');
+  const fb2 = fb.padEnd(maxLen, '0');
+  if (fa2 === fb2) return 0;
+  return (fa2 < fb2 ? -1 : 1) * sign;
+}
+
 export default function OrderBookPage() {
   const [contractCode, setContractCode] = useState('ZCEU26');
+  const [bids, setBids] = useState<BookLevel[]>([]);
+  const [asks, setAsks] = useState<BookLevel[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState('');
 
-  const bids = [
-    { price: 650.0, qty: 15, orders: 3 },
-    { price: 649.75, qty: 22, orders: 5 },
-    { price: 649.5, qty: 40, orders: 8 },
-    { price: 649.25, qty: 10, orders: 2 },
-    { price: 649.0, qty: 65, orders: 12 },
-  ];
+  // DOM L2 gộp từ lệnh broker đang chờ khớp của hợp đồng — GET /broker-orders.
+  const load = useCallback(async (contract: string) => {
+    setIsLoading(true);
+    try {
+      const { orders } = await listOrders({ contract_code: contract, limit: 1000 });
+      const RESTING = new Set(['PENDING', 'APPROVED', 'SENT', 'PARTIAL_FILLED']);
+      const buy = new Map<string, { qty: number; count: number }>();
+      const sell = new Map<string, { qty: number; count: number }>();
+      for (const o of orders) {
+        if (!RESTING.has(o.status) || o.order_type === 'MKT') continue;
+        const book = o.side === 'BUY' ? buy : sell;
+        const cur = book.get(o.price) ?? { qty: 0, count: 0 };
+        book.set(o.price, { qty: cur.qty + o.quantity, count: cur.count + 1 });
+      }
+      const toLevels = (m: Map<string, { qty: number; count: number }>, desc: boolean): BookLevel[] =>
+        Array.from(m.entries())
+          .map(([price, v]) => ({ price, qty: v.qty, orders: v.count }))
+          .sort((a, b) => (desc ? cmpDecimal(b.price, a.price) : cmpDecimal(a.price, b.price)));
+      setBids(toLevels(buy, true));
+      setAsks(toLevels(sell, false));
+      setErrorMsg('');
+    } catch (err) {
+      setErrorMsg(errText(err));
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
 
-  const asks = [
-    { price: 650.25, qty: 18, orders: 4 },
-    { price: 650.5, qty: 30, orders: 6 },
-    { price: 650.75, qty: 25, orders: 4 },
-    { price: 651.0, qty: 50, orders: 9 },
-    { price: 651.25, qty: 80, orders: 14 },
-  ];
+  // Debounce 400ms khi người dùng gõ mã hợp đồng.
+  useEffect(() => {
+    const t = setTimeout(() => load(contractCode.trim()), 400);
+    return () => clearTimeout(t);
+  }, [contractCode, load]);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
@@ -59,12 +106,22 @@ export default function OrderBookPage() {
         </div>
       </div>
 
+      {errorMsg && (
+        <div style={{
+          padding: 16, borderRadius: 'var(--radius-lg, 8px)', fontSize: 13, fontWeight: 500,
+          background: 'var(--trading-down-bg, rgba(246,70,93,0.12))',
+          border: '1px solid rgba(246,70,93,0.3)', color: 'var(--trading-down, #f6465d)',
+        }}>
+          ✕ Không tải được sổ lệnh: {errorMsg}
+        </div>
+      )}
+
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 24 }}>
         {/* Bids */}
         <div style={cardStyle}>
           <h2 style={{ ...h2Style, color: 'var(--trading-up, #0ecb81)' }}>
             <span>Dư Mua (Bids)</span>
-            <span style={{ fontSize: 10, color: 'var(--text-muted, #707a8a)' }}>Tổng: 152 lô</span>
+            <span style={{ fontSize: 10, color: 'var(--text-muted, #707a8a)' }}>Tổng: {bids.reduce((s, b) => s + b.qty, 0)} lô</span>
           </h2>
           <table style={{ width: '100%', textAlign: 'left', fontSize: 12, color: 'var(--text-body, #eaecef)', borderCollapse: 'collapse' }}>
             <thead style={{
@@ -79,9 +136,13 @@ export default function OrderBookPage() {
               </tr>
             </thead>
             <tbody style={{ fontFamily: 'var(--font-mono)' }}>
-              {bids.map((b, idx) => (
+              {isLoading ? (
+                <tr><td colSpan={3} style={{ padding: 24, textAlign: 'center', color: 'var(--text-muted, #707a8a)', fontStyle: 'italic' }}>Đang tải dư mua...</td></tr>
+              ) : bids.length === 0 ? (
+                <tr><td colSpan={3} style={{ padding: 24, textAlign: 'center', color: 'var(--text-muted, #707a8a)', fontStyle: 'italic' }}>Không có dư mua nào</td></tr>
+              ) : bids.map((b, idx) => (
                 <tr key={idx} style={{ borderTop: '1px solid var(--hairline-on-dark, #2b3139)' }}>
-                  <td className="tabular-nums" style={{ ...tdStyle, fontWeight: 700, color: 'var(--trading-up, #0ecb81)' }}>{b.price.toFixed(2)}</td>
+                  <td className="tabular-nums" style={{ ...tdStyle, fontWeight: 700, color: 'var(--trading-up, #0ecb81)' }}>{fmtMoney(b.price)}</td>
                   <td className="tabular-nums" style={{ ...tdStyle, textAlign: 'right', fontWeight: 600, color: 'var(--text-on-dark, #ffffff)' }}>{b.qty}</td>
                   <td className="tabular-nums" style={{ ...tdStyle, textAlign: 'right', color: 'var(--text-muted, #707a8a)' }}>{b.orders}</td>
                 </tr>
@@ -94,7 +155,7 @@ export default function OrderBookPage() {
         <div style={cardStyle}>
           <h2 style={{ ...h2Style, color: 'var(--trading-down, #f6465d)' }}>
             <span>Dư Bán (Asks)</span>
-            <span style={{ fontSize: 10, color: 'var(--text-muted, #707a8a)' }}>Tổng: 203 lô</span>
+            <span style={{ fontSize: 10, color: 'var(--text-muted, #707a8a)' }}>Tổng: {asks.reduce((s, a) => s + a.qty, 0)} lô</span>
           </h2>
           <table style={{ width: '100%', textAlign: 'left', fontSize: 12, color: 'var(--text-body, #eaecef)', borderCollapse: 'collapse' }}>
             <thead style={{
@@ -109,9 +170,13 @@ export default function OrderBookPage() {
               </tr>
             </thead>
             <tbody style={{ fontFamily: 'var(--font-mono)' }}>
-              {asks.map((a, idx) => (
+              {isLoading ? (
+                <tr><td colSpan={3} style={{ padding: 24, textAlign: 'center', color: 'var(--text-muted, #707a8a)', fontStyle: 'italic' }}>Đang tải dư bán...</td></tr>
+              ) : asks.length === 0 ? (
+                <tr><td colSpan={3} style={{ padding: 24, textAlign: 'center', color: 'var(--text-muted, #707a8a)', fontStyle: 'italic' }}>Không có dư bán nào</td></tr>
+              ) : asks.map((a, idx) => (
                 <tr key={idx} style={{ borderTop: '1px solid var(--hairline-on-dark, #2b3139)' }}>
-                  <td className="tabular-nums" style={{ ...tdStyle, fontWeight: 700, color: 'var(--trading-down, #f6465d)' }}>{a.price.toFixed(2)}</td>
+                  <td className="tabular-nums" style={{ ...tdStyle, fontWeight: 700, color: 'var(--trading-down, #f6465d)' }}>{fmtMoney(a.price)}</td>
                   <td className="tabular-nums" style={{ ...tdStyle, textAlign: 'right', fontWeight: 600, color: 'var(--text-on-dark, #ffffff)' }}>{a.qty}</td>
                   <td className="tabular-nums" style={{ ...tdStyle, textAlign: 'right', color: 'var(--text-muted, #707a8a)' }}>{a.orders}</td>
                 </tr>

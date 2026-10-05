@@ -1,38 +1,28 @@
 'use client';
 
-import React, { useState, useEffect, Suspense } from 'react';
+import React, { useCallback, useEffect, useState, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { notifyNav } from '@/lib/navSync';
+import { listReconciliationResults, errText, fmtMoney, type ReconType } from '@/lib/operationsApi';
 
-type TabType = 'CASH' | 'POSITION' | 'ORDER';
+type TabType = ReconType;
 
 interface ReconItem {
   id: string;
   subAccountNo: string;
   accountName: string;
-  fcomValue: number;
-  mxvValue: number;
-  difference: number;
+  fcomValue: string; // chuỗi NUMERIC(18,4) từ server — KHÔNG number (Rule #1)
+  mxvValue: string;
+  difference: string;
   status: 'BALANCED' | 'UNBALANCED';
   unit: string;
 }
 
-const CASH_DATA: ReconItem[] = [
-  { id: '1', subAccountNo: '00010001-01', accountName: 'Nguyen Van A', fcomValue: 1500000000, mxvValue: 1500000000, difference: 0, status: 'BALANCED', unit: 'VND' },
-  { id: '2', subAccountNo: '00010002-01', accountName: 'Tran Thi B', fcomValue: 850000000, mxvValue: 850000000, difference: 0, status: 'BALANCED', unit: 'VND' },
-  { id: '3', subAccountNo: '00010003-01', accountName: 'Le Van C', fcomValue: 1200000000, mxvValue: 1205000000, difference: -5000000, status: 'UNBALANCED', unit: 'VND' },
-];
-
-const POSITION_DATA: ReconItem[] = [
-  { id: '1', subAccountNo: '00010001-01', accountName: 'Nguyen Van A (ZCEZ26)', fcomValue: 10, mxvValue: 10, difference: 0, status: 'BALANCED', unit: 'Lô' },
-  { id: '2', subAccountNo: '00010002-01', accountName: 'Tran Thi B (CLEZ26)', fcomValue: 5, mxvValue: 5, difference: 0, status: 'BALANCED', unit: 'Lô' },
-  { id: '3', subAccountNo: '00010004-01', accountName: 'Pham Van D (ZCEZ26)', fcomValue: 15, mxvValue: 12, difference: 3, status: 'UNBALANCED', unit: 'Lô' },
-];
-
-const ORDER_DATA: ReconItem[] = [
-  { id: '1', subAccountNo: '00010001-01', accountName: 'Lệnh ORD-1001 (LO)', fcomValue: 5, mxvValue: 5, difference: 0, status: 'BALANCED', unit: 'Lô' },
-  { id: '2', subAccountNo: '00010002-01', accountName: 'Lệnh ORD-1002 (MKT)', fcomValue: 2, mxvValue: 2, difference: 0, status: 'BALANCED', unit: 'Lô' },
-];
+/** Tiền (CASH) dùng `fmtMoney`; lô (POSITION/ORDER) bỏ phần thập phân rỗng. */
+function fmtValue(raw: string, unit: string): string {
+  if (unit === 'VND') return fmtMoney(raw);
+  return raw.includes('.') ? raw.replace(/\.?0+$/, '') : raw;
+}
 
 const TAB_CRUMB: Record<TabType, string> = {
   CASH: 'Đối Chiếu Số Dư Tiền',
@@ -43,6 +33,9 @@ const TAB_CRUMB: Record<TabType, string> = {
 function ReconciliationContent() {
   const [activeTab, setActiveTab] = useState<TabType>('CASH');
   const [searchTerm, setSearchTerm] = useState('');
+  const [rows, setRows] = useState<ReconItem[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState('');
 
   // Deep-link từ submenu (?tab=): preset tab + notify sidebar (UAT-004 09-05).
   const searchParams = useSearchParams();
@@ -56,15 +49,37 @@ function ReconciliationContent() {
     notifyNav();
   }, [searchParams]);
 
-  const getDataForTab = (): ReconItem[] => {
-    switch (activeTab) {
-      case 'CASH': return CASH_DATA;
-      case 'POSITION': return POSITION_DATA;
-      case 'ORDER': return ORDER_DATA;
+  // Kết quả đối chiếu đọc từ PG theo tab — GET /operations/reconciliation?recon_type=
+  const load = useCallback(async (tab: TabType) => {
+    setIsLoading(true);
+    try {
+      const list = await listReconciliationResults({ recon_type: tab });
+      const unit = tab === 'CASH' ? 'VND' : 'Lô';
+      setRows(
+        list.map((r) => ({
+          id: String(r.id),
+          subAccountNo: r.sub_account_no,
+          accountName: `Kỳ ${r.batch_date} · ${r.reconciliation_type}`,
+          fcomValue: r.fcom_value,
+          mxvValue: r.mxv_value,
+          difference: r.difference,
+          status: r.status,
+          unit,
+        })),
+      );
+      setErrorMsg('');
+    } catch (err) {
+      setErrorMsg(errText(err));
+    } finally {
+      setIsLoading(false);
     }
-  };
+  }, []);
 
-  const filteredData = getDataForTab().filter((item) =>
+  useEffect(() => {
+    load(activeTab);
+  }, [activeTab, load]);
+
+  const filteredData = rows.filter((item) =>
     item.subAccountNo.toLowerCase().includes(searchTerm.toLowerCase()) ||
     item.accountName.toLowerCase().includes(searchTerm.toLowerCase())
   );
@@ -151,6 +166,14 @@ function ReconciliationContent() {
         </div>
 
         {/* Table */}
+        {errorMsg && (
+          <div style={{
+            marginBottom: 12, padding: 12, borderRadius: 4, fontSize: 13,
+            background: 'rgba(246,70,93,0.12)', border: '1px solid #f6465d', color: '#f6465d',
+          }}>
+            ✕ Không tải được kết quả đối chiếu: {errorMsg}
+          </div>
+        )}
         <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13, textAlign: 'left' }}>
           <thead>
             <tr style={{ borderBottom: '1px solid var(--hairline-on-dark, #2b3139)', color: 'var(--text-secondary, #848e9c)', fontSize: 11 }}>
@@ -163,7 +186,11 @@ function ReconciliationContent() {
             </tr>
           </thead>
           <tbody>
-            {filteredData.map((item) => {
+            {isLoading ? (
+              <tr><td colSpan={6} style={{ padding: 24, textAlign: 'center', color: 'var(--text-secondary, #848e9c)' }}>Đang tải kết quả đối chiếu...</td></tr>
+            ) : filteredData.length === 0 ? (
+              <tr><td colSpan={6} style={{ padding: 24, textAlign: 'center', color: 'var(--text-secondary, #848e9c)' }}>{errorMsg ? 'Không có dữ liệu' : 'Chưa có kết quả đối chiếu cho tab này'}</td></tr>
+            ) : filteredData.map((item) => {
               const isUnbalanced = item.status === 'UNBALANCED';
               return (
                 <tr key={item.id} style={{
@@ -173,16 +200,16 @@ function ReconciliationContent() {
                   <td style={{ padding: 10, fontWeight: 600, fontFamily: 'monospace' }}>{item.subAccountNo}</td>
                   <td style={{ padding: 10 }}>{item.accountName}</td>
                   <td style={{ padding: 10, textAlign: 'right', fontVariantNumeric: 'tabular-nums', fontWeight: 600 }}>
-                    {item.fcomValue.toLocaleString()} {item.unit}
+                    {fmtValue(item.fcomValue, item.unit)} {item.unit}
                   </td>
                   <td style={{ padding: 10, textAlign: 'right', fontVariantNumeric: 'tabular-nums', fontWeight: 600 }}>
-                    {item.mxvValue.toLocaleString()} {item.unit}
+                    {fmtValue(item.mxvValue, item.unit)} {item.unit}
                   </td>
                   <td style={{
                     padding: 10, textAlign: 'right', fontVariantNumeric: 'tabular-nums', fontWeight: 700,
                     color: isUnbalanced ? '#f6465d' : '#0ecb81',
                   }}>
-                    {item.difference.toLocaleString()} {item.unit}
+                    {fmtValue(item.difference, item.unit)} {item.unit}
                   </td>
                   <td style={{ padding: 10, textAlign: 'center' }}>
                     <span style={{
