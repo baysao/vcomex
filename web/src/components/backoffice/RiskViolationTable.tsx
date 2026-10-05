@@ -1,19 +1,27 @@
 'use client';
 
+/**
+ * 09-26 Task 2 — `af_ratio_at_violation` là **string** decimal từ server
+ * (Rule #1: tuyệt đối không float). Trước đây là `number` và hiển thị bằng
+ * `.toFixed(2)` — đã bỏ, nay hiển thị nguyên chuỗi.
+ */
+
 import React from 'react';
 
-export interface ViolationItem {
+/** Trùng khớp `MarginViolation` trong `@/lib/riskApi` (nguồn: entity Go). */
+export type ViolationItem = {
   id: string;
   sub_account_id: string;
-  customer_name: string;
+  /** Không có cột trong bảng — adapter JOIN `customers.full_name`. Có thể rỗng. */
+  customer_name?: string;
   violation_type: 'MXV_CALL_MARGIN' | 'TVKD_CALL_MARGIN' | 'MXV_FORCE_CLOSE' | 'TVKD_FORCE_CLOSE';
-  af_ratio_at_violation: number;
+  af_ratio_at_violation: string;
   status: 'PENDING' | 'ACTION_TAKEN' | 'RESOLVED';
-  action_taken?: string;
-  action_by?: string;
-  action_at?: string;
+  action_taken?: string | null;
+  action_by?: string | null;
+  action_at?: string | null;
   detected_at: string;
-}
+};
 
 interface RiskViolationTableProps {
   violations: ViolationItem[];
@@ -99,11 +107,12 @@ export const RiskViolationTable: React.FC<RiskViolationTableProps> = ({
                 <td style={{ ...tdStyle, fontSize: 12, color: 'var(--text-muted, #707a8a)' }}>{v.id}</td>
                 <td style={tdStyle}>
                   <div style={{ fontWeight: 600, color: 'var(--text-on-dark, #ffffff)' }}>{v.sub_account_id}</div>
-                  <div style={{ fontSize: 12, color: 'var(--text-muted, #707a8a)' }}>{v.customer_name}</div>
+                  <div style={{ fontSize: 12, color: 'var(--text-muted, #707a8a)' }}>{v.customer_name || '—'}</div>
                 </td>
                 <td style={tdStyle}>{getViolationBadge(v.violation_type)}</td>
                 <td style={{ ...tdStyle, textAlign: 'right', fontWeight: 700, color: 'var(--trading-down, #f6465d)' }}>
-                  {v.af_ratio_at_violation.toFixed(2)}%
+                  {/* Giữ nguyên chuỗi decimal — không `.toFixed` (sẽ ép float). */}
+                  {v.af_ratio_at_violation}%
                 </td>
                 <td style={{ ...tdStyle, textAlign: 'center' }}>{getStatusBadge(v.status)}</td>
                 <td style={{ ...tdStyle, fontSize: 12, color: 'var(--text-muted, #707a8a)' }}>

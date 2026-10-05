@@ -72,12 +72,13 @@ export const ForceCloseModal: React.FC<ForceCloseModalProps> = ({
             </div>
             <div>
               <span style={{ fontSize: 12, color: 'var(--text-muted, #707a8a)', display: 'block' }}>Khách hàng</span>
-              <span style={{ fontWeight: 600, color: 'var(--text-body, #eaecef)' }}>{violation.customer_name}</span>
+              <span style={{ fontWeight: 600, color: 'var(--text-body, #eaecef)' }}>{violation.customer_name || '—'}</span>
             </div>
             <div>
               <span style={{ fontSize: 12, color: 'var(--text-muted, #707a8a)', display: 'block' }}>Tỷ lệ AF hiện tại</span>
               <span className="tabular-nums" style={{ fontWeight: 700, color: 'var(--trading-down, #f6465d)', fontFamily: 'var(--font-mono)', fontSize: 16 }}>
-                {violation.af_ratio_at_violation.toFixed(2)}%
+                {/* Giữ nguyên chuỗi decimal — không `.toFixed` (Rule #1). */}
+                  {violation.af_ratio_at_violation}%
               </span>
             </div>
             <div>

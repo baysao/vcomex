@@ -50,9 +50,40 @@ const nextConfig = {
         source: '/api/v1/backoffice/careby-groups/:path*',
         destination: `${apiOrigin}/api/v1/backoffice/careby-groups/:path*`,
       },
+      // 09-23: cùng lý do CORS — proxy cash (balances, transactions,
+      // position-cost) sang máy Go.
+      {
+        source: '/api/v1/backoffice/cash/:path*',
+        destination: `${apiOrigin}/api/v1/backoffice/cash/:path*`,
+      },
+      // 09-24: cung ly do CORS — proxy broker-orders + operations sang may Go.
+      {
+        source: '/api/v1/backoffice/broker-orders/:path*',
+        destination: `${apiOrigin}/api/v1/backoffice/broker-orders/:path*`,
+      },
+      {
+        source: '/api/v1/backoffice/operations/:path*',
+        destination: `${apiOrigin}/api/v1/backoffice/operations/:path*`,
+      },
       {
         source: '/api/v1/backoffice/permissions/:path*',
         destination: `${apiOrigin}/api/v1/backoffice/permissions/:path*`,
+      },
+      // 09-25 Task 4: cùng lý do CORS - proxy admin (chi nhánh/lịch/template/
+      // phiên) + params (7 aggregate tham số) sang máy Go.
+      {
+        source: '/api/v1/backoffice/admin/:path*',
+        destination: `${apiOrigin}/api/v1/backoffice/admin/:path*`,
+      },
+      {
+        source: '/api/v1/backoffice/params/:path*',
+        destination: `${apiOrigin}/api/v1/backoffice/params/:path*`,
+      },
+      // 09-26 Task 2: risk (trạng thái AF / vi phạm ký quỹ / lệnh chờ hủy /
+      // vị thế buộc đóng).
+      {
+        source: '/api/v1/backoffice/risk/:path*',
+        destination: `${apiOrigin}/api/v1/backoffice/risk/:path*`,
       },
     ];
   },

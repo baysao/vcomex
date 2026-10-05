@@ -1,70 +1,24 @@
 'use client';
 
-import React, { useState } from 'react';
+/**
+ * 09-26 Task 2 — Đọc API thật `/api/v1/backoffice/risk/account-status`.
+ *
+ * Mọi ô tiền VÀ tỷ lệ đều là **string** từ server (Rule #1 — tuyệt đối không
+ * float). Vì vậy:
+ * - hiển thị qua `fmtMoney` + giữ nguyên chuỗi `af_ratio` (không `.toFixed`);
+ * - màu cảnh báo lấy theo `status` do backend/domain đã quyết, **không** so
+ *   sánh `af_ratio` bằng số — nép toàn bộ float.
+ */
 
-interface AccountRiskItem {
-  id: string;
-  sub_account_id: string;
-  customer_name: string;
-  tvkd_balance: number;
-  mxv_balance: number;
-  total_equity: number;
-  required_margin: number;
-  af_ratio: number;
-  status: 'SAFE' | 'WARNING' | 'CALL_MARGIN' | 'FORCE_CLOSE';
-  updated_at: string;
-}
+import React, { useCallback, useEffect, useState } from 'react';
 
-const mockAccountRiskList: AccountRiskItem[] = [
-  {
-    id: 'ars-001',
-    sub_account_id: '045C000101-1',
-    customer_name: 'Nguyễn Văn An',
-    tvkd_balance: 150000000,
-    mxv_balance: 350000000,
-    total_equity: 500000000,
-    required_margin: 400000000,
-    af_ratio: 125.00,
-    status: 'SAFE',
-    updated_at: '2026-09-28T10:50:00.000Z',
-  },
-  {
-    id: 'ars-002',
-    sub_account_id: '045C000102-1',
-    customer_name: 'Trần Thị Bình',
-    tvkd_balance: 50000000,
-    mxv_balance: 150000000,
-    total_equity: 200000000,
-    required_margin: 220000000,
-    af_ratio: 90.91,
-    status: 'WARNING',
-    updated_at: '2026-09-28T10:50:00.000Z',
-  },
-  {
-    id: 'ars-003',
-    sub_account_id: '045C000103-1',
-    customer_name: 'Lê Hoàng Cường',
-    tvkd_balance: 20000000,
-    mxv_balance: 80000000,
-    total_equity: 100000000,
-    required_margin: 130000000,
-    af_ratio: 76.92,
-    status: 'CALL_MARGIN',
-    updated_at: '2026-09-28T10:50:00.000Z',
-  },
-  {
-    id: 'ars-004',
-    sub_account_id: '045C000104-1',
-    customer_name: 'Pham Minh Đức',
-    tvkd_balance: 10000000,
-    mxv_balance: 40000000,
-    total_equity: 50000000,
-    required_margin: 85000000,
-    af_ratio: 58.82,
-    status: 'FORCE_CLOSE',
-    updated_at: '2026-09-28T10:50:00.000Z',
-  },
-];
+import {
+  listAccountRiskStatus,
+  errText,
+  fmtMoney,
+  type AccountRiskStatus,
+  type RiskLevel,
+} from '@/lib/riskApi';
 
 const tdStyle: React.CSSProperties = { padding: '12px 16px' };
 
@@ -76,14 +30,36 @@ function pillStyle(bg: string, fg: string, border: string): React.CSSProperties 
 }
 
 export default function AccountStatusPage() {
+  const [rows, setRows] = useState<AccountRiskStatus[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [message, setMessage] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
+
   const [filterLevel, setFilterLevel] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
 
-  const filteredAccounts = mockAccountRiskList.filter((acc) => {
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      setRows(await listAccountRiskStatus(undefined));
+      setMessage(null);
+    } catch (err) {
+      setMessage({ text: errText(err), type: 'error' });
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const q = searchQuery.trim().toLowerCase();
+  const filteredAccounts = rows.filter((acc) => {
     const matchesFilter = filterLevel === 'ALL' || acc.status === filterLevel;
     const matchesSearch =
-      acc.sub_account_id.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      acc.customer_name.toLowerCase().includes(searchQuery.toLowerCase());
+      q === '' ||
+      acc.sub_account_id.toLowerCase().includes(q) ||
+      (acc.customer_name ?? '').toLowerCase().includes(q);
     return matchesFilter && matchesSearch;
   });
 
@@ -123,6 +99,20 @@ export default function AccountStatusPage() {
             Theo dõi thời gian thực tỷ lệ AF (Tài sản thực có / Ký quỹ duy trì) theo quy định HDSD Section 2.8
           </p>
         </div>
+        <button
+          onClick={() => void load()}
+          disabled={loading}
+          style={{
+            padding: '6px 12px', fontSize: 12, fontWeight: 600, cursor: loading ? 'wait' : 'pointer',
+            border: '1px solid var(--hairline-on-dark, #2b3139)',
+            background: 'var(--surface-elevated-dark, #2b3139)',
+            color: 'var(--text-muted, #707a8a)',
+            borderRadius: 'var(--radius-lg, 8px)',
+            opacity: loading ? 0.6 : 1,
+          }}
+        >
+          {loading ? 'Đang tải…' : 'Tải lại'}
+        </button>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           {legendPill('var(--trading-up-bg, rgba(14,203,129,0.12))', 'var(--trading-up, #0ecb81)', 'rgba(14,203,129,0.4)', 'AF ≥ 100%: Safe')}
           {legendPill('rgba(245,172,55,0.12)', 'var(--trading-ref, #f5ac37)', 'rgba(245,172,55,0.4)', '70% ≤ AF < 80%: Call Margin')}
@@ -176,8 +166,9 @@ export default function AccountStatusPage() {
         </div>
         <div>
           <button onClick={() => {
+            // CSV ghi **chuỗi thô** từ server — không định dạng lại, không parse số.
             const csv = ['TieuKhoan,TenKH,TVDK,MXV,NAV,KyQuyDuyTri,AF,TrangThai',
-              ...filteredAccounts.map((a) => [a.sub_account_id, a.customer_name, a.tvkd_balance, a.mxv_balance, a.total_equity, a.required_margin, a.af_ratio, a.status].join(','))].join('\n');
+              ...filteredAccounts.map((a) => [a.sub_account_id, a.customer_name ?? '', a.tvkd_balance, a.mxv_balance, a.total_equity, a.required_margin, a.af_ratio, a.status].join(','))].join('\n');
             const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
             const link = document.createElement('a');
             link.href = url;
@@ -215,40 +206,58 @@ export default function AccountStatusPage() {
             </tr>
           </thead>
           <tbody className="tabular-nums" style={{ fontFamily: 'var(--font-mono)' }}>
-            {filteredAccounts.map((acc) => {
-              const afColor =
-                acc.af_ratio < 70
-                  ? 'var(--trading-down, #f6465d)'
-                  : acc.af_ratio < 80
-                  ? 'var(--trading-ref, #f5ac37)'
-                  : acc.af_ratio < 100
-                  ? 'var(--primary, #fcd535)'
-                  : 'var(--trading-up, #0ecb81)';
-              return (
-                <tr key={acc.id} style={{ borderBottom: '1px solid var(--hairline-on-dark, #2b3139)' }}>
-                  <td style={{ ...tdStyle, fontWeight: 700, color: 'var(--text-on-dark, #ffffff)' }}>{acc.sub_account_id}</td>
-                  <td style={{ ...tdStyle, color: 'var(--text-body, #eaecef)' }}>{acc.customer_name}</td>
-                  <td style={{ ...tdStyle, textAlign: 'right' }}>
-                    {acc.tvkd_balance.toLocaleString('vi-VN')} ₫
-                  </td>
-                  <td style={{ ...tdStyle, textAlign: 'right' }}>
-                    {acc.mxv_balance.toLocaleString('vi-VN')} ₫
-                  </td>
-                  <td style={{ ...tdStyle, textAlign: 'right', fontWeight: 700, color: 'var(--text-on-dark, #ffffff)' }}>
-                    {acc.total_equity.toLocaleString('vi-VN')} ₫
-                  </td>
-                  <td style={{ ...tdStyle, textAlign: 'right', color: 'var(--text-muted, #707a8a)' }}>
-                    {acc.required_margin.toLocaleString('vi-VN')} ₫
-                  </td>
-                  <td style={{ ...tdStyle, textAlign: 'right', fontWeight: 800, fontSize: 16 }}>
-                    <span style={{ color: afColor }}>
-                      {acc.af_ratio.toFixed(2)}%
-                    </span>
-                  </td>
-                  <td style={{ ...tdStyle, textAlign: 'center' }}>{getRiskStatusBadge(acc.status)}</td>
-                </tr>
-              );
-            })}
+            {loading && (
+              <tr>
+                <td colSpan={8} style={{ ...tdStyle, textAlign: 'center', color: 'var(--text-muted, #707a8a)' }}>
+                  Đang tải dữ liệu từ máy chủ…
+                </td>
+              </tr>
+            )}
+            {!loading && message?.type === 'error' && (
+              <tr>
+                <td colSpan={8} style={{ ...tdStyle, textAlign: 'center', color: 'var(--trading-down, #f6465d)' }}>
+                  {message.text}
+                </td>
+              </tr>
+            )}
+            {!loading && !message && filteredAccounts.length === 0 && (
+              <tr>
+                <td colSpan={8} style={{ ...tdStyle, textAlign: 'center', color: 'var(--text-muted, #707a8a)' }}>
+                  Chưa có dữ liệu trạng thái rủi ro.
+                </td>
+              </tr>
+            )}
+            {!loading &&
+              filteredAccounts.map((acc) => {
+                // Màu theo `status` — không parse `af_ratio` (Rule #1).
+                const afColor: Record<RiskLevel, string> = {
+                  SAFE: 'var(--trading-up, #0ecb81)',
+                  WARNING: 'var(--primary, #fcd535)',
+                  CALL_MARGIN: 'var(--trading-ref, #f5ac37)',
+                  FORCE_CLOSE: 'var(--trading-down, #f6465d)',
+                };
+                return (
+                  <tr key={acc.id} style={{ borderBottom: '1px solid var(--hairline-on-dark, #2b3139)' }}>
+                    <td style={{ ...tdStyle, fontWeight: 700, color: 'var(--text-on-dark, #ffffff)' }}>{acc.sub_account_id}</td>
+                    <td style={{ ...tdStyle, color: 'var(--text-body, #eaecef)' }}>
+                      {acc.customer_name || <span style={{ color: 'var(--text-muted, #707a8a)' }}>—</span>}
+                    </td>
+                    <td style={{ ...tdStyle, textAlign: 'right' }}>{fmtMoney(acc.tvkd_balance)} ₫</td>
+                    <td style={{ ...tdStyle, textAlign: 'right' }}>{fmtMoney(acc.mxv_balance)} ₫</td>
+                    <td style={{ ...tdStyle, textAlign: 'right', fontWeight: 700, color: 'var(--text-on-dark, #ffffff)' }}>
+                      {fmtMoney(acc.total_equity)} ₫
+                    </td>
+                    <td style={{ ...tdStyle, textAlign: 'right', color: 'var(--text-muted, #707a8a)' }}>
+                      {fmtMoney(acc.required_margin)} ₫
+                    </td>
+                    <td style={{ ...tdStyle, textAlign: 'right', fontWeight: 800, fontSize: 16 }}>
+                      {/* Giữ nguyên chuỗi decimal — không `.toFixed` (s� ép float). */}
+                      <span style={{ color: afColor[acc.status] }}>{acc.af_ratio}%</span>
+                    </td>
+                    <td style={{ ...tdStyle, textAlign: 'center' }}>{getRiskStatusBadge(acc.status)}</td>
+                  </tr>
+                );
+              })}
           </tbody>
         </table>
       </div>

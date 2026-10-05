@@ -1,10 +1,16 @@
 'use client';
 
-import React, { useState, useEffect, Suspense } from 'react';
+import React, { useState, useEffect, useCallback, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { notifyNav } from '@/lib/navSync';
 import { RiskViolationTable, ViolationItem } from '@/components/backoffice/RiskViolationTable';
 import { ForceCloseModal } from '@/components/backoffice/ForceCloseModal';
+import {
+  listMarginViolations,
+  cancelPendingOrders,
+  forceClosePositions,
+  errText,
+} from '@/lib/riskApi';
 
 // Nhãn crumb theo tab — khớp 4 mục submenu (?tab= deep-links).
 const TAB_CRUMB: Record<string, string> = {
@@ -15,45 +21,37 @@ const TAB_CRUMB: Record<string, string> = {
   TVKD_FORCE_CLOSE: 'DS Vi Phạm Mức Ép Đóng Vị Thế (TVKD)',
 };
 
-const initialViolations: ViolationItem[] = [
-  {
-    id: 'vio-001',
-    sub_account_id: '045C000103-1',
-    customer_name: 'Lê Hoàng Cường',
-    violation_type: 'MXV_CALL_MARGIN',
-    af_ratio_at_violation: 76.92,
-    status: 'PENDING',
-    detected_at: '2026-09-28T10:45:00.000Z',
-  },
-  {
-    id: 'vio-002',
-    sub_account_id: '045C000104-1',
-    customer_name: 'Phạm Minh Đức',
-    violation_type: 'MXV_FORCE_CLOSE',
-    af_ratio_at_violation: 58.82,
-    status: 'PENDING',
-    detected_at: '2026-09-28T10:55:00.000Z',
-  },
-  {
-    id: 'vio-003',
-    sub_account_id: '045C000105-1',
-    customer_name: 'Đỗ Thị Giang',
-    violation_type: 'TVKD_CALL_MARGIN',
-    af_ratio_at_violation: 78.50,
-    status: 'ACTION_TAKEN',
-    action_taken: 'Cancelled 2 pending orders via Call Margin Risk Engine',
-    action_by: 'RISK_MGR_01',
-    action_at: '2026-09-28T10:00:00.000Z',
-    detected_at: '2026-09-28T09:45:00.000Z',
-  },
-];
-
 function MarginViolationsContent() {
-  const [violations, setViolations] = useState<ViolationItem[]>(initialViolations);
+  const [violations, setViolations] = useState<ViolationItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<string>('ALL');
   const [selectedViolation, setSelectedViolation] = useState<ViolationItem | null>(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [notification, setNotification] = useState<string | null>(null);
+
+  // 09-26 Task 2: dữ liệu từ PostgreSQL qua `/risk/margin-violations`. Trước đây
+  // là mảng hằng `initialViolations`.
+  //
+  // Tải **một lần toàn bộ** rồi lọc ở client, giữ nguyên cảm giác chuyển tab tức
+  // thì như bản gốc. API vẫn hỗ trợ `?violation_type=` (đã kiểm ở test handler) —
+  // chuyển sang lọc server-side khi bảng đủ lớn để cần phân trang.
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      setViolations(await listMarginViolations({}));
+      setError(null);
+    } catch (err) {
+      setError(errText(err));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
 
   // Deep-link từ submenu ("DS Vi Phạm ..."): ?tab= preset tab tương ứng.
   // useSearchParams + dep params để sync cả khi điều hướng cùng route không
@@ -75,21 +73,21 @@ function MarginViolationsContent() {
     return v.violation_type === activeTab;
   });
 
-  const handleCancelOrders = (violation: ViolationItem) => {
-    setViolations((prev) =>
-      prev.map((item) =>
-        item.id === violation.id
-          ? {
-              ...item,
-              status: 'ACTION_TAKEN',
-              action_taken: 'Đã gửi lệnh hủy tất cả các lệnh chờ của tiểu khoản',
-              action_by: 'RISK_MANAGER',
-              action_at: new Date().toISOString(),
-            }
-          : item
-      )
-    );
-    showNotification(`Đã thực thi Hủy lệnh chờ cho tài khoản ${violation.sub_account_id}`);
+  const handleCancelOrders = async (violation: ViolationItem) => {
+    setBusy(violation.id);
+    setError(null);
+    try {
+      // GHI THẬT. Trước 09-26 hàm này chỉ `setViolations` trong bộ nhớ — UI báo
+      // "đã thực thi" trong khi không có gì được lưu. Nay gọi service qua API,
+      // service hủy lệnh ở orderRepo và đánh dấu phiếu `ACTION_TAKEN`.
+      await cancelPendingOrders(violation.id);
+      await load();
+      showNotification(`Đã thực thi Hủy lệnh chờ cho tài khoản ${violation.sub_account_id}`);
+    } catch (err) {
+      setError(errText(err));
+    } finally {
+      setBusy(null);
+    }
   };
 
   const handleOpenForceCloseModal = (violation: ViolationItem) => {
@@ -98,20 +96,18 @@ function MarginViolationsContent() {
   };
 
   const handleConfirmForceClose = async (violationId: string, reason: string) => {
-    setViolations((prev) =>
-      prev.map((item) =>
-        item.id === violationId
-          ? {
-              ...item,
-              status: 'ACTION_TAKEN',
-              action_taken: `Dispatched Market Force Close orders: ${reason}`,
-              action_by: 'RISK_ADMIN',
-              action_at: new Date().toISOString(),
-            }
-          : item
-      )
-    );
-    showNotification(`Đã kích hoạt Ép đóng vị thế cho danh sách vi phạm ${violationId}`);
+    setBusy(violationId);
+    setError(null);
+    try {
+      await forceClosePositions(violationId, reason);
+      await load();
+      setIsModalOpen(false);
+      showNotification(`Đã kích hoạt Ép đóng vị thế cho danh sách vi phạm ${violationId}`);
+    } catch (err) {
+      setError(errText(err));
+    } finally {
+      setBusy(null);
+    }
   };
 
   const showNotification = (msg: string) => {
@@ -148,6 +144,24 @@ function MarginViolationsContent() {
         </div>
       )}
 
+      {error && (
+        <div style={{
+          padding: 16, borderRadius: 'var(--radius-xl, 12px)',
+          background: 'var(--trading-down-bg, rgba(246,70,93,0.12))',
+          border: '1px solid rgba(246,70,93,0.5)',
+          color: 'var(--trading-down, #f6465d)', fontWeight: 500, fontSize: 14,
+          display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12,
+        }}>
+          <span>{error}</span>
+          <span style={{ display: 'flex', gap: 8 }}>
+            <button onClick={() => void load()} disabled={loading} style={{ background: 'transparent', border: '1px solid currentColor', color: 'inherit', cursor: 'pointer', fontSize: 13, padding: '4px 10px', borderRadius: 4 }}>
+              {loading ? 'Đang tải…' : 'Thử lại'}
+            </button>
+            <button onClick={() => setError(null)} style={{ background: 'transparent', border: 'none', color: 'inherit', cursor: 'pointer', fontSize: 14 }} aria-label="Đóng thông báo">✕</button>
+          </span>
+        </div>
+      )}
+
       {/* Tabs */}
       <div style={{ display: 'flex', gap: 8, borderBottom: '1px solid var(--hairline-on-dark, #2b3139)', paddingBottom: 8 }}>
         {[
@@ -179,11 +193,28 @@ function MarginViolationsContent() {
       </div>
 
       {/* Risk Violation Table */}
-      <RiskViolationTable
-        violations={filteredViolations}
-        onCancelOrders={handleCancelOrders}
-        onForceClose={handleOpenForceCloseModal}
-      />
+      {loading && violations.length === 0 ? (
+        <div style={{
+          padding: 32, textAlign: 'center', borderRadius: 'var(--radius-lg, 8px)',
+          border: '1px solid var(--hairline-on-dark, #2b3139)',
+          background: 'var(--surface-card-dark, #1e2329)',
+          color: 'var(--text-muted, #707a8a)', fontSize: 14,
+        }}>
+          Đang tải dữ liệu từ máy chủ…
+        </div>
+      ) : (
+        <RiskViolationTable
+          violations={filteredViolations}
+          onCancelOrders={handleCancelOrders}
+          onForceClose={handleOpenForceCloseModal}
+        />
+      )}
+
+      {busy && (
+        <div style={{ fontSize: 13, color: 'var(--text-muted, #707a8a)' }}>
+          Đang thực thi thao tác trên phiếu <span className="tabular-nums">{busy}</span>…
+        </div>
+      )}
 
       {/* Force Close Confirm Modal */}
       <ForceCloseModal

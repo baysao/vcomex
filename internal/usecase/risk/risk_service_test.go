@@ -2,6 +2,7 @@ package risk_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"fcom-trading-platform/internal/adapter/repository/inmemory"
@@ -11,6 +12,32 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// TestRiskService_RoleVocabulary_TokenNotRBACGuard khoá lại hợp đồng vai trò
+// sau bug 09-26: service này phải theo từ vựng **token đăng nhập**
+// (`entity.UserRole*`) chứ không phải `"ROLE_*"` của `security.RBACGuard`.
+//
+// Hai từ vựng cùng tồn tại trong codebase và trước đây bị lẫn: `security.RoleAdmin`
+// = `"ROLE_ADMIN"`, còn token phát `"ADMIN"`. Nếu service dùng nhầm thì **mọi**
+// endpoint ký quy trả 403 với token thật mà unit test vẫn xanh — đúng bài học
+// đã dính ở `SystemAdminService`.
+func TestRiskService_RoleVocabulary_TokenNotRBACGuard(t *testing.T) {
+	svc := risk.NewRiskService(inmemory.NewInMemoryRiskRepository(), nil)
+	ctx := context.Background()
+
+	for _, role := range []string{entity.UserRoleAdmin, entity.UserRoleRiskManager} {
+		if _, err := svc.ListMarginViolations(ctx, role, entity.ViolationMXVCallMargin, ""); err != nil {
+			t.Errorf("vai trò token %q phải được phép, nhận %v", role, err)
+		}
+	}
+
+	// Từ vựng RBACGuard phải bị từ chối — nếu ai đó "sửa" ngược lại thì test này đỏ.
+	for _, role := range []string{"ROLE_ADMIN", "ROLE_RISK_MANAGER", "ROLE_BROKER", entity.UserRoleMaker, entity.UserRoleChecker} {
+		if _, err := svc.ListMarginViolations(ctx, role, entity.ViolationMXVCallMargin, ""); !errors.Is(err, risk.ErrUnauthorized) {
+			t.Errorf("vai trò %q phải bị từ chối, nhận %v", role, err)
+		}
+	}
+}
 
 func TestRiskService_EvaluateAndTriggerViolations(t *testing.T) {
 	repo := inmemory.NewInMemoryRiskRepository()
@@ -67,16 +94,18 @@ func TestRiskService_ActionsWithRoleAuthorization(t *testing.T) {
 	}
 	require.NoError(t, svc.CreateMarginViolation(ctx, v))
 
-	violations, err := svc.ListMarginViolations(ctx, "ROLE_RISK_MANAGER", entity.ViolationMXVCallMargin, "PENDING")
+	// Vai trò lấy từ token đăng nhập = `entity.UserRole*` (`entity/permission.go`),
+	// KHÔNG phải `"ROLE_*"` của RBACGuard — xem `canManageRisk`.
+	violations, err := svc.ListMarginViolations(ctx, entity.UserRoleRiskManager, entity.ViolationMXVCallMargin, "PENDING")
 	require.NoError(t, err)
 	require.Len(t, violations, 1)
 
-	// User role cannot cancel orders
-	err = svc.CancelPendingOrdersForViolation(ctx, "ROLE_USER", violations[0].ID, "USER1", []string{"ord-1"})
+	// Maker không được phép huỷ lệnh chờ.
+	err = svc.CancelPendingOrdersForViolation(ctx, entity.UserRoleMaker, violations[0].ID, "USER1", []string{"ord-1"})
 	assert.Equal(t, risk.ErrUnauthorized, err)
 
-	// Risk Manager role can cancel orders
-	err = svc.CancelPendingOrdersForViolation(ctx, "ROLE_RISK_MANAGER", violations[0].ID, "RISK01", []string{"ord-1", "ord-2"})
+	// Risk Manager thì được.
+	err = svc.CancelPendingOrdersForViolation(ctx, entity.UserRoleRiskManager, violations[0].ID, "RISK01", []string{"ord-1", "ord-2"})
 	require.NoError(t, err)
 
 	updatedV, err := repo.GetMarginViolation(ctx, violations[0].ID)

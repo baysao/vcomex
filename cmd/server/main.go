@@ -44,6 +44,8 @@ import (
 	"fcom-trading-platform/internal/usecase/loan"
 	"fcom-trading-platform/internal/usecase/order"
 	"fcom-trading-platform/internal/usecase/permission"
+	"fcom-trading-platform/internal/usecase/risk"
+	systemadmin "fcom-trading-platform/internal/usecase/system_admin"
 	migrationfiles "fcom-trading-platform/migrations"
 )
 
@@ -499,6 +501,62 @@ func main() {
 		&customer.MockMXVClient{},
 	)
 	custHandler := deliveryhttp.NewCustomerHandler(custService)
+
+	// Orders/Operations (09-24): PG adapter khi co DB (song sot restart),
+	// RAM khi in-memory. Duong nong FIX (`POST /orders`, orderUC tren
+	// core `orders` RAM) giu nguyen — khong mot dong hanh vi doi.
+	orderBrokerRepo := port.OrderRepository(inmemory.NewInMemoryOrderRepository())
+	opsRepo := port.OperationsRepository(inmemory.NewInMemoryOperationsRepository())
+	if pgUserRepo != nil && dbPool != nil {
+		orderBrokerRepo = postgres.NewPgOrderRepository(dbPool, orderRepo)
+		opsRepo = postgres.NewPgOperationsRepository(dbPool)
+		opsCfg := postgres.ConfigFromEnv()
+		log.Printf("orders/ops: PostgreSQL enabled host=%s db=%s; broker_orders family + 6 bang van hanh persistent", opsCfg.Host, opsCfg.Database)
+	} else {
+		log.Printf("orders/ops: DB_HOST unset - running IN-MEMORY (data not persisted)")
+	}
+
+	// System admin + params (09-25 Task 2/3/4): PostgreSQL khi co DB (song sot
+	// restart), RAM khi in-memory.
+	//
+	// CHINH SACH CHONG DOC HAI NGUON (09-25 Fact 7 / AC-4): adapter la delegate
+	// thang, KHONG fallback ve RAM. 8/10 aggregate tham so quyet dinh chinh sach
+	// tai chinh; neu PG va RAM cung ton tai, mot thay doi tren UI co the co
+	// hieu luc luc khong. `PgProductConfigRepository` tra `errSchemaDrift` cho 3
+	// aggregate bi chan (commodities/contracts/account_types — xem 09-27-PLAN.md)
+	// thay vi im lang tra gia tri seed.
+	sysAdminRepo := port.SystemAdminRepository(inmemory.NewInMemorySystemAdminRepository())
+	productConfigRepo := persistence.ProductConfigRepository(persistence.NewInMemoryProductConfigRepository())
+	// Hoist ra ngoài `if`: cả 3 nhóm (system_admin, params, risk) đều log cùng
+	// host/db. Gọi `ConfigFromEnv()` lần thứ hai chỉ để log là thừa.
+	pgCfg := postgres.ConfigFromEnv()
+	if pgUserRepo != nil && dbPool != nil {
+		sysAdminRepo = postgres.NewPgSystemAdminRepository(dbPool)
+		productConfigRepo = postgres.NewPgProductConfigRepository(dbPool)
+		log.Printf("system_admin: PostgreSQL enabled host=%s db=%s; branches, trading_calendar, message_templates, system_sessions persistent", pgCfg.Host, pgCfg.Database)
+		log.Printf("params: PostgreSQL enabled host=%s db=%s; system_parameters, currency_exchange_rates, trading_members, margin/limit baskets, fee_schedules, approval_transactions persistent (3 aggregate bi chan schema drift: xem 09-27)", pgCfg.Host, pgCfg.Database)
+	} else {
+		log.Printf("system_admin/params: DB_HOST unset - running IN-MEMORY (data not persisted)")
+	}
+	// Risk (09-26 Task 1): PostgreSQL khi co DB, RAM khi in-memory. Cùng chính
+	// sách delegate-thang/KHONG-fallback voi system_admin + params (09-25 Fact 7).
+	riskRepo := port.RiskRepository(inmemory.NewInMemoryRiskRepository())
+	if pgUserRepo != nil && dbPool != nil {
+		riskRepo = postgres.NewPgRiskRepository(dbPool)
+		log.Printf("risk: PostgreSQL enabled host=%s db=%s; account_risk_status, margin_violations, pending_orders_for_cancel, positions_for_force_close persistent", pgCfg.Host, pgCfg.Database)
+	} else {
+		log.Printf("risk: DB_HOST unset - running IN-MEMORY (data not persisted)")
+	}
+	sysAdminService := systemadmin.NewSystemAdminService(sysAdminRepo)
+	adminHandler := deliveryhttp.NewAdminHandler(sysAdminService)
+	paramsHandler := deliveryhttp.NewParamsHandler(productConfigRepo)
+	// `orderBrokerRepo` đã dùng cho `ordersHandler` — truyền chung để RiskService
+	// hủy lệnh chờ ghi đúng nơi lệnh đang nằm (PG khi có DB).
+	riskService := risk.NewRiskService(riskRepo, orderBrokerRepo)
+	riskHandler := deliveryhttp.NewRiskHandler(riskService)
+	ordersHandler := deliveryhttp.NewOrdersHandler(orderBrokerRepo)
+	operationsHandler := deliveryhttp.NewOperationsHandler(opsRepo)
+
 	// Auth (09-18/09-20): login/logout PUBLIC, các route users/groups qua
 	// middleware bên dưới. Revocation store theo backend đang dùng: Postgres
 	// khi có DB (sống sót restart), RAM khi in-memory (chết theo tiến trình).
@@ -522,6 +580,17 @@ func main() {
 	// Loan dung envelope chuan cua fcom-api-endpoints-v2.md §1.3 — KHAC voi
 	// `orderHandler`/`writeErr` o tren van dung `{success, data}`.
 	loanHandler.Register(mux)
+	// Orders/Operations (09-24) envelope §1.3: broker-orders + operations.
+	// Duong nong `/orders` o tren giu nguyen `{success, data}`.
+	ordersHandler.Register(mux)
+	operationsHandler.Register(mux)
+	// Admin/params (09-25 Task 4) envelope §1.3: chi nhanh, lich, template,
+	// phien + 7 aggregate tham so. Qua Bearer middleware ben duoi.
+	adminHandler.Register(mux)
+	paramsHandler.Register(mux)
+	// Risk (09-26 Task 2) envelope §1.3: trạng thái AF, vi phạm ký quỹ, lệnh
+	// chờ hủy, vị thế buộc đóng. Qua Bearer middleware bên dưới.
+	riskHandler.Register(mux)
 	// Users (09-13) dung cùng envelope chuẩn.
 	userHandler.Register(mux)
 	// Groups (09-15) cùng prefix permission-groups, cùng envelope.
@@ -615,11 +684,20 @@ func requireBackofficeAuth(issuer *security.TokenIssuer, revoker deliveryhttp.Re
 		// Prefix `/permissions` (matrix) và `/permission-groups` là hai chuỗi
 		// khác nhau — "permission-" không khớp "permissions" — nên liệt kê
 		// riêng. `careby-groups` (09-21) quản lý phân công cán bộ nên cũng phải
-		// có token, không để mở vì là route mới.
+		// có token, không để mỏ vì là route mới.
+		// 09-25 Task 4: `/admin` (chi nhánh/lịch/template/phiên — có cả
+		// `kill-user` kết thúc phiên người khác) và `/params` (đọc-ghi tham số
+		// tài chính) phải có token. Cố ý so khớp CHÍNH XÁC tiền tố kèm dấu
+		// `/` để không vô tình bắt `/administrator` hay `/params-something`.
+		// 09-26 Task 2: `/risk` cũng phải có token — đọc số dư + tỷ lệ ký quỹ
+		// và ghi trạng thái hạng mục ký quỹ.
 		protected := strings.HasPrefix(path, "/api/v1/backoffice/users") ||
 			strings.HasPrefix(path, "/api/v1/backoffice/permission-groups") ||
 			strings.HasPrefix(path, "/api/v1/backoffice/permissions") ||
-			strings.HasPrefix(path, "/api/v1/backoffice/careby-groups")
+			strings.HasPrefix(path, "/api/v1/backoffice/careby-groups") ||
+			strings.HasPrefix(path, "/api/v1/backoffice/admin/") ||
+			strings.HasPrefix(path, "/api/v1/backoffice/params/") ||
+			strings.HasPrefix(path, "/api/v1/backoffice/risk/")
 		if !protected {
 			next.ServeHTTP(w, r)
 			return
