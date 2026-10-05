@@ -5,16 +5,9 @@
  * `fmtMoney`/`TABULAR`/`errText` của `cashApi.ts` — KHÔNG viết fetch/envelope/
  * format tiền mới.
  *
- * PHẠM VI CỐ Ý HẠP CHẾ — KHÔNG có client cho `commodities`, `contracts`,
- * `account_types`:
- * 3 aggregate đó bị chặn bởi schema drift (`09_09` bị `CREATE TABLE IF NOT
- * EXISTS` bỏ qua âm thầm — xem 09-27-PLAN.md) và adapter trả `errSchemaDrift`
- * (HTTP 501, code `ERR_PARAMS_004`). Hai màn `params/commodities` +
- * `params/account-types` vì vậy **giữ nguyên dữ liệu mô phỏng** cho tới khi
- * blocker được gỡ — không dựng client giả, cũng không giả vờ đã nối API.
- *
- * Không có `commoditiesApi`/`accountTypesApi` ở đây là CỐ Ý, không phải sót.
- *
+ * 09-27: da go blocker cho `commodities`/`contracts`/`account_types` bang migration
+ * `09_27_product_config_additive_columns` (chi THEM cot bo `09_09`, khong doi ten
+ * cot nao cua bo `000002`/`000001`). Ba aggregate nay co client that o cuoi file.
  * Ghi tham số BẮT BUỘC gửi `version_id` — server trả 400 nếu thiếu (khóa lạc
  * quan trên dữ liệu tài chính). Đọc bản ghi trước, rồi gửi kèm version của nó.
  */
@@ -426,4 +419,218 @@ export async function saveFeeSchedule(
 export async function listPendingApprovals(userId?: string): Promise<ApprovalTransaction[]> {
   const { data } = await usersFetch<ApprovalTransaction[]>('/approvals', { userId, base: PARAMS_API });
   return data ?? [];
+}
+
+// -- Commodities / Contracts / Account types (09-27) ------------------
+//
+// Moi so deu la **string decimal** (Rule #1). Ba nguong ky quy da la
+// `decimal.Decimal` o server nen JSON ra chuoi -- KHONG `Number(...)`.
+//
+// `version_id` bat buoc khi sua dong da co (server tra 409 neu lech, 400 neu
+// thieu). Doc ban ghi truoc roi gui kem version cua no.
+
+export interface CommodityConfig {
+  id: string;
+  commodity_code: string;
+  commodity_name: string;
+  commodity_group: string;
+  exchange: string;
+  country_code: string;
+  min_tick_step: string;
+  contract_size: string;
+  contract_unit: string;
+  lot: number;
+  min_qty: number;
+  price_quote_desc: string;
+  price_quote_unit: string;
+  expiration_months: string;
+  margin_original_currency: string;
+  margin_vnd: string;
+  currency_code: string;
+  commodity_fee: string;
+  status: string;
+  price_limit_type: string;
+  price_limit_value: string;
+  trading_hours: string;
+  notes: string;
+  maker_id: string;
+  checker_id: string;
+  version_id: string;
+}
+
+export interface ContractConfig {
+  id: string;
+  commodity_code: string;
+  contract_code: string;
+  contract_name: string;
+  last_trading_day: string | null;
+  first_notice_day: string | null;
+  expiry_month: number;
+  expiry_year: number;
+  floor_price: string;
+  ceiling_price: string;
+  reference_price: string;
+  settlement_price: string;
+  status: string;
+  maker_id: string;
+  checker_id: string;
+  version_id: string;
+}
+
+export interface AccountTypeConfig {
+  id: string;
+  account_type_code: string;
+  account_type_name: string;
+  account_category: string;
+  nature: string;
+  margin_basket_id: string;
+  limit_basket_id: string;
+  /** Nguong ky quy -- CHUOI decimal. Khong parse sang number. */
+  maintenance_margin_pct: string;
+  call_margin_pct: string;
+  force_close_pct: string;
+  applicable_subtype: string;
+  status: string;
+  maker_id: string;
+  checker_id: string;
+  version_id: string;
+}
+
+export async function listCommodities(userId?: string): Promise<CommodityConfig[]> {
+  const { data } = await usersFetch<CommodityConfig[]>('/commodities', { userId, base: PARAMS_API });
+  return data ?? [];
+}
+
+export async function getCommodity(code: string, userId?: string): Promise<CommodityConfig> {
+  const { data } = await usersFetch<CommodityConfig>(
+    `/commodities/${encodeURIComponent(code)}`,
+    { userId, base: PARAMS_API },
+  );
+  return data;
+}
+
+export interface SaveCommodityInput {
+  commodity_name?: string;
+  commodity_group?: string;
+  exchange?: string;
+  country_code?: string;
+  min_tick_step?: string;
+  contract_size?: string;
+  contract_unit?: string;
+  lot?: number;
+  min_qty?: number;
+  price_quote_desc?: string;
+  price_quote_unit?: string;
+  expiration_months?: string;
+  margin_original_currency?: string;
+  margin_vnd?: string;
+  currency_code?: string;
+  commodity_fee?: string;
+  status?: string;
+  price_limit_type?: string;
+  price_limit_value?: string;
+  trading_hours?: string;
+  notes?: string;
+  maker_id?: string;
+  version_id?: string;
+}
+
+/** `PUT` vua tao moi (201) vua sua (200) -- tra ve ban ghi sau khi ghi. */
+export async function saveCommodity(
+  code: string,
+  input: SaveCommodityInput,
+  userId?: string,
+): Promise<CommodityConfig> {
+  const { data } = await usersFetch<CommodityConfig>(
+    `/commodities/${encodeURIComponent(code)}`,
+    { method: 'PUT', body: input, userId, base: PARAMS_API },
+  );
+  return data;
+}
+
+export async function listContracts(
+  commodityCode?: string,
+  userId?: string,
+): Promise<ContractConfig[]> {
+  const qs = commodityCode ? `?commodity_code=${encodeURIComponent(commodityCode)}` : '';
+  const { data } = await usersFetch<ContractConfig[]>(`/contracts${qs}`, { userId, base: PARAMS_API });
+  return data ?? [];
+}
+
+export async function getContract(code: string, userId?: string): Promise<ContractConfig> {
+  const { data } = await usersFetch<ContractConfig>(
+    `/contracts/${encodeURIComponent(code)}`,
+    { userId, base: PARAMS_API },
+  );
+  return data;
+}
+
+export interface SaveContractInput {
+  commodity_code?: string;
+  contract_name?: string;
+  /** ISO `YYYY-MM-DD`. Bat buoc khi tao moi (`last_trading_day`). */
+  last_trading_day?: string;
+  first_notice_day?: string;
+  expiry_month?: number;
+  expiry_year?: number;
+  floor_price?: string;
+  ceiling_price?: string;
+  reference_price?: string;
+  settlement_price?: string;
+  status?: string;
+  maker_id?: string;
+  version_id?: string;
+}
+
+export async function saveContract(
+  code: string,
+  input: SaveContractInput,
+  userId?: string,
+): Promise<ContractConfig> {
+  const { data } = await usersFetch<ContractConfig>(
+    `/contracts/${encodeURIComponent(code)}`,
+    { method: 'PUT', body: input, userId, base: PARAMS_API },
+  );
+  return data;
+}
+
+export async function listAccountTypes(userId?: string): Promise<AccountTypeConfig[]> {
+  const { data } = await usersFetch<AccountTypeConfig[]>('/account-types', { userId, base: PARAMS_API });
+  return data ?? [];
+}
+
+export async function getAccountType(code: string, userId?: string): Promise<AccountTypeConfig> {
+  const { data } = await usersFetch<AccountTypeConfig>(
+    `/account-types/${encodeURIComponent(code)}`,
+    { userId, base: PARAMS_API },
+  );
+  return data;
+}
+
+export interface SaveAccountTypeInput {
+  account_type_name?: string;
+  account_category?: string;
+  nature?: string;
+  margin_basket_id?: string;
+  limit_basket_id?: string;
+  /** Ba nguong la CHUOI decimal -- Rule #1. */
+  maintenance_margin_pct?: string;
+  call_margin_pct?: string;
+  force_close_pct?: string;
+  applicable_subtype?: string;
+  status?: string;
+  maker_id?: string;
+  version_id?: string;
+}
+
+export async function saveAccountType(
+  code: string,
+  input: SaveAccountTypeInput,
+  userId?: string,
+): Promise<AccountTypeConfig> {
+  const { data } = await usersFetch<AccountTypeConfig>(
+    `/account-types/${encodeURIComponent(code)}`,
+    { method: 'PUT', body: input, userId, base: PARAMS_API },
+  );
+  return data;
 }
