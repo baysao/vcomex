@@ -38,6 +38,12 @@ export interface Contract {
   low: number;
   volume: number;
   lastUpdate: number;
+  // 07-13: giá tham chiếu từ API (`GET /api/v1/trading/market/quotes/{code}`).
+  // Optional vì dữ liệu cũ/simulator không có 3 field này — component nào dùng
+  // phải kiểm `undefined` và ẨN thay vì hiện 0 (xem OrderEntry).
+  ceilingPrice?: number;
+  floorPrice?: number;
+  referencePrice?: number;
 }
 
 export interface OrderBookLevel {

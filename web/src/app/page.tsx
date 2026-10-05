@@ -95,7 +95,26 @@ export default function TradingPlatformPage() {
           }}
         >
           {/* Top Center: TradingView Candlestick Chart */}
-          <div className="panel-card">
+          <div className="panel-card" style={{ position: 'relative' }}>
+            {/* 07-13 AC-3: nến chart VẪN là dữ liệu mô phỏng (chưa có candle
+                store) — nhãn này cấm gỡ cho tới khi nến đọc từ API thật. */}
+            <span
+              title="Nến hiển thị được sinh bằng dữ liệu mô phỏng trong trình duyệt, không phải giá sàn. Giá hiện tại (tick) đã đọc thật."
+              style={{
+                position: 'absolute',
+                top: 8,
+                right: 8,
+                zIndex: 5,
+                fontSize: '10px',
+                fontWeight: 700,
+                padding: '2px 8px',
+                borderRadius: '4px',
+                backgroundColor: 'var(--trading-down)',
+                color: '#ffffff',
+              }}
+            >
+              MÔ PHỎNG
+            </span>
             <TradingChart contract={selectedContract} candles={candles} />
           </div>
 
@@ -129,7 +148,26 @@ export default function TradingPlatformPage() {
           }}
         >
           {/* Top Right: DOM L2 Order Book */}
-          <div className="panel-card">
+          <div className="panel-card" style={{ position: 'relative' }}>
+            {/* 07-13 AC-3: sổ lệnh DOM VẪN là dữ liệu mô phỏng (chưa có
+                order-book L2 thật) — nhãn này cấm gỡ cho tới khi DOM đọc từ API thật. */}
+            <span
+              title="Sổ lệnh độ sâu được sinh bằng dữ liệu mô phỏng trong trình duyệt, không phải sổ thật của sàn."
+              style={{
+                position: 'absolute',
+                top: 8,
+                right: 8,
+                zIndex: 5,
+                fontSize: '10px',
+                fontWeight: 700,
+                padding: '2px 8px',
+                borderRadius: '4px',
+                backgroundColor: 'var(--trading-down)',
+                color: '#ffffff',
+              }}
+            >
+              MÔ PHỎNG
+            </span>
             <OrderBookDOM
               orderBook={orderBook}
               onSelectPrice={(p) => setSelectedDOMPrice(p)}

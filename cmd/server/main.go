@@ -846,6 +846,16 @@ func main() {
 	} else {
 		log.Printf("investor auth: DB_HOST unset — /api/v1/trading/auth/login không khả dụng (bảng `users` chỉ có trên PostgreSQL)")
 	}
+	// Market (07-13) giá investor PUBLIC-đọc nhưng vẫn kiểm Bearer — cùng posture
+	// với WS handshake. Chỉ đăng ký khi có PG (không có `contract_quotes` thì
+	// không có gì để đọc); dùng chung `authIssuer` như login investor.
+	if dbPool != nil {
+		deliveryhttp.NewMarketHandler(
+			postgres.NewPgMarketDataRepository(dbPool),
+			authIssuer).Register(mux)
+	} else {
+		log.Printf("investor market: DB_HOST unset — /api/v1/trading/market/quotes không khả dụng")
+	}
 
 	// Health endpoints (Phase 17 / EPC-14, 17-01) cho K8s probes của 17-03.
 	// Đi qua cùng middleware như mọi route — không bypass.

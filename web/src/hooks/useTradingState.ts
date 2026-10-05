@@ -14,8 +14,31 @@ import {
   OrderSide,
   OrderType,
 } from '@/types/trading';
+import { useMarketStream } from './useMarketStream';
+import { listQuotes, type MarketQuote } from '@/lib/marketApi';
+import { useAuth } from '@/context/AuthContext';
 
 const USD_TO_VND = 25400;
+
+// 07-13: nguồn nào trong hook này VẪN là mô phỏng (chưa có backend).
+// UI phải đánh dấu 2 nguồn này để không thể nhầm thành dữ liệu thật (AC-3).
+// Nến thật + order-book L2 thật thuộc plan sau (cần candle store + API lệnh).
+export const SIMULATED_SOURCES = ['candles', 'dom'] as const;
+
+// 07-13: giá trị hiển thị mặc định cho dòng LIVE thêm từ backend.
+// `Contract` bắt buộc đủ field nên phải điền gì đó — TẤT CẢ các số dưới là
+// placeholder cho dev, KHÔNG phải tham số thật (sàn/margin/nhân đều là giá trị
+// giữ chỗ). Khi quote endpoint trả kèm metadata hợp đồng (07-16) thì thay bằng
+// dữ liệu thật và xoá hằng này. Hệ quả phải nói rõ: ký quỹ tính trên dòng live
+// chỉ mang tính minh hoạ cho tới lúc đó — không dùng để kết luận đủ/không đủ
+// ký quỹ thật.
+const LIVE_DEV_DEFAULTS = {
+  group: 'AGRI',
+  exchange: 'DEV',
+  currency: 'USD',
+  multiplier: 1,
+  tickSize: 0.01,
+} as const;
 
 const INITIAL_CONTRACTS: Contract[] = [
   {
@@ -364,6 +387,70 @@ function generateOrderBook(lastPrice: number, tickSize: number): OrderBookData {
   };
 }
 
+// toLiveContract dựng 1 dòng watchlist từ báo giá backend (07-13).
+//
+// Metadata hiển thị (tên/sàn/nhóm) lấy đúng những gì quote có: mã + 3 giá.
+// Mọi field còn lại là `LIVE_DEV_DEFAULTS` (placeholder, xem hằng trên) vì
+// quote endpoint hiện chưa trả metadata hợp đồng — 07-16 sẽ thay bằng dữ liệu
+// thật từ `GET /params/contracts/{code}`. Dòng này KHÔNG lẫn vào 12 dòng mock:
+// caller theo dõi qua `liveSymbols`.
+function toLiveContract(q: MarketQuote): Contract {
+  const last = Number(q.last_price);
+  return {
+    symbol: q.contract_code,
+    name: q.contract_code,
+    group: LIVE_DEV_DEFAULTS.group,
+    exchange: LIVE_DEV_DEFAULTS.exchange,
+    currency: LIVE_DEV_DEFAULTS.currency,
+    multiplier: LIVE_DEV_DEFAULTS.multiplier,
+    tickSize: LIVE_DEV_DEFAULTS.tickSize,
+    initialMarginVND: 0,
+    lastPrice: last,
+    previousClose: Number(q.reference_price),
+    change: 0,
+    changePercent: 0,
+    bidPrice: Number(q.bid_price),
+    bidQty: 0,
+    askPrice: Number(q.ask_price),
+    askQty: 0,
+    high: last,
+    low: last,
+    volume: Number(q.volume),
+    lastUpdate: Date.now(),
+    ceilingPrice: Number(q.ceiling_price),
+    floorPrice: Number(q.floor_price),
+    referencePrice: Number(q.reference_price),
+  };
+}
+
+// mergeLiveQuotes trộn báo giá backend vào danh sách hợp đồng (07-13):
+// mã nào UI đã có (khớp `contract_code === symbol`) thì cập nhật giá + 3 giá
+// tham chiếu; mã backend có mà UI chưa có thì thêm dòng live. Không xoá dòng
+// nào — 12 dòng mock ở lại cho tới khi có nguồn thật thay thế (07-15/07-16).
+function mergeLiveQuotes(prev: Contract[], quotes: MarketQuote[]): Contract[] {
+  const bySymbol = new Map<string, Contract>();
+  for (const c of prev) bySymbol.set(c.symbol, c);
+  for (const q of quotes) {
+    const cur = bySymbol.get(q.contract_code);
+    if (cur) {
+      bySymbol.set(q.contract_code, {
+        ...cur,
+        lastPrice: Number(q.last_price),
+        bidPrice: Number(q.bid_price),
+        askPrice: Number(q.ask_price),
+        volume: Number(q.volume),
+        lastUpdate: Date.now(),
+        ceilingPrice: Number(q.ceiling_price),
+        floorPrice: Number(q.floor_price),
+        referencePrice: Number(q.reference_price),
+      });
+    } else {
+      bySymbol.set(q.contract_code, toLiveContract(q));
+    }
+  }
+  return Array.from(bySymbol.values());
+}
+
 export function useTradingState() {
   const [contracts, setContracts] = useState<Contract[]>(INITIAL_CONTRACTS);
   const [selectedSymbol, setSelectedSymbol] = useState<string>('ZCEH26');
@@ -438,8 +525,85 @@ export function useTradingState() {
     },
   ]);
 
-  const [wsLatencyMs, setWsLatencyMs] = useState<number>(22);
-  const [wsConnected, setWsConnected] = useState<boolean>(true);
+  // Độ trễ + trạng thái kết nối lấy từ stream thật (07-13), không còn hằng bịa
+  // `22`/`true`. Chưa đăng nhập thì stream tắt ⇒ latency 0, connected false.
+  // Khai báo SAU `stream` (block dưới) — thứ tự này bắt buộc vì JS/TS không cho
+  // dùng biến trước khi khai báo (đã dính TS2448/TS2454 một lần).
+  // (Xem gán `wsLatencyMs`/`wsConnected` ngay sau `useMarketStream` bên dưới.)
+
+  // --- Giá thật (07-13): thay engine mô phỏng Math.random() ---
+  // Danh tính cho WS lấy từ phiên investor; chưa đăng nhập thì stream tắt và
+  // mọi giá giữ nguyên simulator (đúng hành vi "mở lên chưa đăng nhập").
+  const { user, activeSubAccount, isAuthenticated } = useAuth();
+  // Mã nào đang có giá thật từ backend (để UI phân biệt với mô phỏng nếu cần).
+  const [liveSymbols, setLiveSymbols] = useState<string[]>([]);
+  const stream = useMarketStream({
+    sub: activeSubAccount?.subAccountNo ?? '',
+    symbol: selectedSymbol,
+    userId: user?.userId ?? '',
+    enabled: isAuthenticated,
+  });
+  const wsLatencyMs = stream.latencyMs ?? 0;
+  const wsConnected = stream.connected;
+  const prevTickRef = useRef<number | null>(null);
+
+  // Nạp giá thật 1 lần khi đăng nhập: khớp mã thì cập nhật, mã backend có mà UI
+  // chưa có thì thêm dòng live (xem `mergeLiveQuotes`). API lỗi thì giữ nguyên
+  // simulator — không vỡ màn hình vì thiếu mạng.
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    let dead = false;
+    listQuotes()
+      .then((quotes) => {
+        if (dead) return;
+        setLiveSymbols(quotes.map((q) => q.contract_code));
+        setContracts((prev) => mergeLiveQuotes(prev, quotes));
+      })
+      .catch(() => {
+        /* giữ simulator */
+      });
+    return () => {
+      dead = true;
+    };
+  }, [isAuthenticated]);
+
+  // Tick WS vào đúng mã đang chọn. Giá thiếu (`stale`) thì giữ giá cũ, không bịa.
+  useEffect(() => {
+    if (stream.price === null || stream.stale) {
+      if (stream.price === null) prevTickRef.current = null;
+      return;
+    }
+    const px = stream.price;
+    const prev = prevTickRef.current;
+    prevTickRef.current = px;
+    if (prev !== null && px !== prev) {
+      setPriceFlashMap((m) => ({ ...m, [selectedSymbol]: px > prev ? 'up' : 'down' }));
+      setTimeout(() => {
+        setPriceFlashMap((m) => {
+          const copy = { ...m };
+          delete copy[selectedSymbol];
+          return copy;
+        });
+      }, 300);
+    }
+    setContracts((prevContracts) =>
+      prevContracts.map((c) =>
+        c.symbol === selectedSymbol
+          ? {
+              ...c,
+              lastPrice: px,
+              bidPrice: +(px - c.tickSize).toFixed(2),
+              askPrice: +(px + c.tickSize).toFixed(2),
+              change: +(px - c.previousClose).toFixed(2),
+              changePercent: +(((px - c.previousClose) / c.previousClose) * 100).toFixed(2),
+              high: Math.max(c.high, px),
+              low: Math.min(c.low, px),
+              lastUpdate: Date.now(),
+            }
+          : c
+      )
+    );
+  }, [stream.price, stream.stale, selectedSymbol]);
 
   const selectedContract =
     contracts.find((c) => c.symbol === selectedSymbol) || contracts[0];
@@ -497,60 +661,6 @@ export function useTradingState() {
     [contracts]
   );
 
-  // Realtime Market Simulator Tick Engine
-  useEffect(() => {
-    const interval = setInterval(() => {
-      setContracts((prev) => {
-        const randomIndex = Math.floor(Math.random() * prev.length);
-        const target = prev[randomIndex];
-        if (!target) return prev;
-
-        const direction = Math.random() > 0.48 ? 1 : -1;
-        const delta = +(direction * target.tickSize).toFixed(2);
-        const newPrice = +(target.lastPrice + delta).toFixed(2);
-        const change = +(newPrice - target.previousClose).toFixed(2);
-        const changePercent = +((change / target.previousClose) * 100).toFixed(2);
-
-        // Record flash
-        setPriceFlashMap((m) => ({
-          ...m,
-          [target.symbol]: direction > 0 ? 'up' : 'down',
-        }));
-
-        setTimeout(() => {
-          setPriceFlashMap((m) => {
-            const copy = { ...m };
-            delete copy[target.symbol];
-            return copy;
-          });
-        }, 300);
-
-        const updatedContracts = prev.map((c, i) =>
-          i === randomIndex
-            ? {
-                ...c,
-                lastPrice: newPrice,
-                change,
-                changePercent,
-                bidPrice: +(newPrice - target.tickSize).toFixed(2),
-                askPrice: +(newPrice + target.tickSize).toFixed(2),
-                high: Math.max(c.high, newPrice),
-                low: Math.min(c.low, newPrice),
-                volume: c.volume + Math.floor(Math.random() * 5) + 1,
-                lastUpdate: Date.now(),
-              }
-            : c
-        );
-
-        return updatedContracts;
-      });
-
-      // Fluctuate latency slightly
-      setWsLatencyMs(Math.floor(Math.random() * 15) + 18);
-    }, 1500);
-
-    return () => clearInterval(interval);
-  }, []);
 
   // Update positions & orderbook when selected contract price ticks
   useEffect(() => {
@@ -877,6 +987,8 @@ export function useTradingState() {
     executions,
     wsLatencyMs,
     wsConnected,
+    // 07-13: mã nào đang có giá thật từ backend (để UI phân biệt với mô phỏng).
+    liveSymbols,
     handleSelectContract,
     handleOrderSubmit,
     handleModifyOrder,

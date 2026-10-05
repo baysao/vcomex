@@ -17,8 +17,12 @@ interface AuthContextType {
 }
 
 const initialSubAccounts: SubAccountInfo[] = [
-  { subAccountNo: '045C000123-1', accountType: 'MARGIN', status: 'ACTIVE', currency: 'VND', isDefault: true },
-  { subAccountNo: '045C000123-2', accountType: 'NORMAL', status: 'ACTIVE', currency: 'VND', isDefault: false },
+  // 07-13: hai số này PHẢI khớp `seedSubs` của server (`devSubPrefix 045C10000`
+  // + số thứ tự + `-1`), vì WS gateway chỉ mở cho sub trong `knownSubs` (lạ là
+  // 403). Đây là dữ liệu dev ở cả hai đầu — tiểu khoản thật của investor sẽ do
+  // API trả về ở 07-16, lúc đó xoá hằng này.
+  { subAccountNo: '045C100001-1', accountType: 'MARGIN', status: 'ACTIVE', currency: 'VND', isDefault: true },
+  { subAccountNo: '045C100002-1', accountType: 'NORMAL', status: 'ACTIVE', currency: 'VND', isDefault: false },
 ];
 
 // 07-14: hằng `mockUser` đã xoá — đăng nhập so bằng API thật, không còn so

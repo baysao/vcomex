@@ -348,6 +348,34 @@ export const OrderEntry: React.FC<OrderEntryProps> = ({
           </div>
         </div>
 
+        {/* 07-13: Giá trần / tham chiếu / sàn dưới mã (guide §3.2.1).
+            Chỉ hiện khi API đã trả đủ 3 số — thiếu thì ẨN cả dòng, không hiện
+            0 hay "—" gây hiểu nhầm (hợp đồng mô phỏng chưa có 3 field này). */}
+        {contract.ceilingPrice !== undefined &&
+          contract.floorPrice !== undefined &&
+          contract.referencePrice !== undefined && (
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                fontSize: '11px',
+                marginBottom: '10px',
+                color: 'var(--text-muted)',
+              }}
+              className="tabular-nums"
+            >
+              <span title="Giá trần — lệnh LO vượt giá này bị sàn từ chối">
+                Trần {contract.ceilingPrice.toLocaleString('vi-VN')}
+              </span>
+              <span title="Giá tham chiếu — mốc tính tăng/giảm và ký quỹ">
+                TC {contract.referencePrice.toLocaleString('vi-VN')}
+              </span>
+              <span title="Giá sàn — lệnh LO dưới giá này bị sàn từ chối">
+                Sàn {contract.floorPrice.toLocaleString('vi-VN')}
+              </span>
+            </div>
+          )}
+
         {/* Big Submit Button */}
         <button
           type="submit"

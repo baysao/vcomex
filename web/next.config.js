@@ -100,6 +100,11 @@ destination: `${apiOrigin}/api/v1/backoffice/security/:path*`,
             source: '/api/v1/trading/auth/:path*',
             destination: `${apiOrigin}/api/v1/trading/auth/:path*`,
           },
+          // 07-13: giá thị trường phía investor — cùng lý do CORS như trên.
+          {
+            source: '/api/v1/trading/market/:path*',
+            destination: `${apiOrigin}/api/v1/trading/market/:path*`,
+          },
     ];
   },
 };
