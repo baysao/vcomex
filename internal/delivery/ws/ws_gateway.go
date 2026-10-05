@@ -35,18 +35,18 @@ type Tick struct {
 var tickCounter atomic.Int64
 
 // defaultPriceTick sinh gia theo buoc decimal (khong dung float): ref + k buoc 0.0100.
-func defaultPriceTick() Tick {
+func defaultPriceTick(symbol string) Tick {
 	n := tickCounter.Add(1)
 	step := int64((n % 41) - 20) // -20..+20 buoc
 	price := "1040.5000"
 	if step != 0 {
 		price = addDecimalSteps("1040.5000", step)
 	}
-	return Tick{Ts: time.Now().UnixMilli(), Sym: defaultSymbol, Prc: price}
+	return Tick{Ts: time.Now().UnixMilli(), Sym: symbol, Prc: price}
 }
 
 // devPriceTick cho phep test/tich hop tao tick tùy biến ma khong tao dep moi.
-type tickProvider func() Tick
+type tickProvider func(symbol string) Tick
 
 type Gateway struct {
 	upgrader       websocket.Upgrader
@@ -88,6 +88,18 @@ func NewGateway(maxConns int, throttle *ReconnectThrottle, knownSubs []string) *
 
 // SetStreamInterval cau hinh tan suat phát price stream (test dung gia tri nho).
 func (g *Gateway) SetStreamInterval(d time.Duration) { g.streamInterval = d }
+
+// SetProvider cam nguon gia that cho price stream (07-12).
+//
+// Mac dinh van la `defaultPriceTick` (gia bien) de test/load-test chay duoc; chi khi
+// server that co Postgres thi `main.go` moi cam `refresher.Tick`. Day la "nuon gia"
+// mot chieu: gateway khong tu doc DB, no chi hoi provider theo tung symbol.
+func (g *Gateway) SetProvider(p tickProvider) {
+	if p == nil {
+		return
+	}
+	g.provider = p
+}
 
 // SetKeepAlive cau hinh ping/pong keepalive (test dung gia tri nho de kiem tra nhanh).
 func (g *Gateway) SetKeepAlive(pingPeriod, pongWait time.Duration) {
@@ -188,7 +200,7 @@ func (g *Gateway) writePump(conn *websocket.Conn, symbol string) {
 	// Tick dau tien gui NGAY sau upgrade: de "latency message" (tick -> client) do duoc
 	// tuc thoi (AC-4: latency message p95-p99 < 50ms) thay vi phai cho het chu ky stream.
 	sendTick := func() bool {
-		tick := g.provider()
+		tick := g.provider(symbol)
 		tick.Sym = symbol
 		tick.Ts = time.Now().UnixMilli()
 		_ = conn.SetWriteDeadline(time.Now().Add(g.writeWait))

@@ -345,7 +345,49 @@ func TestMigrations_000009_RiskManagement(t *testing.T) {
 	assert.Contains(t, content, "violation_type VARCHAR(64) NOT NULL")
 }
 
+// 07-11 Task 1: bảng `contract_quotes` là chỗ lưu giá hiện tại theo hợp đồng.
+// Trước migration này toàn schema KHÔNG có bảng giá nào, nên mọi giá đều phải
+// mô phỏng (useTradingState Math.random + ws defaultPriceTick). Test khoá lại
+// shape bảng vì adapter 07-12 sẽ đọc đúng những tên cột này.
+func TestMigrations_07_ContractQuotes(t *testing.T) {
+	migrationsDir := findMigrationsDir(t)
+	contentBytes, err := os.ReadFile(filepath.Join(migrationsDir, "07_market_data_quotes.up.sql"))
+	require.NoError(t, err)
+	content := string(contentBytes)
 
+	assert.Contains(t, content, "CREATE TABLE IF NOT EXISTS contract_quotes")
 
+	// NUMERIC chứ không phải float/double (Rule #1), và giá phải > 0.
+	assert.Contains(t, content, "last_price    NUMERIC(18,4)     NOT NULL CHECK (last_price > 0)")
+	assert.Contains(t, content, "bid_price     NUMERIC(18,4)     NOT NULL CHECK (bid_price > 0)")
+	assert.Contains(t, content, "ask_price     NUMERIC(18,4)     NOT NULL CHECK (ask_price > 0)")
+	assert.Contains(t, content, "volume        NUMERIC(18,4)     NOT NULL DEFAULT 0 CHECK (volume >= 0)")
 
+	// Một hợp đồng chỉ có một dòng giá hiện tại; xoá hợp đồng thì giá đi theo.
+	assert.Contains(t, content, "CONSTRAINT pk_contract_quotes PRIMARY KEY (contract_code)")
+	assert.Contains(t, content, "FOREIGN KEY (contract_code) REFERENCES contracts (contract_code)")
+	assert.Contains(t, content, "ON DELETE CASCADE")
 
+	// Cấm float/double — ràng buộc kỹ thuật của cả repo. Bỏ dòng comment (`--`)
+	// trước khi kiểm: comment giải thích *tại sao* cấm float thì chứa chính từ
+	// "float", và khẳng định thô sẽ bắt nhầm phần văn xuôi. (Đã dính lần đầu.)
+	var sqlBody strings.Builder
+	for _, line := range strings.Split(content, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "--") {
+			continue
+		}
+		sqlBody.WriteString(line + "\n")
+	}
+	body := sqlBody.String()
+	for _, banned := range []string{"float", "double", "real", "REAL", "DOUBLE", "FLOAT"} {
+		assert.NotContains(t, body, banned, "contract_quotes must not use %s", banned)
+	}
+
+	// `down` chỉ xoá đúng bảng này, không đụng commodities/contracts.
+	downBytes, err := os.ReadFile(filepath.Join(migrationsDir, "07_market_data_quotes.down.sql"))
+	require.NoError(t, err)
+	down := string(downBytes)
+	assert.Contains(t, down, "DROP TABLE IF EXISTS contract_quotes;")
+	assert.NotContains(t, down, "ALTER TABLE commodities")
+	assert.NotContains(t, down, "ALTER TABLE contracts")
+}

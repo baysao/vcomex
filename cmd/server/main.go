@@ -36,6 +36,7 @@ import (
 	"fcom-trading-platform/internal/delivery/ws"
 	"fcom-trading-platform/internal/domain/entity"
 	"fcom-trading-platform/internal/domain/port"
+	"fcom-trading-platform/internal/infrastructure/marketdata"
 	"fcom-trading-platform/internal/infrastructure/persistence"
 	"fcom-trading-platform/internal/infrastructure/postgres"
 	"fcom-trading-platform/internal/infrastructure/security"
@@ -125,6 +126,96 @@ func seedContract(contractRepo *inmemory.InMemoryContractRepository) {
 		Status:          "ACTIVE",
 		CreatedAt:       time.Now(),
 	})
+}
+
+// seedMarketReference nap 1 commodity + 1 contract vao PostgreSQL (07-11 Task 2).
+//
+// Day KHONG phai du lieu san xuat. `commodities`/`contracts` la du lieu tham chieu
+// hang hoa — thuc te den tu MXV. O day chi dam bao co gi de doc/demo, dung cung
+// chinh sach voi `seedPermissionBasics` (09-13).
+//
+// VI SAO CAN (do tren PostgreSQL that `sact`, 2026-10-05): ca 2 bang deu RONG
+// (0 dong) ⇒ khong co gi de hien thi. Va truoc 07-11 con chua co bang gia nao
+// (`07_market_data_quotes.up.sql` la bang dau tien).
+//
+// Gia tri lay DUNG so cua `seedContract` ben tren de hai duong (RAM/PG) cung
+// mot moc tham chieu — doi so giua chung moi nghia.
+//
+// IDEMPOTENT bang cach KIEM TRA TRUOC ROI MOI GHI, dung y `seedPermissionAdmin`:
+// `SaveCommodity`/`SaveContract` dung `ON CONFLICT ... DO UPDATE ... WHERE
+// version_id = $n` (optimistic lock), nen goi lai khong phai no-op ma tra loi
+// concurrent modification. Phai bo qua khi da co.
+// seedMarketQuote ghi 1 dong gia dev cho hop dong (07-12).
+//
+// Idempotent bang `ON CONFLICT (contract_code) DO NOTHING` — chay lai khong ghi de
+// gia do nguoi van hanh da sua. Gia tri la HANG DEV, khong phai gia san.
+func seedMarketQuote(ctx context.Context, pool *pgxpool.Pool, contractCode string) error {
+	_, err := pool.Exec(ctx,
+		`INSERT INTO contract_quotes (contract_code, last_price, bid_price, ask_price, volume)
+		 VALUES ($1, 1040.5000, 1040.4000, 1040.6000, 0.0000)
+		 ON CONFLICT (contract_code) DO NOTHING`,
+		contractCode)
+	return err
+}
+
+func seedMarketReference(ctx context.Context, repo *postgres.PgProductConfigRepository) {
+	const devCommodity = "ZLE"
+
+	// `min_price_step > 0` va `initial_margin_orig > 0` la CHECK cua bang
+	// `commodities` ⇒ phai cho gia tri khac 0, khong de `decimal.Zero`.
+	minStep := decimal.RequireFromString("0.00001")
+	marginOrig := decimal.RequireFromString("12.0000")
+
+	if _, err := repo.GetCommodity(ctx, devCommodity); err == nil {
+		log.Printf("market_reference: commodity %s da co - bo qua seed", devCommodity)
+	} else {
+		if err := repo.SaveCommodity(ctx, &entity.CommodityConfig{
+			CommodityCode:          devCommodity,
+			CommodityName:          "Dau dau tuong ky han",
+			CommodityGroup:         "AGRICULTURE",
+			MinTickStep:            minStep,
+			MarginOriginalCurrency: marginOrig,
+			CurrencyCode:           "USD",
+			ContractUnit:           "USD",
+			PriceQuoteDesc:         "USD",
+			Status:                 "ACTIVE",
+			VersionID:              1,
+		}); err != nil {
+			log.Printf("market_reference: seed commodity that bai: %v", err)
+		} else {
+			log.Printf("market_reference: commodity %s da seed", devCommodity)
+		}
+	}
+
+	if _, err := repo.GetContract(ctx, devContract); err == nil {
+		log.Printf("market_reference: contract %s da co - bo qua seed", devContract)
+		return
+	}
+
+	// `last_trading_date` NOT NULL ⇒ `LastTradingDay` bat buoc co (adapter tu
+	// gan `last_trading_date <- last_trading_day`). Dung cung dich +2 thang voi
+	// `seedContract` de hai duong khac nhau mot ngay han.
+	lastTrading := time.Now().AddDate(0, 2, 0)
+	if err := repo.SaveContract(ctx, &entity.ContractConfig{
+		CommodityCode:   devCommodity,
+		ContractCode:    devContract,
+		ContractName:    "Dau dau tuong ky han (dev load-test)",
+		LastTradingDay:  &lastTrading,
+		ExpiryMonth:     5,
+		ExpiryYear:      2026,
+		ReferencePrice:  decimal.RequireFromString("1040.5000"),
+		CeilingPrice:    decimal.RequireFromString("1450.0000"),
+		FloorPrice:      decimal.RequireFromString("650.0000"),
+		SettlementPrice: decimal.RequireFromString("1040.5000"),
+		Status:          "ACTIVE",
+		VersionID:       1,
+	}); err != nil {
+		log.Printf("market_reference: seed contract that bai: %v", err)
+		return
+	}
+	log.Printf("market_reference: contract %s da seed (reference_price=1040.5000)", devContract)
+
+	// 07-12: `contract_quotes` mới tạo ở 07-11 nên còn rỗng — không có dòng thì
 }
 
 // seedPermissionBasics nap 1 group ACTIVE + 1 admin cho dev-server (09-13).
@@ -572,7 +663,26 @@ func main() {
 	pgCfg := postgres.ConfigFromEnv()
 	if pgUserRepo != nil && dbPool != nil {
 		sysAdminRepo = postgres.NewPgSystemAdminRepository(dbPool)
-		productConfigRepo = postgres.NewPgProductConfigRepository(dbPool)
+		// Giữ 1 instance: seed và handler phải dùng CÙNG adapter, không tạo
+		// thêm instance thứ hai chỉ để ghi dữ liệu tham chiếu.
+		pgProductConfig := postgres.NewPgProductConfigRepository(dbPool)
+		productConfigRepo = pgProductConfig
+		// 07-11 Task 2: `commodities`/`contracts` rong 0 dong ⇒ khong co gi de
+		// doc. Chi nap o che do PostgreSQL; nhanh in-memory van dung
+		// `seedContract` cho load-test.
+		seedMarketReference(context.Background(), pgProductConfig)
+
+		// 07-12: `contract_quotes` mới tạo ở 07-11 nên còn rỗng — không có dòng thì
+		// không có gì để phát qua WebSocket. Ghi 1 dòng giá dev quanh `reference_price`.
+		//
+		// Đây là HẰNG DEV, không phải giá sàn: quyết định D2 chọn nguồn là PostgreSQL,
+		// giá hiển thị là giá trong DB. `ON CONFLICT DO NOTHING` để chạy lại không ghi đè
+		// giá mà người vận hành đã sửa.
+		if err := seedMarketQuote(context.Background(), dbPool, devContract); err != nil {
+			log.Printf("market_quote: seed giá that bai: %v", err)
+		} else {
+			log.Printf("market_quote: %s co dong gia trong contract_quotes", devContract)
+		}
 		log.Printf("system_admin: PostgreSQL enabled host=%s db=%s; branches, trading_calendar, message_templates, system_sessions persistent", pgCfg.Host, pgCfg.Database)
 		log.Printf("params: PostgreSQL enabled host=%s db=%s; system_parameters, currency_exchange_rates, trading_members, margin/limit baskets, fee_schedules, approval_transactions persistent (3 aggregate bi chan schema drift: xem 09-27)", pgCfg.Host, pgCfg.Database)
 	} else {
@@ -621,6 +731,24 @@ func main() {
 	throttle := ws.NewReconnectThrottle()
 	wsGateway := ws.NewGateway(wsMaxConns, throttle, subs)
 	wsGateway.SetStreamInterval(time.Duration(streamIntervalMS) * time.Millisecond)
+	// 07-12: cam nguon gia THAT cho price stream. Truoc day gateway tu goi
+	// `defaultPriceTick` (gia bien 1040.5000) cho moi subscriber. Nay refresher doc
+	// `contract_quotes` tu PostgreSQL moi 2 giay, gateway hoi theo tung symbol.
+	if dbPool != nil {
+		marketQuotes := marketdata.New(postgres.NewPgMarketDataRepository(dbPool))
+		// Nap mot lan ngay: tick dau tien phai co gia chu khong phai chuoi rong.
+		if err := marketQuotes.Refresh(context.Background()); err != nil {
+			log.Printf("ws: nap gia that that bai (van phatgia rong): %v", err)
+		} else {
+			wsGateway.SetProvider(marketQuotes.Tick)
+			go marketQuotes.Run(context.Background(), 2*time.Second, func(err error) {
+				log.Printf("ws: nap gia that that bai: %v", err)
+			})
+			log.Printf("ws: price stream doc tu contract_quotes (PostgreSQL), nap moi 2s — KHONG phai gia MXV truc tiep")
+		}
+	} else {
+		log.Printf("ws: DB_HOST unset — price stream van dung gia bien defaultPriceTick")
+	}
 
 	mux := http.NewServeMux()
 	mux.Handle("/ws", wsGateway)
