@@ -29,7 +29,7 @@ func TestSystemAdminService_BranchMakerChecker(t *testing.T) {
 	assert.Equal(t, system_admin.ErrUnauthorized, err)
 
 	// 2. Admin create succeeds (PENDING_APPROVAL)
-	err = svc.CreateBranch(ctx, "ROLE_ADMIN", branchReq)
+	err = svc.CreateBranch(ctx, string(entity.UserRoleAdmin), branchReq)
 	require.NoError(t, err)
 
 	branches, err := svc.ListBranches(ctx)
@@ -38,11 +38,11 @@ func TestSystemAdminService_BranchMakerChecker(t *testing.T) {
 	assert.Equal(t, entity.BranchStatusPending, branches[0].Status)
 
 	// 3. Same user approval fails (SoD rule)
-	err = svc.ApproveBranch(ctx, "ROLE_ADMIN", branches[0].ID, "MAKER01")
+	err = svc.ApproveBranch(ctx, string(entity.UserRoleAdmin), branches[0].ID, "MAKER01")
 	assert.Equal(t, system_admin.ErrMakerCheckerSame, err)
 
 	// 4. Different checker approves
-	err = svc.ApproveBranch(ctx, "ROLE_ADMIN", branches[0].ID, "CHECKER01")
+	err = svc.ApproveBranch(ctx, string(entity.UserRoleAdmin), branches[0].ID, "CHECKER01")
 	require.NoError(t, err)
 
 	approvedBranch, err := repo.GetBranchByID(ctx, branches[0].ID)
@@ -67,7 +67,7 @@ func TestSystemAdminService_CalendarAndTemplates(t *testing.T) {
 		},
 		MakerID: "ADMIN1",
 	}
-	err := svc.SaveCalendarDate(ctx, "ROLE_ADMIN", cal)
+	err := svc.SaveCalendarDate(ctx, string(entity.UserRoleAdmin), cal)
 	require.NoError(t, err)
 
 	cals, err := svc.ListCalendarDates(ctx, "2026-01-01", "2026-01-01")
@@ -83,7 +83,7 @@ func TestSystemAdminService_CalendarAndTemplates(t *testing.T) {
 		Content:      "Kính gửi {{customer_name}}, tổng dư tiền EOD của quý khách là {{cash}} VND.",
 		MakerID:      "ADMIN1",
 	}
-	err = svc.SaveTemplate(ctx, "ROLE_ADMIN", tmpl)
+	err = svc.SaveTemplate(ctx, string(entity.UserRoleAdmin), tmpl)
 	require.NoError(t, err)
 
 	rendered, err := svc.RenderTemplate(ctx, "EOD_SUMMARY_EMAIL", map[string]string{
@@ -106,14 +106,14 @@ func TestSystemAdminService_SessionManagement(t *testing.T) {
 	require.NoError(t, svc.CreateSession(ctx, sess1))
 	require.NoError(t, svc.CreateSession(ctx, sess2))
 
-	sessions, err := svc.ListSessions(ctx, "ROLE_ADMIN", "ACTIVE")
+	sessions, err := svc.ListSessions(ctx, string(entity.UserRoleAdmin), "ACTIVE")
 	require.NoError(t, err)
 	assert.Len(t, sessions, 2)
 
 	// Kill all user sessions
-	require.NoError(t, svc.KillAllUserSessions(ctx, "ROLE_ADMIN", "U001", "ADMIN_SUPER"))
+	require.NoError(t, svc.KillAllUserSessions(ctx, string(entity.UserRoleAdmin), "U001", "ADMIN_SUPER"))
 
-	sessionsAfter, err := svc.ListSessions(ctx, "ROLE_ADMIN", "ACTIVE")
+	sessionsAfter, err := svc.ListSessions(ctx, string(entity.UserRoleAdmin), "ACTIVE")
 	require.NoError(t, err)
 	assert.Len(t, sessionsAfter, 0)
 }

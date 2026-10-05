@@ -1,61 +1,76 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { TemplateForm, TemplateData } from '@/components/backoffice/TemplateForm';
+import {
+  listTemplates,
+  saveTemplate,
+  errText,
+  type MessageTemplate,
+} from '@/lib/adminApi';
 
-interface TemplateItem extends TemplateData {
-  id: string;
-  status: 'ACTIVE' | 'INACTIVE';
-  makerId: string;
+/** DTO snake_case → shape camelCase của `TemplateForm`. */
+function toFormData(t: MessageTemplate): TemplateData {
+  return {
+    templateCode: t.template_code,
+    templateName: t.template_name ?? '',
+    channel: t.channel,
+    subject: t.subject ?? '',
+    content: t.content ?? '',
+  };
 }
 
-const INITIAL_TEMPLATES: TemplateItem[] = [
-  {
-    id: 'tmpl-01',
-    templateCode: 'MARGIN_CALL_SMS',
-    templateName: 'Cảnh Báo Margin Call SMS',
-    channel: 'SMS',
-    subject: '',
-    content: 'SACT: TK {{sub_account}} bi Margin Call. Ti le AF: {{af_ratio}}%. Vui long nop ky quy bo sung!',
-    status: 'ACTIVE',
-    makerId: 'ADMIN01',
-  },
-  {
-    id: 'tmpl-02',
-    templateCode: 'EOD_SUMMARY_EMAIL',
-    templateName: 'Báo Cáo EOD Hàng Ngày Email',
-    channel: 'EMAIL',
-    subject: 'SACT - Sao kê giao dịch & dư tiền EOD {{customer_name}}',
-    content: 'Kính gửi {{customer_name}}, SACT xin thông báo dư tiền EOD của TK {{sub_account}} là {{amount}} VND.',
-    status: 'ACTIVE',
-    makerId: 'ADMIN01',
-  },
-];
-
 export default function TemplatesPage() {
-  const [templates, setTemplates] = useState<TemplateItem[]>(INITIAL_TEMPLATES);
+  const [templates, setTemplates] = useState<MessageTemplate[]>([]);
   const [isFormOpen, setIsFormOpen] = useState(false);
-  const [previewTemplate, setPreviewTemplate] = useState<TemplateItem | null>(null);
-  const [testTarget, setTestTarget] = useState('');
+  const [editing, setEditing] = useState<MessageTemplate | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
 
-  const handleSaveTemplate = (data: TemplateData) => {
-    const newTmpl: TemplateItem = {
-      ...data,
-      id: `tmpl-0${templates.length + 1}`,
-      status: 'ACTIVE',
-      makerId: 'ADMIN01',
-    };
-    setTemplates([newTmpl, ...templates.filter((t) => t.templateCode !== data.templateCode)]);
-    setIsFormOpen(false);
-    alert('Đã lưu mẫu thông báo thành công!');
-  };
-
-  const handleTestSend = (tmpl: TemplateItem) => {
-    if (!testTarget) {
-      alert('Vui lòng nhập Số điện thoại hoặc Email người nhận thử nghiệm!');
-      return;
+  // 09-25 Task 4: đọc từ API thật (`message_templates`).
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      setTemplates(await listTemplates(undefined));
+      setMessage(null);
+    } catch (err) {
+      setMessage({ text: errText(err), type: 'error' });
+    } finally {
+      setLoading(false);
     }
-    alert(`🚀 Đã gửi thử nghiệm ${tmpl.channel} [${tmpl.templateCode}] đến: ${testTarget} thành công!`);
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const handleSave = async (data: TemplateData) => {
+    setBusy(true);
+    try {
+      // Server upsert theo `template_code`, nên sửa và tạo dùng chung một lệnh.
+      await saveTemplate(
+        {
+          template_code: data.templateCode,
+          template_name: data.templateName,
+          channel: data.channel,
+          subject: data.subject,
+          content: data.content,
+        },
+        undefined,
+      );
+      setIsFormOpen(false);
+      setEditing(null);
+      setMessage({
+        text: `Đã lưu template ${data.templateCode}.`,
+        type: 'success',
+      });
+      await load();
+    } catch (err) {
+      setMessage({ text: errText(err), type: 'error' });
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
@@ -64,39 +79,71 @@ export default function TemplatesPage() {
         <div className="bo-crumb">
           <span>Quản trị hệ thống</span>
           <span>/</span>
-          <span className="bo-sub-sm">Mẫu SMS / Email</span>
+          <span className="bo-sub-sm">Quản Lý Mẫu Thông Báo</span>
         </div>
-        <h1 style={{ margin: 0, fontSize: 20, fontWeight: 700 }}>QUẢN LÝ MẪU THÔNG BÁO SMS / EMAIL (HDSD 2.7.3)</h1>
+        <h1 style={{ margin: 0, fontSize: 20, fontWeight: 700 }}>
+          QUẢN LÝ MẪU THÔNG BÁO (HDSD 2.7.4)
+        </h1>
         <p style={{ margin: '4px 0 0', fontSize: 13, color: 'var(--text-secondary, #848e9c)' }}>
-          Cấu hình mẫu tin SMS/Email tự động, kiểm tra xem trước (Preview) và gửi thử nghiệm đến số điện thoại/email thực tế
+          Khai báo nội dung mẫu tin nhắn SMS / email dùng cho cảnh báo hệ thống
         </p>
       </div>
 
-      <div style={{
-        background: 'var(--surface-card-dark, #1e2329)',
-        border: '1px solid var(--hairline-on-dark, #2b3139)',
-        borderRadius: 'var(--radius-md, 8px)',
-        padding: 20,
-      }}>
+      {message && (
+        <div
+          role="alert"
+          style={{
+            marginBottom: 12, padding: '8px 12px', borderRadius: 4, fontSize: 13,
+            background: message.type === 'error' ? 'rgba(246,70,93,0.12)' : 'rgba(14,203,129,0.12)',
+            color: message.type === 'error' ? '#f6465d' : '#0ecb81',
+          }}
+        >
+          {message.text}
+        </div>
+      )}
+
+      <div
+        style={{
+          background: 'var(--surface-card-dark, #1e2329)',
+          border: '1px solid var(--hairline-on-dark, #2b3139)',
+          borderRadius: 'var(--radius-md, 8px)',
+          padding: 20,
+        }}
+      >
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-          <div style={{ fontSize: 14, fontWeight: 600 }}>DANH SÁCH MẪU THÔNG BÁO TỰ ĐỘNG</div>
-          <button
-            onClick={() => setIsFormOpen(true)}
-            style={{
-              padding: '8px 16px', fontSize: 13, fontWeight: 600, borderRadius: 4, border: 'none',
-              background: 'var(--primary, #fcd535)', color: '#000000', cursor: 'pointer',
-            }}
-          >+ Tạo Mẫu Template Mới</button>
+          <div style={{ fontSize: 14, fontWeight: 600 }}>DANH SÁCH MẪU THÔNG BÁO</div>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button
+              onClick={() => void load()}
+              disabled={loading}
+              style={{
+                padding: '8px 12px', fontSize: 13, borderRadius: 4, cursor: 'pointer',
+                background: 'transparent', color: '#eaecef', border: '1px solid #2b3139',
+              }}
+            >
+              {loading ? 'Đang tải…' : 'Tải lại'}
+            </button>
+            <button
+              onClick={() => { setEditing(null); setIsFormOpen(true); }}
+              style={{
+                padding: '8px 16px', fontSize: 13, fontWeight: 600, borderRadius: 4, border: 'none',
+                background: 'var(--primary, #fcd535)', color: '#000000', cursor: 'pointer',
+              }}
+            >
+              + Tạo Mẫu Mới
+            </button>
+          </div>
         </div>
 
-        {isFormOpen && (
+        {isFormOpen ? (
           <div style={{ background: 'var(--canvas-dark, #0b0e11)', padding: 20, borderRadius: 6, marginBottom: 20 }}>
             <TemplateForm
-              onSubmit={handleSaveTemplate}
-              onCancel={() => setIsFormOpen(false)}
+              initialData={editing ? toFormData(editing) : undefined}
+              onSubmit={(d) => void handleSave(d)}
+              onCancel={() => { setIsFormOpen(false); setEditing(null); }}
             />
           </div>
-        )}
+        ) : null}
 
         <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13, textAlign: 'left' }}>
           <thead>
@@ -105,111 +152,89 @@ export default function TemplatesPage() {
               <th style={{ padding: 10 }}>TÊN TEMPLATE</th>
               <th style={{ padding: 10 }}>KÊNH</th>
               <th style={{ padding: 10 }}>TIÊU ĐỀ / NỘI DUNG MẪU</th>
+              <th style={{ padding: 10 }}>BIẾN</th>
               <th style={{ padding: 10 }}>TRẠNG THÁI</th>
               <th style={{ padding: 10, textAlign: 'center' }}>THAO TÁC</th>
             </tr>
           </thead>
           <tbody>
-            {templates.map((t) => (
-              <tr key={t.id} style={{ borderBottom: '1px solid var(--hairline-on-dark, #2b3139)' }}>
-                <td style={{ padding: 10, fontWeight: 700, fontFamily: 'monospace', color: 'var(--primary, #fcd535)' }}>{t.templateCode}</td>
-                <td style={{ padding: 10, fontWeight: 600 }}>{t.templateName}</td>
-                <td style={{ padding: 10 }}>
-                  <span style={{
-                    padding: '2px 8px', borderRadius: 4, fontSize: 11, fontWeight: 700,
-                    background: t.channel === 'SMS' ? 'rgba(252,213,53,0.15)' : 'rgba(14,203,129,0.15)',
-                    color: t.channel === 'SMS' ? 'var(--primary, #fcd535)' : '#0ecb81',
-                  }}>{t.channel === 'SMS' ? '📱 SMS' : '📧 EMAIL'}</span>
-                </td>
-                <td style={{ padding: 10, fontSize: 12, maxWidth: 350 }}>
-                  {t.subject && <div style={{ fontWeight: 600, color: '#ffffff' }}>Subject: {t.subject}</div>}
-                  <div style={{ color: 'var(--text-secondary, #848e9c)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                    {t.content}
-                  </div>
-                </td>
-                <td style={{ padding: 10 }}>
-                  <span style={{ color: '#0ecb81', fontWeight: 600, fontSize: 11 }}>{t.status}</span>
-                </td>
-                <td style={{ padding: 10, textAlign: 'center' }}>
-                  <button
-                    onClick={() => setPreviewTemplate(t)}
-                    style={{
-                      padding: '4px 10px', fontSize: 11, borderRadius: 4, border: '1px solid var(--hairline-on-dark, #2b3139)',
-                      background: 'transparent', color: 'var(--text-primary, #eaecef)', cursor: 'pointer',
-                    }}
-                  >👁️ Preview / Test Send</button>
+            {loading && (
+              <tr>
+                <td colSpan={7} style={{ padding: 24, textAlign: 'center', color: '#848e9c' }}>
+                  Đang tải dữ liệu từ máy chủ…
                 </td>
               </tr>
-            ))}
+            )}
+            {!loading && templates.length === 0 && (
+              <tr>
+                <td colSpan={7} style={{ padding: 24, textAlign: 'center', color: '#848e9c' }}>
+                  Chưa có mẫu thông báo nào.
+                </td>
+              </tr>
+            )}
+            {!loading &&
+              templates.map((t) => (
+                <tr key={t.template_code} style={{ borderBottom: '1px solid var(--hairline-on-dark, #2b3139)' }}>
+                  <td style={{ padding: 10, fontFamily: 'monospace', fontWeight: 700, color: 'var(--primary, #fcd535)' }}>
+                    {t.template_code}
+                  </td>
+                  <td style={{ padding: 10, fontWeight: 600 }}>{t.template_name || '—'}</td>
+                  <td style={{ padding: 10 }}>
+                    <span
+                      style={{
+                        padding: '3px 8px', borderRadius: 4, fontSize: 11, fontWeight: 700,
+                        background: t.channel === 'SMS' ? 'rgba(252,213,53,0.15)' : 'rgba(102,153,204,0.15)',
+                        color: t.channel === 'SMS' ? '#fcd535' : '#6699cc',
+                      }}
+                    >
+                      {t.channel}
+                    </span>
+                  </td>
+                  <td style={{ padding: 10, fontSize: 12, maxWidth: 340 }}>
+                    {t.subject ? (
+                      <div style={{ fontWeight: 600, color: '#eaecef' }}>{t.subject}</div>
+                    ) : null}
+                    <div style={{ color: '#848e9c', wordBreak: 'break-word' }}>{t.content}</div>
+                  </td>
+                  <td style={{ padding: 10, fontSize: 11, color: '#848e9c' }}>
+                    {(t.variables ?? []).length === 0 ? (
+                      '—'
+                    ) : (
+                      (t.variables ?? []).map((v) => (
+                        <div key={v.name}>
+                          <code style={{ color: '#fcd535' }}>{`{{${v.name}}}`}</code>
+                        </div>
+                      ))
+                    )}
+                  </td>
+                  <td style={{ padding: 10 }}>
+                    <span
+                      style={{
+                        padding: '3px 8px', borderRadius: 4, fontSize: 11, fontWeight: 700,
+                        background: t.status === 'ACTIVE' ? 'rgba(14,203,129,0.15)' : 'rgba(132,142,156,0.15)',
+                        color: t.status === 'ACTIVE' ? '#0ecb81' : '#848e9c',
+                      }}
+                    >
+                      {t.status || 'ACTIVE'}
+                    </span>
+                  </td>
+                  <td style={{ padding: 10, textAlign: 'center' }}>
+                    <button
+                      onClick={() => { setEditing(t); setIsFormOpen(true); }}
+                      disabled={busy}
+                      style={{
+                        padding: '4px 8px', fontSize: 11, borderRadius: 4, cursor: 'pointer', border: 'none',
+                        background: 'rgba(252,213,53,0.15)', color: '#fcd535', fontWeight: 600,
+                      }}
+                    >
+                      Sửa
+                    </button>
+                  </td>
+                </tr>
+              ))}
           </tbody>
         </table>
       </div>
-
-      {/* Preview & Test Send Modal */}
-      {previewTemplate && (
-        <div style={{
-          position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
-          background: 'rgba(0,0,0,0.7)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000,
-        }}>
-          <div style={{
-            background: 'var(--surface-card-dark, #1e2329)', border: '1px solid var(--hairline-on-dark, #2b3139)',
-            borderRadius: 8, padding: 24, width: 520,
-          }}>
-            <h3 style={{ margin: '0 0 12px', fontSize: 16 }}>
-              XEM TRƯỚC TEMPLATE [{previewTemplate.templateCode}]
-            </h3>
-
-            <div style={{ background: 'var(--canvas-dark, #0b0e11)', padding: 14, borderRadius: 6, fontSize: 13, marginBottom: 16 }}>
-              {previewTemplate.subject && (
-                <div style={{ fontWeight: 600, color: 'var(--primary, #fcd535)', marginBottom: 6 }}>
-                  Subj: {previewTemplate.subject.replace('{{customer_name}}', 'Nguyễn Văn A')}
-                </div>
-              )}
-              <div style={{ lineHeight: 1.5, color: '#ffffff' }}>
-                {previewTemplate.content
-                  .replace('{{sub_account}}', '00010001-01')
-                  .replace('{{af_ratio}}', '74.2')
-                  .replace('{{customer_name}}', 'Nguyễn Văn A')
-                  .replace('{{amount}}', '1,500,000,000')}
-              </div>
-            </div>
-
-            <div style={{ marginBottom: 16 }}>
-              <label style={{ fontSize: 12, color: 'var(--text-secondary, #848e9c)' }}>
-                {previewTemplate.channel === 'SMS' ? 'Số điện thoại nhận thử nghiệm' : 'Email nhận thử nghiệm'}
-              </label>
-              <input
-                type="text"
-                placeholder={previewTemplate.channel === 'SMS' ? '0901234567' : 'test@fcom.com.vn'}
-                value={testTarget}
-                onChange={(e) => setTestTarget(e.target.value)}
-                style={{
-                  width: '100%', padding: '8px 12px', marginTop: 4, borderRadius: 4,
-                  border: '1px solid var(--hairline-on-dark, #2b3139)', background: 'var(--canvas-dark, #0b0e11)',
-                  color: '#ffffff', fontSize: 13, boxSizing: 'border-box',
-                }}
-              />
-            </div>
-
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
-              <button
-                onClick={() => setPreviewTemplate(null)}
-                style={{
-                  padding: '8px 16px', borderRadius: 4, border: '1px solid var(--hairline-on-dark, #2b3139)',
-                  background: 'transparent', color: 'var(--text-secondary, #848e9c)', cursor: 'pointer', fontSize: 12,
-                }}
-              >Đóng</button>
-              <button
-                onClick={() => handleTestSend(previewTemplate)}
-                style={{
-                  padding: '8px 16px', borderRadius: 4, border: 'none',
-                  background: 'var(--primary, #fcd535)', color: '#000000', cursor: 'pointer', fontSize: 12, fontWeight: 600,
-                }}
-              >🚀 Gửi Thử Nghiệm Realtime</button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

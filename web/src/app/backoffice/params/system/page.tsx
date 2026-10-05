@@ -1,180 +1,224 @@
 'use client';
 
-import React, { useState } from 'react';
-import { useBackoffice } from '../../context';
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  listSystemParams,
+  saveSystemParam,
+  errText,
+  toMoney4,
+  fmtMoney,
+  TABULAR,
+  type SystemParameter,
+} from '@/lib/paramsApi';
 
-interface SystemParam {
-  param_key: string;
-  param_value: string;
-  description: string;
-  data_type: string;
-  category: string;
-  version_id: number;
-}
-
-const INITIAL_PARAMS: SystemParam[] = [
-  { param_key: 'HOSTATUS', param_value: 'OPEN', description: 'Trạng thái phiên giao dịch hệ thống', data_type: 'ENUM', category: 'SYSTEM', version_id: 1 },
-  { param_key: 'MAX_ORDER_QTY', param_value: '500', description: 'Khối lượng tối đa cho 1 lệnh giao dịch', data_type: 'NUMBER', category: 'SYSTEM', version_id: 1 },
-  { param_key: 'TAX_RATE_PCT', param_value: '0.1', description: 'Tỷ lệ thuế thu nhập giao dịch phái sinh (%)', data_type: 'PERCENT', category: 'TAX', version_id: 1 },
-  { param_key: 'IM_MIN_VND', param_value: '10000000', description: 'Số dư tối thiểu mở tài khoản giao dịch (VND)', data_type: 'NUMBER', category: 'ACCOUNT_DEFAULT', version_id: 1 },
-];
-
+/**
+ * 09-25 Task 4 — màn Tham số hệ thống đọc `system_parameters` trên PostgreSQL.
+ *
+ * Ghi tham số dùng optimistic lock: luôn gửi `version_id` của bản ghi **vừa đọc
+ ***. Server trả 400 nếu thiếu, 409 nếu lệch ⇒ nếu có người khác sửa giữa lúc,
+ * màn báo xung đột thay vì âm thầm ghi đè.
+ */
 export default function SystemParamsPage() {
-  const { currentRole, currentUserId } = useBackoffice();
-  const [params, setParams] = useState<SystemParam[]>(INITIAL_PARAMS);
-  const [selectedParam, setSelectedParam] = useState<SystemParam | null>(null);
-  const [newValue, setNewValue] = useState('');
-  const [message, setMessage] = useState('');
-  const [pendingTx, setPendingTx] = useState<{ id: string; key: string; oldValue: string; newValue: string; makerId: string } | null>(null);
+  const [rows, setRows] = useState<SystemParameter[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [savingKey, setSavingKey] = useState<string | null>(null);
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [message, setMessage] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
 
-  const handleOpenEdit = (p: SystemParam) => {
-    setSelectedParam(p);
-    setNewValue(p.param_value);
-    setMessage('');
-  };
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const list = await listSystemParams(undefined);
+      setRows(list);
+      // Mỗi lần tải lại, nạp giá trị hiện tại vào ô sửa.
+      const next: Record<string, string> = {};
+      for (const p of list) next[p.param_key] = p.param_value;
+      setDrafts(next);
+      setMessage(null);
+    } catch (err) {
+      setMessage({ text: errText(err), type: 'error' });
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
-  const handleSubmitEdit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedParam) return;
+  useEffect(() => {
+    void load();
+  }, [load]);
 
-    // Maker creates GD 9998 approval request
-    setPendingTx({
-      id: `GD-9998-${Date.now().toString().slice(-4)}`,
-      key: selectedParam.param_key,
-      oldValue: selectedParam.param_value,
-      newValue: newValue,
-      makerId: currentUserId,
-    });
-    setMessage(`[GD 9998] Đã tạo yêu cầu chỉnh sửa tham số ${selectedParam.param_key}. Đang chờ Checker phê duyệt!`);
-    setSelectedParam(null);
-  };
-
-  const handleApproveTx = () => {
-    if (!pendingTx) return;
-
-    // SoD Enforcement Check
-    if (pendingTx.makerId === currentUserId) {
-      setMessage(`❌ [SOD BREACH SEV-1]: Kiểm soát viên (${currentUserId}) không được trùng với Người tạo yêu cầu Maker (${pendingTx.makerId})!`);
+  const handleSave = async (p: SystemParameter) => {
+    const raw = (drafts[p.param_key] ?? '').trim();
+    if (raw === '') {
+      setMessage({ text: `${p.param_key}: giá trị không được để trống.`, type: 'error' });
       return;
     }
-
-    setParams(prev => prev.map(p => p.param_key === pendingTx.key ? { ...p, param_value: pendingTx.newValue, version_id: p.version_id + 1 } : p));
-    setMessage(`✅ [GD 9998 APPROVED]: Đã duyệt thành công thay đổi tham số ${pendingTx.key} = ${pendingTx.newValue}`);
-    setPendingTx(null);
+    setSavingKey(p.param_key);
+    try {
+      await saveSystemParam(p.param_key, {
+        param_value: raw,
+        version_id: p.version_id,
+      });
+      setMessage({ text: `Đã cập nhật ${p.param_key}.`, type: 'success' });
+      await load();
+    } catch (err) {
+      setMessage({ text: errText(err), type: 'error' });
+    } finally {
+      setSavingKey(null);
+    }
   };
 
+  const numeric = (t: string) => t === 'NUMBER' || t === 'PERCENT';
+
   return (
-    <div style={{ padding: 24, background: '#0b0e11', color: '#eaecef', minHeight: '100vh', fontFamily: "'Inter', sans-serif" }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
-        <div>
-          <div className="bo-crumb">
-            <span>Tham số hệ thống</span>
-            <span>/</span>
-            <span className="bo-sub-sm">Tham Số Hệ Thống</span>
-          </div>
-          <h1 style={{ fontSize: 20, fontWeight: 700, color: 'var(--text-on-dark, #ffffff)', margin: 0 }}>⚙️ HDSD 2.2.5 - Tham Số Hệ Thống</h1>
-          <p style={{ fontSize: 13, color: '#848e9c', margin: '4px 0 0' }}>Khai báo và quản lý tham số vận hành toàn hệ thống SACT Backoffice</p>
+    <div>
+      <div style={{ marginBottom: 20 }}>
+        <div className="bo-crumb">
+          <span>Tham số hệ thống</span>
+          <span>/</span>
+          <span className="bo-sub-sm">Tham Số Hệ Thống</span>
         </div>
-        <div style={{ background: '#1e2329', padding: '6px 14px', borderRadius: 4, border: '1px solid #2b3139', fontSize: 12 }}>
-          Quyền hiện tại: <span style={{ color: '#fcd535', fontWeight: 600 }}>{currentRole}</span> ({currentUserId})
-        </div>
+        <h1 style={{ margin: 0, fontSize: 20, fontWeight: 700 }}>
+          THAM SỐ HỆ THỐNG (HDSD 2.2.5)
+        </h1>
+        <p style={{ margin: '4px 0 0', fontSize: 13, color: 'var(--text-secondary, #848e9c)' }}>
+          Khai báo tham số chung dùng cho toàn hệ thống (thuế, kỳ hạn, mặc định…){' '}
+          <b style={{ color: '#fcd535' }}>Ghi có khóa lạc quan</b> — mỗi lần lưu gửi kèm
+          version của bản ghi vừa đọc.
+        </p>
       </div>
 
       {message && (
-        <div style={{
-          padding: 12, borderRadius: 6, marginBottom: 16, fontSize: 13, fontWeight: 500,
-          background: message.includes('❌') ? 'rgba(246,70,93,0.15)' : 'rgba(14,203,129,0.15)',
-          color: message.includes('❌') ? '#f6465d' : '#0ecb81',
-          border: `1px solid ${message.includes('❌') ? '#f6465d' : '#0ecb81'}`,
-        }}>
-          {message}
+        <div
+          role="alert"
+          style={{
+            marginBottom: 12, padding: '8px 12px', borderRadius: 4, fontSize: 13,
+            background: message.type === 'error' ? 'rgba(246,70,93,0.12)' : 'rgba(14,203,129,0.12)',
+            color: message.type === 'error' ? '#f6465d' : '#0ecb81',
+          }}
+        >
+          {message.text}
         </div>
       )}
 
-      {/* Pending Approval Transaction Widget */}
-      {pendingTx && (
-        <div style={{ background: '#1e2329', border: '1px dashed #fcd535', borderRadius: 8, padding: 16, marginBottom: 20 }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <div>
-              <span style={{ background: '#fcd535', color: '#0b0e11', padding: '2px 8px', borderRadius: 4, fontWeight: 700, fontSize: 11 }}>GD 9998 PENDING</span>
-              <h3 style={{ margin: '8px 0 4px', fontSize: 14 }}>Chờ duyệt thay đổi: <code>{pendingTx.key}</code></h3>
-              <p style={{ margin: 0, fontSize: 12, color: '#848e9c' }}>
-                Giá trị cũ: <b style={{ color: '#f6465d' }}>{pendingTx.oldValue}</b> ➔ Giá trị mới: <b style={{ color: '#0ecb81' }}>{pendingTx.newValue}</b> | Người tạo (Maker): <code>{pendingTx.makerId}</code>
-              </p>
-            </div>
-            <div style={{ display: 'flex', gap: 10 }}>
-              <button onClick={handleApproveTx} style={{
-                background: '#0ecb81', color: '#fff', border: 'none', padding: '8px 16px', borderRadius: 4, fontWeight: 600, cursor: 'pointer'
-              }}>Duyệt (Checker Approve)</button>
-              <button onClick={() => { setPendingTx(null); setMessage('Đã hủy giao dịch pending'); }} style={{
-                background: '#2b3139', color: '#848e9c', border: 'none', padding: '8px 16px', borderRadius: 4, cursor: 'pointer'
-              }}>Từ chối</button>
-            </div>
-          </div>
+      <div
+        style={{
+          background: 'var(--surface-card-dark, #1e2329)',
+          border: '1px solid var(--hairline-on-dark, #2b3139)',
+          borderRadius: 'var(--radius-md, 8px)',
+          padding: 20,
+        }}
+      >
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
+          <div style={{ fontSize: 14, fontWeight: 600 }}>DANH SÁCH THAM SỐ</div>
+          <button
+            onClick={() => void load()}
+            disabled={loading}
+            style={{
+              padding: '8px 12px', fontSize: 13, borderRadius: 4, cursor: 'pointer',
+              background: 'transparent', color: '#eaecef', border: '1px solid #2b3139',
+            }}
+          >
+            {loading ? 'Đang tải…' : 'Tải lại'}
+          </button>
         </div>
-      )}
 
-      {/* Parameters Table */}
-      <div style={{ background: '#1e2329', borderRadius: 8, border: '1px solid #2b3139', overflow: 'hidden' }}>
-        <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: 13 }}>
+        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13, textAlign: 'left' }}>
           <thead>
-            <tr style={{ background: '#181a20', borderBottom: '1px solid #2b3139', color: '#848e9c' }}>
-              <th style={{ padding: 12 }}>Mã Tham Số</th>
-              <th style={{ padding: 12 }}>Giá Trị Hiện Tại</th>
-              <th style={{ padding: 12 }}>Mô Tả</th>
-              <th style={{ padding: 12 }}>Kiểu Dữ Liệu</th>
-              <th style={{ padding: 12 }}>Phân Loại</th>
-              <th style={{ padding: 12 }}>Version ID</th>
-              <th style={{ padding: 12, textAlign: 'right' }}>Thao Tác</th>
+            <tr style={{ borderBottom: '1px solid #2b3139', color: '#848e9c', fontSize: 11 }}>
+              <th style={{ padding: 12 }}>MÃ THAM SỐ</th>
+              <th style={{ padding: 12 }}>MÔ TẢ</th>
+              <th style={{ padding: 12 }}>KIỂU DỮ LIỆU</th>
+              <th style={{ padding: 12 }}>PHÂN LOẠI</th>
+              <th style={{ padding: 12 }}>GIÁ TRỊ HIỆN TẠI</th>
+              <th style={{ padding: 12, textAlign: 'right' }}>VERSION</th>
+              <th style={{ padding: 12, textAlign: 'right' }}>THAO TÁC</th>
             </tr>
           </thead>
           <tbody>
-            {params.map((p) => (
-              <tr key={p.param_key} style={{ borderBottom: '1px solid #2b3139' }}>
-                <td style={{ padding: 12, fontWeight: 600, color: '#fcd535' }}>{p.param_key}</td>
-                <td style={{ padding: 12, fontFamily: 'monospace', fontVariantNumeric: 'tabular-nums', color: '#0ecb81' }}>{p.param_value}</td>
-                <td style={{ padding: 12, color: '#eaecef' }}>{p.description}</td>
-                <td style={{ padding: 12, color: '#848e9c' }}>{p.data_type}</td>
-                <td style={{ padding: 12 }}><span style={{ background: '#2b3139', padding: '2px 8px', borderRadius: 4, fontSize: 11 }}>{p.category}</span></td>
-                <td style={{ padding: 12, fontVariantNumeric: 'tabular-nums' }}>v{p.version_id}</td>
-                <td style={{ padding: 12, textAlign: 'right' }}>
-                  <button onClick={() => handleOpenEdit(p)} style={{
-                    background: 'rgba(252,213,53,0.1)', color: '#fcd535', border: '1px solid #fcd535',
-                    padding: '4px 10px', borderRadius: 4, cursor: 'pointer', fontSize: 12, fontWeight: 500
-                  }}>Chỉnh Sửa (GD 9998)</button>
+            {loading && (
+              <tr>
+                <td colSpan={7} style={{ padding: 24, textAlign: 'center', color: '#848e9c' }}>
+                  Đang tải dữ liệu từ máy chủ…
                 </td>
               </tr>
-            ))}
+            )}
+            {!loading && rows.length === 0 && (
+              <tr>
+                <td colSpan={7} style={{ padding: 24, textAlign: 'center', color: '#848e9c' }}>
+                  Chưa có tham số nào trong hệ thống.
+                </td>
+              </tr>
+            )}
+            {!loading &&
+              rows.map((p) => {
+                const dirty = (drafts[p.param_key] ?? '') !== p.param_value;
+                return (
+                  <tr key={p.param_key} style={{ borderBottom: '1px solid #2b3139' }}>
+                    <td style={{ padding: 12, fontFamily: 'monospace', fontWeight: 700, color: '#fcd535' }}>
+                      {p.param_key}
+                    </td>
+                    <td style={{ padding: 12, fontSize: 12, color: '#848e9c' }}>
+                      {p.description || '—'}
+                    </td>
+                    <td style={{ padding: 12, fontSize: 12 }}>{p.data_type}</td>
+                    <td style={{ padding: 12, fontSize: 12 }}>{p.category}</td>
+                    <td style={{ padding: 12, ...TABULAR }}>
+                      <input
+                        value={drafts[p.param_key] ?? ''}
+                        onChange={(e) =>
+                          setDrafts((d) => ({ ...d, [p.param_key]: e.target.value }))
+                        }
+                        style={{
+                          width: 140, padding: '5px 8px', fontSize: 12,
+                          background: '#0b0e11', color: '#eaecef',
+                          border: `1px solid ${dirty ? '#fcd535' : '#2b3139'}`, borderRadius: 4,
+                          fontVariantNumeric: 'tabular-nums',
+                        }}
+                      />
+                      {numeric(p.data_type) && (drafts[p.param_key] ?? '') !== '' ? (
+                        <div style={{ fontSize: 10, color: '#5e6673', marginTop: 2 }}>
+                          ≈ {fmtMoney(normalizeForDisplay(drafts[p.param_key]))}
+                        </div>
+                      ) : null}
+                    </td>
+                    <td style={{ padding: 12, textAlign: 'right', fontSize: 12, color: '#848e9c', ...TABULAR }}>
+                      {p.version_id}
+                    </td>
+                    <td style={{ padding: 12, textAlign: 'right' }}>
+                      <button
+                        onClick={() => void handleSave(p)}
+                        disabled={!dirty || savingKey === p.param_key}
+                        title={dirty ? undefined : 'Chưa thay đổi'}
+                        style={{
+                          padding: '4px 10px', fontSize: 11, borderRadius: 4, border: 'none',
+                          fontWeight: 600, cursor: dirty ? 'pointer' : 'not-allowed',
+                          background: dirty ? '#fcd535' : '#2b3139',
+                          color: dirty ? '#000000' : '#5e6673',
+                        }}
+                      >
+                        {savingKey === p.param_key ? 'Đang lưu…' : 'Lưu'}
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })}
           </tbody>
         </table>
       </div>
-
-      {/* Edit Modal */}
-      {selectedParam && (
-        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.7)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 100 }}>
-          <form onSubmit={handleSubmitEdit} style={{ background: '#1e2329', padding: 24, borderRadius: 8, width: 440, border: '1px solid #2b3139' }}>
-            <h3 style={{ margin: '0 0 16px', color: '#fcd535' }}>Tạo Yêu Cầu GD 9998 - {selectedParam.param_key}</h3>
-            <div style={{ marginBottom: 12 }}>
-              <label style={{ display: 'block', fontSize: 12, color: '#848e9c', marginBottom: 4 }}>Mô tả</label>
-              <div style={{ fontSize: 13, color: '#eaecef' }}>{selectedParam.description}</div>
-            </div>
-            <div style={{ marginBottom: 16 }}>
-              <label style={{ display: 'block', fontSize: 12, color: '#848e9c', marginBottom: 4 }}>Giá trị mới</label>
-              <input
-                type="text"
-                value={newValue}
-                onChange={(e) => setNewValue(e.target.value)}
-                required
-                style={{ width: '100%', padding: '8px 12px', background: '#0b0e11', border: '1px solid #2b3139', color: '#eaecef', borderRadius: 4 }}
-              />
-            </div>
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
-              <button type="button" onClick={() => setSelectedParam(null)} style={{ background: '#2b3139', color: '#eaecef', border: 'none', padding: '8px 16px', borderRadius: 4, cursor: 'pointer' }}>Hủy</button>
-              <button type="submit" style={{ background: '#fcd535', color: '#0b0e11', border: 'none', padding: '8px 16px', borderRadius: 4, fontWeight: 600, cursor: 'pointer' }}>Gửi Trình Duyệt (GD 9998)</button>
-            </div>
-          </form>
-        </div>
-      )}
     </div>
   );
+}
+
+/**
+ * Chuẩn hoá chuỗi người dùng gõ thành 4 chữ số thập phan để hiển thị.
+ * `toMoney4` ném lỗi khi không phải số — ô nhập có thể là chuỗi bất kỳ, nên
+ * hàm này nuốt lỗi và hiển thị nguyên chuỗi thay vì làm sập cả màn hình.
+ * Việc chuẩn hoá thật sự diễn ra ở server khi ghi.
+ */
+function normalizeForDisplay(raw: string): string {
+  try {
+    return toMoney4(raw);
+  } catch {
+    return raw;
+  }
 }

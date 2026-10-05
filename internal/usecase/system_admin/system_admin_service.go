@@ -11,8 +11,8 @@ import (
 )
 
 var (
-	ErrUnauthorized       = errors.New("unauthorized: missing required admin role")
-	ErrMakerCheckerSame   = errors.New("maker and checker cannot be the same user")
+	ErrUnauthorized        = errors.New("unauthorized: missing required admin role")
+	ErrMakerCheckerSame    = errors.New("maker and checker cannot be the same user")
 	ErrBranchAlreadyExists = errors.New("branch code already exists")
 )
 
@@ -26,7 +26,7 @@ func NewSystemAdminService(repo port.SystemAdminRepository) *SystemAdminService 
 
 // Branch Management (Maker-Checker GD 9999/9998/9997)
 func (s *SystemAdminService) CreateBranch(ctx context.Context, reqUserRole string, branch *entity.Branch) error {
-	if reqUserRole != "ROLE_ADMIN" {
+	if reqUserRole != string(entity.UserRoleAdmin) {
 		return ErrUnauthorized
 	}
 
@@ -47,7 +47,7 @@ func (s *SystemAdminService) CreateBranch(ctx context.Context, reqUserRole strin
 }
 
 func (s *SystemAdminService) ApproveBranch(ctx context.Context, reqUserRole, branchID, checkerID string) error {
-	if reqUserRole != "ROLE_ADMIN" {
+	if reqUserRole != string(entity.UserRoleAdmin) {
 		return ErrUnauthorized
 	}
 
@@ -72,7 +72,7 @@ func (s *SystemAdminService) ApproveBranch(ctx context.Context, reqUserRole, bra
 }
 
 func (s *SystemAdminService) RejectBranch(ctx context.Context, reqUserRole, branchID, checkerID string) error {
-	if reqUserRole != "ROLE_ADMIN" {
+	if reqUserRole != string(entity.UserRoleAdmin) {
 		return ErrUnauthorized
 	}
 
@@ -101,7 +101,7 @@ func (s *SystemAdminService) ListBranches(ctx context.Context) ([]*entity.Branch
 
 // Trading Calendar Management
 func (s *SystemAdminService) SaveCalendarDate(ctx context.Context, reqUserRole string, cal *entity.TradingCalendar) error {
-	if reqUserRole != "ROLE_ADMIN" {
+	if reqUserRole != string(entity.UserRoleAdmin) {
 		return ErrUnauthorized
 	}
 
@@ -120,7 +120,7 @@ func (s *SystemAdminService) ListCalendarDates(ctx context.Context, startDate, e
 
 // Message Template Management
 func (s *SystemAdminService) SaveTemplate(ctx context.Context, reqUserRole string, tmpl *entity.MessageTemplate) error {
-	if reqUserRole != "ROLE_ADMIN" {
+	if reqUserRole != string(entity.UserRoleAdmin) {
 		return ErrUnauthorized
 	}
 
@@ -161,21 +161,21 @@ func (s *SystemAdminService) CreateSession(ctx context.Context, sess *entity.Sys
 }
 
 func (s *SystemAdminService) ListSessions(ctx context.Context, reqUserRole, status string) ([]*entity.SystemSession, error) {
-	if reqUserRole != "ROLE_ADMIN" {
+	if reqUserRole != string(entity.UserRoleAdmin) {
 		return nil, ErrUnauthorized
 	}
 	return s.repo.ListSessions(ctx, status)
 }
 
 func (s *SystemAdminService) KillSession(ctx context.Context, reqUserRole, sessionID, adminID string) error {
-	if reqUserRole != "ROLE_ADMIN" {
+	if reqUserRole != string(entity.UserRoleAdmin) {
 		return ErrUnauthorized
 	}
 	return s.repo.KillSession(ctx, sessionID, adminID)
 }
 
 func (s *SystemAdminService) KillAllUserSessions(ctx context.Context, reqUserRole, targetUserID, adminID string) error {
-	if reqUserRole != "ROLE_ADMIN" {
+	if reqUserRole != string(entity.UserRoleAdmin) {
 		return ErrUnauthorized
 	}
 	return s.repo.KillUserSessions(ctx, targetUserID, adminID)
