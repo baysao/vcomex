@@ -1,29 +1,20 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useBackoffice } from '../context';
+import { getStoredSession } from '@/lib/authApi';
+import {
+  listTransactions,
+  updateTransactionStatus,
+  fmtMoney,
+  TABULAR,
+  errText,
+  UsersApiError,
+  type CashTransaction,
+} from '@/lib/cashApi';
 
 type TransStatus = 'ALL' | 'PENDING' | 'APPROVED' | 'REJECTED';
-
-interface CashTxn {
-  id: number;
-  time: string;
-  subAccount: string;
-  transCode: string;
-  amount: number;
-  maker: string;
-  checker: string | null;
-  status: 'PENDING' | 'APPROVED' | 'REJECTED';
-}
-
-const MOCK_TXNS: CashTxn[] = [
-  { id: 10001, time: '2026-09-24 09:15:00', subAccount: '045C000123-1', transCode: 'DT01', amount: 100000000, maker: 'user-001', checker: null, status: 'PENDING' },
-  { id: 10002, time: '2026-09-24 09:20:00', subAccount: '045C000456-1', transCode: 'DT31', amount: 50000000, maker: 'user-003', checker: null, status: 'PENDING' },
-  { id: 10003, time: '2026-09-24 09:30:00', subAccount: '045C000789-1', transCode: 'DT60', amount: 200000000, maker: 'user-001', checker: null, status: 'PENDING' },
-  { id: 10004, time: '2026-09-24 08:00:00', subAccount: '045C000123-1', transCode: 'DT01', amount: 75000000, maker: 'user-003', checker: 'user-002', status: 'APPROVED' },
-  { id: 10005, time: '2026-09-24 08:10:00', subAccount: '045C000456-1', transCode: 'DT60', amount: 30000000, maker: 'user-001', checker: 'user-002', status: 'REJECTED' },
-];
 
 const TRANS_CODE_LABEL: Record<string, string> = {
   DT01: 'Nộp KQ MXV', DT02: 'Duyệt nộp MXV', DT31: 'Rút KQ MXV',
@@ -37,39 +28,74 @@ const FILTER_LABEL: Record<TransStatus, string> = {
   REJECTED: 'Đã từ chối',
 };
 
-const STATUS_PILL: Record<CashTxn['status'], { cls: string; label: string }> = {
+const STATUS_PILL: Record<string, { cls: string; label: string }> = {
   PENDING: { cls: 'bo-pill is-warn', label: 'Chờ duyệt' },
+  PENDING_APPROVAL: { cls: 'bo-pill is-warn', label: 'Chờ duyệt' },
   APPROVED: { cls: 'bo-pill is-ok', label: 'Đã duyệt' },
+  COMPLETED: { cls: 'bo-pill is-ok', label: 'Đã duyệt' },
   REJECTED: { cls: 'bo-pill is-err', label: 'Từ chối' },
 };
 
-function formatVND(n: number) {
-  return n.toLocaleString('vi-VN') + ' VND';
+function isPending(s: string): boolean {
+  return s === 'PENDING' || s === 'PENDING_APPROVAL';
 }
 
 export default function CashApprovalPage() {
   const { currentRole, currentUserId } = useBackoffice();
   const [filter, setFilter] = useState<TransStatus>('ALL');
-  const [txns, setTxns] = useState(MOCK_TXNS);
-  const [confirmModal, setConfirmModal] = useState<{ txn: CashTxn; action: 'approve' | 'reject' } | null>(null);
+  const [txns, setTxns] = useState<CashTransaction[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [acting, setActing] = useState(false);
+  const [confirmModal, setConfirmModal] = useState<{ txn: CashTransaction; action: 'approve' | 'reject' } | null>(null);
+  const [rejectReason, setRejectReason] = useState('');
 
-  const filtered = filter === 'ALL' ? txns : txns.filter((t) => t.status === filter);
-  const pendingCount = txns.filter((t) => t.status === 'PENDING').length;
+  const load = useCallback(async () => {
+    const session = getStoredSession();
+    setLoading(true);
+    try {
+      const res = await listTransactions({ limit: 100, offset: 0 }, session?.user.id);
+      setTxns(res.transactions);
+      setError(null);
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
-  const handleAction = (txn: CashTxn, action: 'approve' | 'reject') => {
-    setConfirmModal({ txn, action });
-  };
+  useEffect(() => {
+    void load();
+  }, [load]);
 
-  const confirmAction = () => {
+  const filtered = filter === 'ALL' ? txns : txns.filter((t) => {
+    if (filter === 'PENDING') return isPending(t.status);
+    if (filter === 'APPROVED') return t.status === 'APPROVED' || t.status === 'COMPLETED';
+    return t.status === 'REJECTED';
+  });
+  const pendingCount = txns.filter((t) => isPending(t.status)).length;
+
+  const confirmAction = async () => {
     if (!confirmModal) return;
-    setTxns((prev) =>
-      prev.map((t) =>
-        t.id === confirmModal.txn.id
-          ? { ...t, status: confirmModal.action === 'approve' ? 'APPROVED' as const : 'REJECTED' as const, checker: currentUserId }
-          : t
-      )
-    );
-    setConfirmModal(null);
+    setActing(true);
+    try {
+      const session = getStoredSession();
+      const updated = await updateTransactionStatus(
+        confirmModal.txn.trans_id,
+        confirmModal.action === 'approve'
+          ? { status: 'APPROVED', checker_id: currentUserId }
+          : { status: 'REJECTED', checker_id: currentUserId, reject_reason: rejectReason || undefined },
+        session?.user.id,
+      );
+      setTxns((prev) => prev.map((t) => (t.trans_id === updated.trans_id ? updated : t)));
+      setConfirmModal(null);
+      setRejectReason('');
+      setError(null);
+    } catch (e) {
+      setError(e instanceof UsersApiError && e.traceId ? `${e.message} (trace ${e.traceId})` : e instanceof Error ? e.message : 'Lỗi không xác định');
+    } finally {
+      setActing(false);
+    }
   };
 
   return (
@@ -90,10 +116,10 @@ export default function CashApprovalPage() {
         </div>
         <div className="bo-row">
           <span className="bo-pill is-warn">Chờ duyệt: {pendingCount}</span>
+          <button onClick={() => void load()} disabled={loading} className="bo-btn is-sm is-ghost">Tải lại</button>
         </div>
       </div>
 
-      {/* Filter Tabs */}
       <div className="bo-tabs">
         {(['ALL', 'PENDING', 'APPROVED', 'REJECTED'] as TransStatus[]).map((s) => (
           <button
@@ -106,7 +132,10 @@ export default function CashApprovalPage() {
         ))}
       </div>
 
-      {/* Table */}
+      {loading && <div className="bo-card bo-sub-sm">Đang tải giao dịch…</div>}
+      {error && <div className="bo-card bo-stack-xs"><div className="bo-pill is-err">Lỗi</div><div className="bo-sub-sm">{error}</div></div>}
+
+      {!loading && !error && (
       <div className="bo-table-wrap">
         <table className="bo-table">
           <thead>
@@ -118,39 +147,39 @@ export default function CashApprovalPage() {
           </thead>
           <tbody className="bo-tbody">
             {filtered.map((txn) => {
-              const isMaker = txn.maker === currentUserId;
-              const canAct = txn.status === 'PENDING' && !isMaker && (currentRole === 'ROLE_CHECKER' || currentRole === 'ROLE_ADMIN');
-              const sc = STATUS_PILL[txn.status];
+              const isMaker = txn.maker_id === currentUserId;
+              const canAct = isPending(txn.status) && !isMaker && (currentRole === 'ROLE_CHECKER' || currentRole === 'ROLE_ADMIN');
+              const sc = STATUS_PILL[txn.status] ?? STATUS_PILL.PENDING;
 
               return (
-                <tr key={txn.id} className="">
-                  <td className="primary nowrap">#{txn.id}</td>
-                  <td className="py-3 px-4 muted nowrap">{txn.time}</td>
-                  <td className="py-3 px-4 font-mono">{txn.subAccount}</td>
+                <tr key={txn.trans_id} className="">
+                  <td className="primary nowrap">#{txn.trans_id}</td>
+                  <td className="py-3 px-4 muted nowrap">{txn.created_at}</td>
+                  <td className="py-3 px-4 font-mono">{txn.sub_account_no}</td>
                   <td className="py-3 px-4">
-                    <span className="bo-pill is-info">{txn.transCode}</span>
-                    <span className="bo-micro"> {TRANS_CODE_LABEL[txn.transCode] || ''}</span>
+                    <span className="bo-pill is-info">{txn.trans_code}</span>
+                    <span className="bo-micro"> {TRANS_CODE_LABEL[txn.trans_code] || ''}</span>
                   </td>
-                  <td className="num primary">
-                    {formatVND(txn.amount)}
+                  <td className="num primary" style={TABULAR}>
+                    {fmtMoney(txn.amount)} VND
                   </td>
-                  <td className="py-3 px-4 muted">{txn.maker}</td>
-                  <td className="py-3 px-4 muted">{txn.checker || '-'}</td>
+                  <td className="py-3 px-4 muted">{txn.maker_id}</td>
+                  <td className="py-3 px-4 muted">{txn.checker_id || '-'}</td>
                   <td className="py-3 px-4 text-center">
                     <span className={sc.cls}>{sc.label}</span>
                   </td>
                   <td className="py-3 px-4">
-                    {txn.status === 'PENDING' && (
+                    {isPending(txn.status) && (
                       <div className="bo-row">
                         <button
-                          disabled={!canAct}
-                          onClick={() => canAct && handleAction(txn, 'approve')}
+                          disabled={!canAct || acting}
+                          onClick={() => canAct && setConfirmModal({ txn, action: 'approve' })}
                           title={isMaker ? 'SoD: Bạn là Maker tạo lệnh này, không được tự duyệt!' : ''}
                           className="bo-btn is-sm is-ok"
                         >Duyệt</button>
                         <button
-                          disabled={!canAct}
-                          onClick={() => canAct && handleAction(txn, 'reject')}
+                          disabled={!canAct || acting}
+                          onClick={() => canAct && setConfirmModal({ txn, action: 'reject' })}
                           className="bo-btn is-sm is-danger"
                         >Từ chối</button>
                       </div>
@@ -161,9 +190,10 @@ export default function CashApprovalPage() {
             })}
           </tbody>
         </table>
+        {filtered.length === 0 && <div className="bo-sub-sm bo-center-text">Không có giao dịch nào.</div>}
       </div>
+      )}
 
-      {/* Confirm Modal */}
       {confirmModal && (
         <div className="modal-overlay" onClick={() => setConfirmModal(null)}>
           <div className="modal-card" onClick={(e) => e.stopPropagation()}>
@@ -172,21 +202,28 @@ export default function CashApprovalPage() {
             </h3>
             <div className="bo-stack-2xs">
               <div className="bo-micro">
-                Mã GD: <strong className="bo-strong">#{confirmModal.txn.id}</strong>
+                Mã GD: <strong className="bo-strong">#{confirmModal.txn.trans_id}</strong>
               </div>
               <div className="bo-micro">
-                Số tiền: <strong className="bo-strong tabular-nums">
-                  {formatVND(confirmModal.txn.amount)}
+                Số tiền: <strong className="bo-strong" style={TABULAR}>
+                  {fmtMoney(confirmModal.txn.amount)} VND
                 </strong>
               </div>
               <div className="bo-micro">
-                Tiểu khoản: <strong className="bo-strong">{confirmModal.txn.subAccount}</strong>
+                Tiểu khoản: <strong className="bo-strong">{confirmModal.txn.sub_account_no}</strong>
               </div>
+              {confirmModal.action === 'reject' && (
+                <div>
+                  <label className="bo-label">Lý do từ chối:</label>
+                  <textarea rows={2} value={rejectReason} onChange={(e) => setRejectReason(e.target.value)} className="bo-field" />
+                </div>
+              )}
             </div>
             <div className="bo-row">
               <button onClick={() => setConfirmModal(null)} className="bo-btn is-sm is-ghost">Hủy</button>
               <button
-                onClick={confirmAction}
+                onClick={() => void confirmAction()}
+                disabled={acting}
                 className={confirmModal.action === 'approve' ? 'bo-btn is-sm is-ok' : 'bo-btn is-sm is-danger'}
               >
                 {confirmModal.action === 'approve' ? 'Duyệt' : 'Từ chối'}
