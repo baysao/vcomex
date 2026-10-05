@@ -33,6 +33,16 @@ type UserGroupRepository interface {
 	ListFunctionalGroups(ctx context.Context) ([]*entity.FunctionalGroup, error)
 }
 
+// UserAggregate là hợp đồng phần aggregate users-nhóm. Nó bao phủ toàn bộ vòng
+// dài gán/đọc mapping, không chỉ đúng các endpoint trang users gọi, để cả hai
+// chiều nhìn cùng một bảng. 09-21 bỏ CompositePermissionRepository nên interface
+// này chuyển từ kiểu tham số của composite sang chốt chặn tĩnh trong
+// permission_ports.go: adapter Postgres phải thỏa cả hai vế.
+type UserAggregate interface {
+	UserRepository
+	UserGroupRepository
+}
+
 // FunctionalGroupLifecycleRepository bao phủ vòng đời tạo/duyệt nhóm.
 // Option-a 09-17 để nhóm method này ở in-memory cho tới plan sau.
 type FunctionalGroupLifecycleRepository interface {

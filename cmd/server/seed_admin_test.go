@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"fcom-trading-platform/internal/domain/entity"
-	"fcom-trading-platform/internal/infrastructure/persistence"
 	"fcom-trading-platform/internal/infrastructure/postgres"
 	"fcom-trading-platform/internal/usecase/permission"
 	migrationfiles "fcom-trading-platform/migrations"
@@ -116,12 +115,8 @@ func TestSeedPermissionAdmin_Postgres(t *testing.T) {
 	}
 
 	pgRepo := postgres.NewPgPermissionRepository(pool)
-	// Dựng đúng wiring production: aggregate users-nhóm qua Postgres, phần còn
-	// lại qua in-memory.
-	svc := permission.NewPermissionService(
-		persistence.NewCompositePermissionRepository(pgRepo, persistence.NewInMemPermissionRepository()),
-		nil,
-	)
+	// 09-21: wiring production đã bỏ composite, service dùng thẳng Postgres.
+	svc := permission.NewPermissionService(pgRepo, nil)
 	admin := adminSeedConfig{Username: "seed_admin", Password: "Mat-khau-du-manh-01", FullName: "Seed Admin"}
 
 	seedPermissionAdmin(ctx, pgRepo, svc, admin)

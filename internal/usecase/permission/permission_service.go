@@ -245,6 +245,29 @@ func (s *PermissionService) GetCarebyGroup(ctx context.Context, id string) (*ent
 	return s.repo.GetCarebyGroupByID(ctx, id)
 }
 
+// UpdateCarebyGroup sửa tên/mô tả nhóm careby. 09-21 thêm để route PUT có
+// service thật đứng sau; repo đã có UpdateCarebyGroup từ trước nên đây chỉ là
+// passthrough, không thêm quy tắc nghiệp vụ mới.
+func (s *PermissionService) UpdateCarebyGroup(ctx context.Context, id, groupName, description string) (*entity.CarebyGroup, error) {
+	if strings.TrimSpace(id) == "" {
+		return nil, fmt.Errorf("invalid request: careby group id is required")
+	}
+	if strings.TrimSpace(groupName) == "" {
+		return nil, fmt.Errorf("invalid request: group_name is required")
+	}
+	group, err := s.repo.GetCarebyGroupByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	group.GroupName = strings.TrimSpace(groupName)
+	group.Description = description
+	group.UpdatedAt = time.Now().UTC()
+	if err := s.repo.UpdateCarebyGroup(ctx, group); err != nil {
+		return nil, err
+	}
+	return group, nil
+}
+
 func (s *PermissionService) DeleteCarebyGroup(ctx context.Context, id string) error {
 	return s.repo.DeleteCarebyGroup(ctx, id)
 }

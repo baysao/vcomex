@@ -48,6 +48,7 @@ func cleanPermissionAggregate(t *testing.T, pool *pgxpool.Pool) {
 		`DELETE FROM backoffice_users`,
 		`DELETE FROM functional_permissions`,
 		`DELETE FROM functional_groups`,
+		`DELETE FROM careby_groups`,
 	} {
 		if _, err := pool.Exec(ctx, statement); err != nil {
 			t.Fatalf("cleanup %q error: %v", statement, err)

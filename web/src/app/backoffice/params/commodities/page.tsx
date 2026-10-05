@@ -323,3 +323,14 @@ export default function CommoditiesPage() {
     </div>
   );
 }
+
+/*
+ * 09-25 Task 4 - COI Y GIU NGUYEN DU LIEU MO PHONG (DONOTWIRE)
+ *
+ * Aggregate cua man nay CHUA duoc noi PostgreSQL: adapter tra `errSchemaDrift`
+ * (HTTP 501 / `ERR_PARAMS_004`) vi `09_09` bi `CREATE TABLE IF NOT EXISTS` bo qua
+ * am tham cho bang da do `000001_core_and_accounts`. Xem `09-27-PLAN.md`.
+ *
+ * KHONG sua man nay thanh API that khi giu chung du lieu gia - UI se nhan du lieu sai
+ * am tham ma khong bao gio bi phat hien. Hay go `09-27` truoc.
+ */
