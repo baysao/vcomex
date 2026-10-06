@@ -8,6 +8,7 @@ import CashStatementTable from '@/components/account/CashStatementTable';
 import OrderHistoryTable from '@/components/account/OrderHistoryTable';
 import TradeHistoryTable from '@/components/account/TradeHistoryTable';
 import RealizedPnLTable from '@/components/account/RealizedPnLTable';
+import OnlineConfirmationModal from '@/components/utilities/OnlineConfirmationModal';
 import {
   AssetSummaryDetail,
   CashLedgerEntry,
@@ -15,7 +16,7 @@ import {
   ExecutionRecord,
   RealizedPnLEntry,
 } from '@/types/report';
-import { UserCheck, PieChart, FileText, ListFilter, Activity, TrendingUp } from 'lucide-react';
+import { UserCheck, PieChart, FileText, ListFilter, Activity, TrendingUp, CheckSquare } from 'lucide-react';
 
 const MOCK_ASSET_SUMMARY: AssetSummaryDetail = {
   subAccountNo: '045C000123-1',
@@ -131,7 +132,7 @@ const MOCK_REALIZED_PNL: RealizedPnLEntry[] = [
 export default function AccountManagementPage() {
   const { account, wsLatencyMs, wsConnected } = useTradingState();
   const [activeTab, setActiveTab] = useState<
-    'ASSET' | 'CASH_STATEMENT' | 'ORDERS' | 'TRADES' | 'REALIZED_PNL'
+    'ASSET' | 'CASH_STATEMENT' | 'ORDERS' | 'TRADES' | 'REALIZED_PNL' | 'CONFIRM'
   >('ASSET');
 
   const tabStyle = (active: boolean): React.CSSProperties => ({
@@ -202,6 +203,14 @@ export default function AccountManagementPage() {
             <TrendingUp style={{ width: 16, height: 16 }} />
             <span>5. Báo Cáo Lãi / Lỗ Thực Hiện</span>
           </button>
+
+          {/* 07-10-FIX F4 — Xác nhận lệnh mở được từ tab Tài khoản (guide §3.4.1
+              đặt dưới Tài khoản → Thanh toán, không chỉ ở /utilities).
+              Dùng chung `OnlineConfirmationModal`, không nhân bản logic. */}
+          <button type="button" onClick={() => setActiveTab('CONFIRM')} style={tabStyle(activeTab === 'CONFIRM')}>
+            <CheckSquare style={{ width: 16, height: 16 }} />
+            <span>6. Xác Nhận Lệnh</span>
+          </button>
         </div>
 
         {/* Tab Content Rendering */}
@@ -214,6 +223,15 @@ export default function AccountManagementPage() {
           {activeTab === 'TRADES' && <TradeHistoryTable executions={MOCK_EXECUTIONS} />}
           {activeTab === 'REALIZED_PNL' && (
             <RealizedPnLTable pnls={MOCK_REALIZED_PNL} />
+          )}
+          {activeTab === 'CONFIRM' && (
+            <OnlineConfirmationModal
+              unconfirmedOrders={[]}
+              onConfirmAll={() => {
+                // Chưa có backend xác nhận lệnh (07-16) — giữ chỗ, không giả vờ
+                // xác nhận được. Danh sách rỗng cho tới khi có API thật.
+              }}
+            />
           )}
         </div>
       </main>

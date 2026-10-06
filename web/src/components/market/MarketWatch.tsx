@@ -2,7 +2,16 @@
 
 import React, { useState } from 'react';
 import { Contract, CommodityGroup } from '@/types/trading';
-import { Search, Flame } from 'lucide-react';
+import { Search, Flame, Plus, Pencil, Trash2, X } from 'lucide-react';
+import {
+  Watchlist,
+  load as loadWatchlists,
+  addGroup,
+  renameGroup,
+  deleteGroup,
+  addSymbol,
+  removeSymbol,
+} from '@/lib/watchlist';
 
 interface MarketWatchProps {
   contracts: Contract[];
@@ -27,14 +36,47 @@ export const MarketWatch: React.FC<MarketWatchProps> = ({
 }) => {
   const [selectedGroup, setSelectedGroup] = useState<CommodityGroup>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
+  // 07-10-FIX F3 — danh mục của người dùng (guide §3.1 a/b/c), lưu localStorage.
+  // `null` = xem tất cả (hành vi cũ). `load()` đã bọc try/catch cho SSR.
+  const [watchlists, setWatchlists] = useState<Watchlist[]>(() => loadWatchlists());
+  const [selectedWatchlistId, setSelectedWatchlistId] = useState<string | null>(null);
+  const [showAddGroup, setShowAddGroup] = useState(false);
+  const [newGroupName, setNewGroupName] = useState('');
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameName, setRenameName] = useState('');
+
+  const activeWatchlist = watchlists.find((w) => w.id === selectedWatchlistId) ?? null;
 
   const filteredContracts = contracts.filter((c) => {
     const matchesGroup = selectedGroup === 'ALL' || c.group === selectedGroup;
     const matchesSearch =
       c.symbol.toLowerCase().includes(searchQuery.toLowerCase()) ||
       c.name.toLowerCase().includes(searchQuery.toLowerCase());
-    return matchesGroup && matchesSearch;
+    // Danh mục đang chọn thì chỉ hiện mã trong danh mục đó.
+    const matchesWatchlist = !activeWatchlist || activeWatchlist.symbols.includes(c.symbol);
+    return matchesGroup && matchesSearch && matchesWatchlist;
   });
+
+  // Sau khi xoá danh mục đang chọn: chuyển về xem tất cả, không để id trỏ rác.
+  const handleDeleteGroup = (id: string) => {
+    setWatchlists(deleteGroup(id));
+    if (selectedWatchlistId === id) setSelectedWatchlistId(null);
+    if (renamingId === id) setRenamingId(null);
+  };
+
+  // Enter trong ô tìm kiếm mà khớp đúng 1 mã và đang mở 1 danh mục ⇒ thêm mã đó.
+  const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key !== 'Enter' || !activeWatchlist) return;
+    const q = searchQuery.trim().toLowerCase();
+    if (q === '') return;
+    const hit = contracts.find(
+      (c) => c.symbol.toLowerCase() === q || c.name.toLowerCase() === q
+    );
+    if (hit) {
+      setWatchlists(addSymbol(activeWatchlist.id, hit.symbol));
+      setSearchQuery('');
+    }
+  };
 
   return (
     <div className="panel-card" style={{ height: '100%', borderRight: '1px solid var(--hairline-on-dark)' }}>
@@ -56,6 +98,12 @@ export const MarketWatch: React.FC<MarketWatchProps> = ({
             placeholder="Tìm mã / tên hàng hóa..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
+            onKeyDown={handleSearchKeyDown}
+            title={
+              activeWatchlist
+                ? 'Nhập đúng mã rồi Enter để thêm vào danh mục đang mở'
+                : undefined
+            }
             style={{
               width: '100%',
               height: '28px',
@@ -89,6 +137,133 @@ export const MarketWatch: React.FC<MarketWatchProps> = ({
               {g.label}
             </button>
           ))}
+        </div>
+
+        {/* 07-10-FIX F3 — Danh mục của người dùng (guide §3.1 a: thêm mới,
+            sửa tên, xoá danh mục). Chưa có danh mục nào thì chỉ hiện nút +. */}
+        <div style={{ display: 'flex', gap: '4px', overflowX: 'auto', marginTop: '6px', alignItems: 'center' }}>
+          <span style={{ fontSize: '10px', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
+            Danh mục:
+          </span>
+          {watchlists.map((w) => {
+            const active = w.id === selectedWatchlistId;
+            if (renamingId === w.id) {
+              return (
+                <input
+                  key={w.id}
+                  autoFocus
+                  value={renameName}
+                  onChange={(e) => setRenameName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      setWatchlists(renameGroup(w.id, renameName));
+                      setRenamingId(null);
+                    } else if (e.key === 'Escape') {
+                      setRenamingId(null);
+                    }
+                  }}
+                  onBlur={() => setRenamingId(null)}
+                  style={{
+                    width: '90px',
+                    fontSize: '11px',
+                    padding: '3px 6px',
+                    backgroundColor: 'var(--canvas-dark)',
+                    color: 'var(--text-on-dark)',
+                    border: '1px solid var(--primary)',
+                    borderRadius: 'var(--radius-xs)',
+                  }}
+                />
+              );
+            }
+            return (
+              <span
+                key={w.id}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '3px',
+                  padding: '3px 4px 3px 8px',
+                  fontSize: '11px',
+                  fontWeight: active ? 600 : 400,
+                  color: active ? 'var(--primary)' : 'var(--text-muted)',
+                  backgroundColor: active ? 'var(--surface-elevated-dark)' : 'transparent',
+                  borderRadius: 'var(--radius-xs)',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                <span
+                  onClick={() => setSelectedWatchlistId(active ? null : w.id)}
+                  title={active ? 'Bỏ chọn — xem tất cả' : `Chỉ hiện ${w.symbols.length} mã trong ${w.name}`}
+                  style={{ cursor: 'pointer' }}
+                >
+                  {w.name} ({w.symbols.length})
+                </span>
+                <span
+                  title="Sửa tên danh mục"
+                  onClick={() => {
+                    setRenamingId(w.id);
+                    setRenameName(w.name);
+                  }}
+                  style={{ cursor: 'pointer', display: 'inline-flex' }}
+                >
+                  <Pencil size={11} style={{ opacity: 0.7 }} />
+                </span>
+                <span
+                  title="Xoá danh mục"
+                  onClick={() => handleDeleteGroup(w.id)}
+                  style={{ cursor: 'pointer', display: 'inline-flex' }}
+                >
+                  <Trash2 size={11} style={{ opacity: 0.7 }} />
+                </span>
+              </span>
+            );
+          })}
+          {showAddGroup ? (
+            <input
+              autoFocus
+              value={newGroupName}
+              onChange={(e) => setNewGroupName(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  setWatchlists(addGroup(newGroupName));
+                  setNewGroupName('');
+                  setShowAddGroup(false);
+                } else if (e.key === 'Escape') {
+                  setShowAddGroup(false);
+                }
+              }}
+              onBlur={() => setShowAddGroup(false)}
+              placeholder="Tên danh mục mới…"
+              style={{
+                width: '110px',
+                fontSize: '11px',
+                padding: '3px 6px',
+                backgroundColor: 'var(--canvas-dark)',
+                color: 'var(--text-on-dark)',
+                border: '1px solid var(--primary)',
+                borderRadius: 'var(--radius-xs)',
+              }}
+            />
+          ) : (
+            <button
+              onClick={() => setShowAddGroup(true)}
+              title="Thêm danh mục mới (guide §3.1 a)"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '2px',
+                padding: '3px 6px',
+                fontSize: '11px',
+                color: 'var(--text-muted)',
+                background: 'transparent',
+                borderRadius: 'var(--radius-xs)',
+                whiteSpace: 'nowrap',
+                cursor: 'pointer',
+              }}
+            >
+              <Plus size={11} /> Mới
+            </button>
+          )}
         </div>
       </div>
 
@@ -150,6 +325,21 @@ export const MarketWatch: React.FC<MarketWatchProps> = ({
                   <div style={{ fontWeight: 600, color: 'var(--text-on-dark)', display: 'flex', alignItems: 'center', gap: '3px' }}>
                     {c.symbol}
                     {c.group === 'ENERGY' && <Flame size={10} color="var(--primary)" />}
+                    {/* 07-10-FIX F3 — gỡ mã khỏi danh mục (guide §3.1 c): chỉ hiện
+                        khi đang mở 1 danh mục. Luôn hiện mờ (không giấu theo hover)
+                        để bấm được trên mobile lẫn desktop. */}
+                    {activeWatchlist && (
+                      <span
+                        title={`Gỡ ${c.symbol} khỏi ${activeWatchlist.name}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setWatchlists(removeSymbol(activeWatchlist.id, c.symbol));
+                        }}
+                        style={{ cursor: 'pointer', display: 'inline-flex', flexShrink: 0 }}
+                      >
+                        <X size={12} style={{ opacity: 0.45, color: 'var(--text-muted)' }} />
+                      </span>
+                    )}
                   </div>
                   <div style={{ fontSize: '10px', color: 'var(--text-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                     {c.name}
@@ -199,7 +389,8 @@ export const MarketWatch: React.FC<MarketWatchProps> = ({
         )}
       </div>
 
-      {/* Footer Info */}
+      {/* Footer Info — đếm ĐỘNG theo dữ liệu thật (07-13 phát hiện "12 HĐ" in cứng
+        thành sai khi có dòng live thứ 13; 07-10-FIX F3 sửa luôn tại đây). */}
       <div
         style={{
           padding: '6px 8px',
@@ -211,7 +402,10 @@ export const MarketWatch: React.FC<MarketWatchProps> = ({
           backgroundColor: 'var(--surface-card-dark)',
         }}
       >
-        <span>12 HĐ MXV / CME / ICE</span>
+        <span>
+          {filteredContracts.length}/{contracts.length} HĐ
+          {activeWatchlist ? ` · ${activeWatchlist.name}` : ' MXV / CME / ICE'}
+        </span>
         <span>Tick: 300ms</span>
       </div>
     </div>

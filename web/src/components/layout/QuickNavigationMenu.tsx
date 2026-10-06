@@ -3,7 +3,7 @@
 import React from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { TrendingUp, BarChart2, DollarSign, UserCheck, Wrench, HelpCircle, Settings } from 'lucide-react';
+import { TrendingUp, BarChart2, LineChart, DollarSign, UserCheck, Wrench, HelpCircle, Settings, ShieldCheck } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 
 export default function QuickNavigationMenu() {
@@ -21,15 +21,21 @@ export default function QuickNavigationMenu() {
     return null;
   }
 
+// 07-10-FIX F4 — thêm 2 mục cho UAT-006 (/security) và UAT-011 (mục Đồ thị
+  // kỹ thuật riêng theo guide §3.9). `/trading/chart` là route chart THẬT —
+  // trước F4 chỉ có chart nằm trong workspace `/`, nên không có mục riêng nào
+  // mà không trùng "Giao Dịch".
   const navItems = [
-    { label: 'Giao Dịch', path: '/', icon: TrendingUp },
-    { label: 'Bảng Giá', path: '/trading/depth', icon: BarChart2 },
-    { label: 'Nộp/Rút Tiền', path: '/fund', icon: DollarSign },
-    { label: 'Tài Sản & Báo Cáo', path: '/account', icon: UserCheck },
-    { label: 'Tiện Ích', path: '/utilities', icon: Wrench },
-    { label: 'Hỗ Trợ 24/7', path: '/support', icon: HelpCircle },
-    { label: 'Cài Đặt', path: '/settings', icon: Settings },
-  ];
+      { label: 'Giao Dịch', path: '/', icon: TrendingUp },
+      { label: 'Bảng Giá', path: '/trading/depth', icon: BarChart2 },
+      { label: 'Đồ Thị Kỹ Thuật', path: '/trading/chart', icon: LineChart },
+      { label: 'Nộp/Rút Tiền', path: '/fund', icon: DollarSign },
+      { label: 'Tài Sản & Báo Cáo', path: '/account', icon: UserCheck },
+      { label: 'Tiện Ích', path: '/utilities', icon: Wrench },
+      { label: 'Hỗ Trợ 24/7', path: '/support', icon: HelpCircle },
+      { label: 'Cài Đặt', path: '/settings', icon: Settings },
+      { label: 'Bảo Mật', path: '/security', icon: ShieldCheck },
+    ];
 
   return (
     <div style={{
