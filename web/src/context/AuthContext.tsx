@@ -2,13 +2,14 @@
 
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { UserProfile, SubAccountInfo } from '@/types/auth';
-import { investorLogin, investorLogout, storeTradingSession, InvestorUser } from '@/lib/tradingAuth';
+import { getStoredTradingSession, investorLogin, investorLogout, storeTradingSession, InvestorUser } from '@/lib/tradingAuth';
 
 interface AuthContextType {
   user: UserProfile | null;
   subAccounts: SubAccountInfo[];
   activeSubAccount: SubAccountInfo | null;
   isAuthenticated: boolean;
+  sessionReady: boolean;
   isFirstLogin: boolean;
   login: (username: string, pass: string, opts?: { forceChange?: boolean }) => Promise<boolean>;
   logout: () => void;
@@ -32,6 +33,18 @@ const initialSubAccounts: SubAccountInfo[] = [
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
+const toUserProfile = (apiUser: InvestorUser): UserProfile => ({
+  userId: String(apiUser.user_id),
+  username: apiUser.username,
+  fullName: '',
+  email: apiUser.email ?? '',
+  phone: apiUser.phone_number ?? '',
+  identityNo: '',
+  isFirstLogin: false,
+  twoFactorEnabled: apiUser.is_two_factor_enabled === true,
+  twoFactorMethod: 'TOTP',
+});
+
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   // 07-02-FIX UAT-001: khởi đầu CHƯA đăng nhập để `/` hiện landing page.
   // Demo đăng nhập qua login form (mockUser bên dưới) như trước.
@@ -39,7 +52,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [subAccounts, setSubAccounts] = useState<SubAccountInfo[]>(initialSubAccounts);
   const [activeSubAccount, setActiveSubAccount] = useState<SubAccountInfo | null>(initialSubAccounts[0]);
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
+  const [sessionReady, setSessionReady] = useState<boolean>(false);
   const [isFirstLogin, setIsFirstLogin] = useState<boolean>(false);
+
+  useEffect(() => {
+    const session = getStoredTradingSession();
+    if (session) {
+      setUser(toUserProfile(session.user));
+      setIsAuthenticated(true);
+    }
+    setSessionReady(true);
+  }, []);
 
   const login = async (username: string, pass: string, opts?: { forceChange?: boolean }): Promise<boolean> => {
     // 07-14: đăng nhập bằng API thật (`POST /api/v1/trading/auth/login`).
@@ -64,18 +87,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return false;
     }
     storeTradingSession({ user: result.user, token: result.token, expiresAt: result.expires_at });
-    const apiUser: InvestorUser = result.user;
-    const loggedUser: UserProfile = {
-      userId: String(apiUser.user_id),
-      username: apiUser.username,
-      fullName: '',
-      email: apiUser.email ?? '',
-      phone: apiUser.phone_number ?? '',
-      identityNo: '',
-      isFirstLogin: forceChange,
-      twoFactorEnabled: apiUser.is_two_factor_enabled === true,
-      twoFactorMethod: 'TOTP',
-    };
+    const loggedUser: UserProfile = { ...toUserProfile(result.user), isFirstLogin: forceChange };
     setUser(loggedUser);
     setIsAuthenticated(true);
     setIsFirstLogin(loggedUser.isFirstLogin);
@@ -114,6 +126,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         subAccounts,
         activeSubAccount,
         isAuthenticated,
+        sessionReady,
         isFirstLogin,
         login,
         logout,

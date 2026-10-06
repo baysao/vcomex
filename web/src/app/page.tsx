@@ -42,7 +42,7 @@ export default function TradingPlatformPage() {
   const [activeSide, setActiveSide] = useState<OrderSide>('BUY');
   const [selectedDOMPrice, setSelectedDOMPrice] = useState<number | undefined>(undefined);
   const [showHotkeysModal, setShowHotkeysModal] = useState<boolean>(false);
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, sessionReady } = useAuth();
 
   // Keyboard shortcuts engine
   useKeyboardShortcuts({
@@ -57,6 +57,9 @@ export default function TradingPlatformPage() {
   });
 
   // 07-02-FIX UAT-001: khách chưa đăng nhập thấy landing page, không vào thẳng cockpit.
+  if (!sessionReady) {
+    return null;
+  }
   if (!isAuthenticated) {
     return <LandingPage />;
   }

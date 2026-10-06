@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
@@ -10,14 +10,20 @@ import FirstTimePasswordModal from '@/components/auth/FirstTimePasswordModal';
 
 export default function LoginPage() {
   const router = useRouter();
-  const { login, isFirstLogin } = useAuth();
+  const { login, isFirstLogin, isAuthenticated, sessionReady } = useAuth();
   const { language, setLanguage, t } = useLanguage();
 
   const [username, setUsername] = useState('045C000123');
-  const [password, setPassword] = useState('123456');
+  const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (sessionReady && isAuthenticated) {
+      router.replace('/');
+    }
+  }, [sessionReady, isAuthenticated, router]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -35,9 +41,7 @@ export default function LoginPage() {
     try {
       const success = await login(username, password);
       if (success) {
-        if (password !== '123456') {
-          router.push('/');
-        }
+        router.push('/');
       } else {
         setError('Tên đăng nhập hoặc mật khẩu không chính xác.');
       }
@@ -47,6 +51,10 @@ export default function LoginPage() {
       setLoading(false);
     }
   };
+
+  if (!sessionReady || isAuthenticated) {
+    return null;
+  }
 
   return (
     <div className="login-container">
