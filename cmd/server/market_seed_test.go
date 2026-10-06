@@ -19,7 +19,17 @@ import (
 // bắt được (bài học 09-24: đường ghi chưa từng bấm thì không ai thấy).
 //
 // SKIP khi DB_HOST unset — cùng quy ước với TestSeedPermissionAdmin_Postgres.
+//
+// 07-20 — MÃ FIXTURE RIÊNG, không dùng `devCommodity`/`devContract`. Bản cũ xoá
+// đúng cặp mã dev để có điểm xuất phát sạch; vì `test-db.ps1` chạy sau mỗi lần
+// restart backend, chạy test là **xoá sạch market watch của dev** (tái hiện trên
+// PG thật: restart → commodities/contracts/quotes = 1/1/1, chạy test → 0/0/0).
+// Nay chỉ dọn fixture nên chạy test xong dữ liệu dev vẫn nguyên.
 func TestSeedMarketReference_Postgres(t *testing.T) {
+	const (
+		fixCommodity = "ZTSTST"
+		fixContract  = "ZTSTSTK26"
+	)
 	cfg := postgres.ConfigFromEnv()
 	if strings.TrimSpace(cfg.Host) == "" {
 		t.Skip("DB_HOST chưa được đặt: bỏ qua kiểm chứng Postgres thật")
@@ -37,29 +47,32 @@ func TestSeedMarketReference_Postgres(t *testing.T) {
 		t.Fatalf("Migrate error: %v", err)
 	}
 
-	// Dọn dữ liệu dev cũ để test có điểm xuất phát xác định. `contract_quotes`
-	// có FK ON DELETE CASCADE nên xoá contract là dòng giá đi theo.
-	cleanupDev := func() {
+	// Dọn FIXTURE để test có điểm xuất phát xác định. `contract_quotes` có FK
+	// ON DELETE CASCADE nên xoá contract là dòng giá đi theo.
+	//
+	// KHÔNG được chạm `devCommodity`/`devContract`: đó là dữ liệu mà market watch
+	// dev và WS giá đọc. `TestXoaDungLieuDevLaDauLieuChung` chặn tái phạm.
+	cleanupFixture := func() {
 		for _, stmt := range []string{
-			`DELETE FROM contracts WHERE contract_code = '` + devContract + `'`,
-			`DELETE FROM commodities WHERE commodity_code = 'ZLE'`,
+			`DELETE FROM contracts WHERE contract_code = '` + fixContract + `'`,
+			`DELETE FROM commodities WHERE commodity_code = '` + fixCommodity + `'`,
 		} {
 			if _, err := pool.Exec(ctx, stmt); err != nil {
 				t.Fatalf("cleanup %q error: %v", stmt, err)
 			}
 		}
 	}
-	cleanupDev()
-	t.Cleanup(cleanupDev)
+	cleanupFixture()
+	t.Cleanup(cleanupFixture)
 
 	repo := postgres.NewPgProductConfigRepository(pool)
 
 	// --- Lần 1: có dữ liệu mới ---
-	seedMarketReference(ctx, repo)
+	seedMarketReference(ctx, repo, fixCommodity, fixContract)
 
-	comm, err := repo.GetCommodity(ctx, "ZLE")
+	comm, err := repo.GetCommodity(ctx, fixCommodity)
 	if err != nil {
-		t.Fatalf("GetCommodity(ZLE) sau seed: %v", err)
+		t.Fatalf("GetCommodity(%s) sau seed: %v", fixCommodity, err)
 	}
 	// CHECK của `commodities`: min_price_step > 0 và initial_margin_orig > 0.
 	if !comm.MinTickStep.GreaterThan(decimal.Zero) {
@@ -69,9 +82,9 @@ func TestSeedMarketReference_Postgres(t *testing.T) {
 		t.Fatalf("margin_original_currency phải > 0 (CHECK chung), nhận %s", comm.MarginOriginalCurrency)
 	}
 
-	contract, err := repo.GetContract(ctx, devContract)
+	contract, err := repo.GetContract(ctx, fixContract)
 	if err != nil {
-		t.Fatalf("GetContract(%s) sau seed: %v", devContract, err)
+		t.Fatalf("GetContract(%s) sau seed: %v", fixContract, err)
 	}
 	// D1 (2026-10-05): `reference_price` là cột chuẩn — khẳng định đúng cột này
 	// mang giá trị, không phải `ref_price`.
@@ -92,7 +105,7 @@ func TestSeedMarketReference_Postgres(t *testing.T) {
 	contractsBefore := len(mustListContracts(t, repo))
 
 	// --- Lần 2: phải là no-op, không nhân bản ---
-	seedMarketReference(ctx, repo)
+	seedMarketReference(ctx, repo, fixCommodity, fixContract)
 
 	if got := len(mustListCommodities(t, repo)); got != commBefore {
 		t.Fatalf("commodities nhân bản khi seed lại: %d → %d", commBefore, got)

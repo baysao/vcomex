@@ -84,6 +84,10 @@ func (devEventPublisher) PublishOrderCanceled(context.Context, *entity.Order) er
 const (
 	devSubPrefix = "045C10000"
 	devContract  = "ZLEK25"
+	// devCommodity là hàng hóa tham chiếu cho `devContract`. Tách thành hằng để
+	// test không phải viết chuỗi `"ZLE"` rải rác (07-20: test đã từng xoá đúng
+	// cặp mã này và làm sạch market watch của dev).
+	devCommodity = "ZLE"
 )
 
 // seedSubs seeds subs
@@ -158,19 +162,22 @@ func seedMarketQuote(ctx context.Context, pool *pgxpool.Pool, contractCode strin
 	return err
 }
 
-func seedMarketReference(ctx context.Context, repo *postgres.PgProductConfigRepository) {
-	const devCommodity = "ZLE"
-
+// 07-20 — `commodityCode`/`contractCode` là THAM SỐ, không hardcode. Lý do: test
+// trước đây xoá `devContract`/`ZLE` để có điểm xuất phát sạch, mà `test-db.ps1`
+// chạy sau mỗi lần restart backend ⇒ **chạy test là xoá sạch market watch dev**
+// (đã tái hiện trên PG thật: restart → 1/1/1, chạy test → 0/0/0). Test nay gọi
+// kèm mã fixture riêng và chỉ dọn fixture, không đụng dữ liệu dev.
+func seedMarketReference(ctx context.Context, repo *postgres.PgProductConfigRepository, commodityCode, contractCode string) {
 	// `min_price_step > 0` va `initial_margin_orig > 0` la CHECK cua bang
 	// `commodities` ⇒ phai cho gia tri khac 0, khong de `decimal.Zero`.
 	minStep := decimal.RequireFromString("0.00001")
 	marginOrig := decimal.RequireFromString("12.0000")
 
-	if _, err := repo.GetCommodity(ctx, devCommodity); err == nil {
-		log.Printf("market_reference: commodity %s da co - bo qua seed", devCommodity)
+	if _, err := repo.GetCommodity(ctx, commodityCode); err == nil {
+		log.Printf("market_reference: commodity %s da co - bo qua seed", commodityCode)
 	} else {
 		if err := repo.SaveCommodity(ctx, &entity.CommodityConfig{
-			CommodityCode:          devCommodity,
+			CommodityCode:          commodityCode,
 			CommodityName:          "Dau dau tuong ky han",
 			CommodityGroup:         "AGRICULTURE",
 			MinTickStep:            minStep,
@@ -183,12 +190,12 @@ func seedMarketReference(ctx context.Context, repo *postgres.PgProductConfigRepo
 		}); err != nil {
 			log.Printf("market_reference: seed commodity that bai: %v", err)
 		} else {
-			log.Printf("market_reference: commodity %s da seed", devCommodity)
+			log.Printf("market_reference: commodity %s da seed", commodityCode)
 		}
 	}
 
-	if _, err := repo.GetContract(ctx, devContract); err == nil {
-		log.Printf("market_reference: contract %s da co - bo qua seed", devContract)
+	if _, err := repo.GetContract(ctx, contractCode); err == nil {
+		log.Printf("market_reference: contract %s da co - bo qua seed", contractCode)
 		return
 	}
 
@@ -197,8 +204,8 @@ func seedMarketReference(ctx context.Context, repo *postgres.PgProductConfigRepo
 	// `seedContract` de hai duong khac nhau mot ngay han.
 	lastTrading := time.Now().AddDate(0, 2, 0)
 	if err := repo.SaveContract(ctx, &entity.ContractConfig{
-		CommodityCode:   devCommodity,
-		ContractCode:    devContract,
+		CommodityCode:   commodityCode,
+		ContractCode:    contractCode,
 		ContractName:    "Dau dau tuong ky han (dev load-test)",
 		LastTradingDay:  &lastTrading,
 		ExpiryMonth:     5,
@@ -213,7 +220,7 @@ func seedMarketReference(ctx context.Context, repo *postgres.PgProductConfigRepo
 		log.Printf("market_reference: seed contract that bai: %v", err)
 		return
 	}
-	log.Printf("market_reference: contract %s da seed (reference_price=1040.5000)", devContract)
+	log.Printf("market_reference: contract %s da seed (reference_price=1040.5000)", contractCode)
 
 	// 07-12: `contract_quotes` mới tạo ở 07-11 nên còn rỗng — không có dòng thì
 }
@@ -732,7 +739,7 @@ func main() {
 		// 07-11 Task 2: `commodities`/`contracts` rong 0 dong ⇒ khong co gi de
 		// doc. Chi nap o che do PostgreSQL; nhanh in-memory van dung
 		// `seedContract` cho load-test.
-		seedMarketReference(context.Background(), pgProductConfig)
+		seedMarketReference(context.Background(), pgProductConfig, devCommodity, devContract)
 
 		// 07-12: `contract_quotes` mới tạo ở 07-11 nên còn rỗng — không có dòng thì
 		// không có gì để phát qua WebSocket. Ghi 1 dòng giá dev quanh `reference_price`.

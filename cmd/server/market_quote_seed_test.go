@@ -17,7 +17,15 @@ import (
 // `seedMarketReference` (check-then-insert vì Save* có optimistic lock). Vì vậy
 // vòng "chạy lại không nhân bản" ở đây là: gọi 2 lần, số dòng giữ nguyên VÀ giá
 // đã sửa tay giữ nguyên (DO NOTHING, không DO UPDATE).
+//
+// 07-20 — dùng MÃ FIXTURE RIÊNG. Bản cũ sửa `last_price` của chính `devContract`
+// rồi bỏ lại `1234.5678`, tức test làm hỏng giá dev mà không tự dọn. Nay tự tạo
+// và tự xoá fixture riêng nên chạy test xong dữ liệu dev còn nguyên.
 func TestSeedMarketQuote_Postgres(t *testing.T) {
+	const (
+		fixCommodity = "ZTQUOTE"
+		fixContract  = "ZTQUOTEK26"
+	)
 	cfg := postgres.ConfigFromEnv()
 	if strings.TrimSpace(cfg.Host) == "" {
 		t.Skip("DB_HOST chưa được đặt: bỏ qua kiểm chứng Postgres thật")
@@ -31,9 +39,19 @@ func TestSeedMarketQuote_Postgres(t *testing.T) {
 
 	// Cần hợp đồng cho FK trước.
 	repo := postgres.NewPgProductConfigRepository(pool)
-	seedMarketReference(ctx, repo)
+	cleanupFixture := func() {
+		if _, err := pool.Exec(ctx, `DELETE FROM contracts WHERE contract_code = $1`, fixContract); err != nil {
+			t.Fatalf("cleanup fixture %s: %v", fixContract, err)
+		}
+		if _, err := pool.Exec(ctx, `DELETE FROM commodities WHERE commodity_code = $1`, fixCommodity); err != nil {
+			t.Fatalf("cleanup fixture %s: %v", fixCommodity, err)
+		}
+	}
+	cleanupFixture()
+	t.Cleanup(cleanupFixture)
+	seedMarketReference(ctx, repo, fixCommodity, fixContract)
 
-	const code = devContract
+	const code = fixContract
 
 	if err := seedMarketQuote(ctx, pool, code); err != nil {
 		t.Fatalf("seedMarketQuote lần 1: %v", err)
