@@ -22,6 +22,21 @@ import (
 // ON DELETE RESTRICT nên xoá toàn bảng customers là không an toàn.
 const cust0922Prefix = "C0922"
 
+// cust0922Scope là chuỗi CHỈ xuất hiện trong fixture của test này (xuất hiện ở
+// customer_code `HDSD-0922-*`, email `0922*@example.com`, id_number `0922…`).
+//
+// VÌ SAO phải khoanh vùng: DB dev dùng chung, và seed 07-16 (`cmd/server/
+// dev_seed_chain.go`) để lại hàng `customers` thật (`CUST-045C000123`). Trước
+// 07-16 bảng gần như rỗng nên `List` không filter trả đúng bằng tập fixture; giờ
+// thì không còn đúng. Test so RAM (chỉ có fixture) với PG (có cả hàng của seed) là
+// so hai tập dữ liệu KHÁC NHAU — đỏ vô lý. Đây là cùng dạng bài học 09-28 với
+// `audit_logs`: dev-server ghi vào cùng bảng nên test không được giả định bảng rỗng.
+//
+// `SearchQuery` khớp `customer_code ILIKE … OR full_name … OR id_number … OR
+// email …`; hàng của seed có customer_code NULL, full_name/id_number/email không
+// chứa "0922" ⇒ khoanh vùng đúng tập fixture trên cả hai adapter.
+const cust0922Scope = "0922"
+
 func requireCustomerPostgres(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	pool := requirePostgres(t)
@@ -244,21 +259,22 @@ func run0922Scenario(t *testing.T, repo port.CustomerRepository) cust0922Obs {
 	obs.EmptyIDErr = errText(repo.Create(ctx, &entity.Customer{}))
 
 	// --- List: lọc, tìm kiếm, phân trang ---
-	all, total, err := repo.List(ctx, port.CustomerFilter{})
+	// Mọi List ở đây khoanh vùng theo `cust0922Scope` — xem lý do ở hằng đó.
+	all, total, err := repo.List(ctx, port.CustomerFilter{SearchQuery: cust0922Scope})
 	if err != nil {
 		t.Fatalf("List all: %v", err)
 	}
 	obs.AllTotal, obs.AllIDs = total, sortedIDs0922(all)
 
 	active := entity.CustomerStatusActive
-	rows, total, err := repo.List(ctx, port.CustomerFilter{Status: &active})
+	rows, total, err := repo.List(ctx, port.CustomerFilter{SearchQuery: cust0922Scope, Status: &active})
 	if err != nil {
 		t.Fatalf("List by status: %v", err)
 	}
 	obs.ActiveTotal, obs.ActiveIDs = total, sortedIDs0922(rows)
 
 	corp := entity.CustomerTypeCorporate
-	rows, total, err = repo.List(ctx, port.CustomerFilter{CustomerType: &corp})
+	rows, total, err = repo.List(ctx, port.CustomerFilter{SearchQuery: cust0922Scope, CustomerType: &corp})
 	if err != nil {
 		t.Fatalf("List by type: %v", err)
 	}
@@ -271,7 +287,7 @@ func run0922Scenario(t *testing.T, repo port.CustomerRepository) cust0922Obs {
 	obs.SearchTotal, obs.SearchIDs = total, sortedIDs0922(rows)
 
 	// Offset vượt tổng: trả tổng 0 và slice rỗng (không phải nil).
-	rows, total, err = repo.List(ctx, port.CustomerFilter{Offset: 99})
+	rows, total, err = repo.List(ctx, port.CustomerFilter{SearchQuery: cust0922Scope, Offset: 99})
 	if err != nil {
 		t.Fatalf("List offset overflow: %v", err)
 	}
@@ -281,11 +297,11 @@ func run0922Scenario(t *testing.T, repo port.CustomerRepository) cust0922Obs {
 	}
 
 	// Phân trang 3 hàng thành 2 + 1.
-	p1, tot1, err := repo.List(ctx, port.CustomerFilter{Limit: 2})
+	p1, tot1, err := repo.List(ctx, port.CustomerFilter{SearchQuery: cust0922Scope, Limit: 2})
 	if err != nil {
 		t.Fatalf("List page1: %v", err)
 	}
-	p2, _, err := repo.List(ctx, port.CustomerFilter{Limit: 2, Offset: 2})
+	p2, _, err := repo.List(ctx, port.CustomerFilter{SearchQuery: cust0922Scope, Limit: 2, Offset: 2})
 	if err != nil {
 		t.Fatalf("List page2: %v", err)
 	}
@@ -679,7 +695,7 @@ func TestPgCustomerRepositoryListOrdering(t *testing.T) {
 	wantReversed := []string{want[2], want[1], want[0]}
 
 	for run := 1; run <= 2; run++ {
-		rows, total, err := repo.List(ctx, port.CustomerFilter{})
+		rows, total, err := repo.List(ctx, port.CustomerFilter{SearchQuery: cust0922Scope})
 		if err != nil {
 			t.Fatalf("List run %d: %v", run, err)
 		}
@@ -698,7 +714,7 @@ func TestPgCustomerRepositoryListOrdering(t *testing.T) {
 	// Phân trang phải liền mạch: 3 hàng thành 2 + 1, không lặp không thiếu.
 	var union []string
 	for offset := 0; offset < len(want); offset += 2 {
-		page, _, err := repo.List(ctx, port.CustomerFilter{Limit: 2, Offset: offset})
+		page, _, err := repo.List(ctx, port.CustomerFilter{SearchQuery: cust0922Scope, Limit: 2, Offset: offset})
 		if err != nil {
 			t.Fatalf("List offset %d: %v", offset, err)
 		}

@@ -628,6 +628,14 @@ func main() {
 		if investorCfg, skipInvestor := investorSeedConfigFromEnv(true); !skipInvestor {
 			seedInvestorDev(context.Background(), postgres.NewPgInvestorAuthRepository(dbPool), investorCfg)
 		}
+		// 07-16: chuỗi FK phía investor (customers → trading_accounts →
+		// sub_accounts → cash_balances/cash_transactions →
+		// customer_bank_accounts). Chạy NGAY SAU seedInvestorDev vì bước đầu tra
+		// `users.username` — thiếu user thì cả chuỗi bị bỏ qua. Fail-closed như
+		// 07-14: thiếu env ⇒ không seed gì. Xem `dev_seed_chain.go`.
+		if chainCfg, skipChain := devChainConfigFromEnv(true); !skipChain {
+			seedDevChain(context.Background(), dbPool, chainCfg)
+		}
 	}
 	userHandler := deliveryhttp.NewUserHandler(permService)
 	groupsHandler := deliveryhttp.NewGroupsHandler(permService)
