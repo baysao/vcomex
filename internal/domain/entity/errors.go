@@ -32,6 +32,13 @@ var (
 	// ErrInvalidOrderQuantity phát sinh khi khối lượng đặt lệnh <= 0 hoặc vượt trần
 	ErrInvalidOrderQuantity = errors.New("invalid order quantity: must be at least 1 lot")
 
+	// ErrOrderExpireDateRequired phát sinh khi lệnh GTD thiếu ngày hết hạn (07-15).
+	// Không có ngày thì FIX tag 59 không có dữ liệu và lệnh sống vô hạn.
+	ErrOrderExpireDateRequired = errors.New("ERR_ORDER_EXPIRE_REQUIRED: Lệnh GTD bắt buộc có ngày hết hạn")
+
+	// ErrOrderExpireDateInPast phát sinh khi ngày hết hạn của lệnh GTD đã qua (07-15)
+	ErrOrderExpireDateInPast = errors.New("ERR_ORDER_EXPIRE_PAST: Ngày hết hạn của lệnh GTD phải nằm ở tương lai")
+
 	// ErrInvalidOrderStateTransition phát sinh khi chuyển trạng thái lệnh bất hợp lệ
 	ErrInvalidOrderStateTransition = errors.New("invalid order state transition")
 

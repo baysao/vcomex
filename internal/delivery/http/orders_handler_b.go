@@ -3,6 +3,7 @@ package http
 import (
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/shopspring/decimal"
 
@@ -22,6 +23,8 @@ type brokerOrderResponse struct {
 	Quantity     int32  `json:"quantity"`
 	Price        string `json:"price"`
 	StopPrice    string `json:"stop_price"`
+	TimeInForce  string `json:"time_in_force"`
+	ExpireDate   string `json:"expire_date,omitempty"`
 	Status       string `json:"status"`
 	MakerID      string `json:"maker_id"`
 	VersionID    int32  `json:"version_id"`
@@ -29,15 +32,21 @@ type brokerOrderResponse struct {
 }
 
 func toBrokerOrderResponse(o *entity.BrokerOrder) *brokerOrderResponse {
-	return &brokerOrderResponse{
+	out := &brokerOrderResponse{
 		OrderID: o.OrderID, SubAccountNo: o.SubAccountNo,
 		CustomerID: o.CustomerID, Side: string(o.Side),
 		OrderType: string(o.OrderType), ContractCode: o.ContractCode,
 		Quantity: o.Quantity,
 		Price:    o.Price.StringFixed(4), StopPrice: o.StopPrice.StringFixed(4),
-		Status: string(o.Status), MakerID: o.MakerID,
+		TimeInForce: string(o.TimeInForce),
+		Status:      string(o.Status), MakerID: o.MakerID,
 		VersionID: o.VersionID, CreatedAt: o.CreatedAt.UTC().Format("2006-01-02T15:04:05Z07:00"),
 	}
+	// Rỗng cho lệnh không phải GTD — `omitempty` loại khoá khỏi JSON.
+	if o.ExpireDate != nil {
+		out.ExpireDate = o.ExpireDate.UTC().Format(time.RFC3339)
+	}
+	return out
 }
 
 func orderBadRequest(w http.ResponseWriter, msg string) {
@@ -71,7 +80,11 @@ type createBrokerOrderRequest struct {
 	Price        string `json:"price"`
 	StopPrice    string `json:"stop_price"`
 	TimeInForce  string `json:"time_in_force"`
-	MakerID      string `json:"maker_id"`
+	// ExpireDate nhận/gửi dạng RFC3339 (07-15). Chỉ dùng khi time_in_force=GTD.
+	// Định dạng FIX tag 59 (YYYYMMDD-HH:MM:SS) là việc của tầng FIX, không phải
+	// của API — giữ ranh giới này để đổi quy ước sàn không kéo theo client.
+	ExpireDate string `json:"expire_date,omitempty"`
+	MakerID    string `json:"maker_id"`
 }
 
 // CreateOrder nhan lenh broker moi (mac dinh PENDING).
@@ -125,9 +138,25 @@ func (h *OrdersHandler) CreateOrder(w http.ResponseWriter, r *http.Request) {
 		tif = entity.TIFDay
 	}
 	switch tif {
-	case entity.TIFDay, entity.TIFGTC, entity.TIFIOC, entity.TIFFOK:
+	case entity.TIFDay, entity.TIFGTC, entity.TIFGTD, entity.TIFIOC, entity.TIFFOK:
 	default:
-		orderBadRequest(w, "time_in_force chi nhan DAY/GTC/IOC/FOK")
+		orderBadRequest(w, "time_in_force chi nhan DAY/GTC/GTD/IOC/FOK")
+		return
+	}
+	// 07-15: GTD không có ngày hết hạn thì vô nghĩa. Chặn Ở ĐÂY, trước khi gọi
+	// CreateOrder, để lỗi về từ code với thông điệp rõ — không để PostgreSQL
+	// từ chối bằng lỗi CHECK (SQLSTATE 23514) rơi xuống HTTP 422 mơ hồ.
+	var expireDate *time.Time
+	if v := strings.TrimSpace(req.ExpireDate); v != "" {
+		parsed, perr := time.Parse(time.RFC3339, v)
+		if perr != nil {
+			orderBadRequest(w, "expire_date khong hop le (can RFC3339, vd 2026-12-31T15:04:05Z07:00): "+perr.Error())
+			return
+		}
+		expireDate = &parsed
+	}
+	if tif == entity.TIFGTD && expireDate == nil {
+		orderBadRequest(w, "time_in_force=GTD bat buoc co expire_date")
 		return
 	}
 	makerID := strings.TrimSpace(req.MakerID)
@@ -142,7 +171,8 @@ func (h *OrdersHandler) CreateOrder(w http.ResponseWriter, r *http.Request) {
 		SubAccountNo: subNo, CustomerID: strings.TrimSpace(req.CustomerID),
 		Side: side, OrderType: ot, ContractCode: contract,
 		Quantity: req.Quantity, Price: price, StopPrice: stopPrice,
-		TimeInForce: tif, Status: entity.OrderStatusPending, MakerID: makerID,
+		TimeInForce: tif, ExpireDate: expireDate,
+		Status: entity.OrderStatusPending, MakerID: makerID,
 	}
 	if err := o.Validate(price, stopPrice); err != nil {
 		_ = price

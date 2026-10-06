@@ -15,6 +15,7 @@ const (
 
 	TIFDay TimeInForce = "DAY"
 	TIFGTC TimeInForce = "GTC"
+	TIFGTD TimeInForce = "GTD" // 07-15: Good Till Date — bắt buộc có ExpireDate
 	TIFIOC TimeInForce = "IOC"
 	TIFFOK TimeInForce = "FOK"
 
@@ -27,26 +28,31 @@ type TimeInForce string
 
 // BrokerOrder đại diện cho Lệnh Môi Giới nhập từ Backoffice (HDSD 2.5)
 type BrokerOrder struct {
-	OrderID        string          `json:"order_id"`
-	SubAccountNo   string          `json:"sub_account_no"`
-	CustomerID     string          `json:"customer_id"`
-	Side           OrderSide       `json:"side"`
-	OrderType      OrderType       `json:"order_type"`
-	ContractCode   string          `json:"contract_code"`
-	Quantity       int32           `json:"quantity"`
-	Price          decimal.Decimal `json:"price"`
-	StopPrice      decimal.Decimal `json:"stop_price"`
-	TimeInForce    TimeInForce     `json:"time_in_force"`
-	Status         OrderStatus     `json:"status"`
-	MakerID        string          `json:"maker_id"`
-	CheckerID      *string         `json:"checker_id,omitempty"`
-	ApprovedAt     *time.Time      `json:"approved_at,omitempty"`
-	RejectedAt     *time.Time      `json:"rejected_at,omitempty"`
-	RejectReason   string          `json:"reject_reason,omitempty"`
-	OrderEngineID  string          `json:"order_engine_id,omitempty"`
-	VersionID      int32           `json:"version_id"`
-	CreatedAt      time.Time       `json:"created_at"`
-	UpdatedAt      time.Time       `json:"updated_at"`
+	OrderID      string          `json:"order_id"`
+	SubAccountNo string          `json:"sub_account_no"`
+	CustomerID   string          `json:"customer_id"`
+	Side         OrderSide       `json:"side"`
+	OrderType    OrderType       `json:"order_type"`
+	ContractCode string          `json:"contract_code"`
+	Quantity     int32           `json:"quantity"`
+	Price        decimal.Decimal `json:"price"`
+	StopPrice    decimal.Decimal `json:"stop_price"`
+	TimeInForce  TimeInForce     `json:"time_in_force"`
+	// ExpireDate là ngày hết hạn, CHỈ có nghĩa khi TimeInForce = GTD (07-15).
+	// Con trỏ + `omitempty` vì cột `expire_date` NULL-able ở schema và phần lớn
+	// lệnh không phải GTD. Không dùng `time.Time` trần: NULL sẽ vỡ `Scan` —
+	// đúng bẫy 09-25/09-26 đã dính nhiều lần trong repo này.
+	ExpireDate    *time.Time  `json:"expire_date,omitempty"`
+	Status        OrderStatus `json:"status"`
+	MakerID       string      `json:"maker_id"`
+	CheckerID     *string     `json:"checker_id,omitempty"`
+	ApprovedAt    *time.Time  `json:"approved_at,omitempty"`
+	RejectedAt    *time.Time  `json:"rejected_at,omitempty"`
+	RejectReason  string      `json:"reject_reason,omitempty"`
+	OrderEngineID string      `json:"order_engine_id,omitempty"`
+	VersionID     int32       `json:"version_id"`
+	CreatedAt     time.Time   `json:"created_at"`
+	UpdatedAt     time.Time   `json:"updated_at"`
 }
 
 // Validate kiểm tra tính hợp lệ của lệnh môi giới trước khi lưu
@@ -85,6 +91,18 @@ func (o *BrokerOrder) Validate(floorPrice, ceilingPrice decimal.Decimal) error {
 		// Market order does not require fixed price
 	default:
 		return fmt.Errorf("unsupported order_type %s", o.OrderType)
+	}
+
+	// 07-15: GTD không có ngày hết hạn thì vô nghĩa — FIX tag 59 (ExpireDate) sẽ
+	// không có dữ liệu để điền, và lệnh sẽ sống vô hạn. Kiểm ở domain để lỗi về
+	// sớm và có thông điệp rõ, thay vì để PG/FIX từ chối sau này.
+	if o.TimeInForce == TIFGTD {
+		if o.ExpireDate == nil {
+			return ErrOrderExpireDateRequired
+		}
+		if !o.ExpireDate.After(time.Now()) {
+			return ErrOrderExpireDateInPast
+		}
 	}
 
 	return nil

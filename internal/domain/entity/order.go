@@ -52,22 +52,32 @@ const (
 
 // Order đại diện cho thực thể Lệnh giao dịch phái sinh
 type Order struct {
-	OrderID           int64            `db:"order_id" json:"order_id"`
-	ClientOrderID     string           `db:"client_order_id" json:"client_order_id"`
-	MXVOrderID        *string          `db:"mxv_order_id" json:"mxv_order_id,omitempty"`
-	SubAccountNo      string           `db:"sub_account_no" json:"sub_account_no"`
-	ContractCode      string           `db:"contract_code" json:"contract_code"`
-	Side              OrderSide        `db:"side" json:"side"`
-	OrderType         OrderType        `db:"order_type" json:"order_type"`
-	Price             decimal.Decimal  `db:"price" json:"price"`
-	StopPrice         *decimal.Decimal `db:"stop_price" json:"stop_price,omitempty"`
-	Quantity          int64            `db:"quantity" json:"quantity"`
-	FilledQuantity    int64            `db:"filled_quantity" json:"filled_quantity"`
-	RemainingQuantity int64            `db:"remaining_quantity" json:"remaining_quantity"`
-	AverageFillPrice  decimal.Decimal  `db:"avg_fill_price" json:"avg_fill_price"`
-	Status            OrderStatus      `db:"status" json:"status"`
-	RejectReason      *string          `db:"reject_reason" json:"reject_reason,omitempty"`
-	TriggeredAt       *time.Time       `db:"triggered_at" json:"triggered_at,omitempty"`
+	OrderID       int64            `db:"order_id" json:"order_id"`
+	ClientOrderID string           `db:"client_order_id" json:"client_order_id"`
+	MXVOrderID    *string          `db:"mxv_order_id" json:"mxv_order_id,omitempty"`
+	SubAccountNo  string           `db:"sub_account_no" json:"sub_account_no"`
+	ContractCode  string           `db:"contract_code" json:"contract_code"`
+	Side          OrderSide        `db:"side" json:"side"`
+	OrderType     OrderType        `db:"order_type" json:"order_type"`
+	Price         decimal.Decimal  `db:"price" json:"price"`
+	StopPrice     *decimal.Decimal `db:"stop_price" json:"stop_price,omitempty"`
+	// TimeInForce + ExpireDate (07-15). Trước đó aggregate này **không có** chỗ
+	// mang TIF, nên `quickfix_gateway.go` buộc phải hardcode `timeInForce := "0"` —
+	// mọi lệnh kể cả IOC/FOK đều đi ra sàn nhãn Day. Đây là chỗ đọc giá trị thật.
+	//
+	// Tag `db:"-"` CỐ Ý: lệnh core FIX đi qua RAM repo (`PgOrderRepository.Save`
+	// uy thac `r.hot`), vì **không có bảng `orders`** — chỉ có `broker_orders`, và
+	// `BrokerOrder` mới là thứ được ghi xuống PG. Gắn `db:` thật vào đây sẽ tạo
+	// kỳ vọng ánh xạ cột không tồn tại.
+	TimeInForce       TimeInForce     `db:"-" json:"time_in_force,omitempty"`
+	ExpireDate        *time.Time      `db:"-" json:"expire_date,omitempty"`
+	Quantity          int64           `db:"quantity" json:"quantity"`
+	FilledQuantity    int64           `db:"filled_quantity" json:"filled_quantity"`
+	RemainingQuantity int64           `db:"remaining_quantity" json:"remaining_quantity"`
+	AverageFillPrice  decimal.Decimal `db:"avg_fill_price" json:"avg_fill_price"`
+	Status            OrderStatus     `db:"status" json:"status"`
+	RejectReason      *string         `db:"reject_reason" json:"reject_reason,omitempty"`
+	TriggeredAt       *time.Time      `db:"triggered_at" json:"triggered_at,omitempty"`
 	// OcoGroupID là mã nhóm của cặp OCO (12-02). Engine state in-memory — schema v2 chưa có cột
 	// (CONTEXT.md: trạng thái lệnh điều kiện quản lý bộ nhớ theo ROADMAP), tag db:"-" để không
 	// ánh xạ sang SQL repo.

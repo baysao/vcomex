@@ -12,9 +12,9 @@ import (
 
 // MXVTestnetSimulator giả lập phản hồi của hệ thống Gateway Sở Giao dịch Hàng hóa Việt Nam
 type MXVTestnetSimulator struct {
-	mu           sync.Mutex
-	sessionOpen  bool
-	orders       map[string]*entity.Order
+	mu            sync.Mutex
+	sessionOpen   bool
+	orders        map[string]*entity.Order
 	currentExecID int64
 }
 
@@ -51,7 +51,11 @@ func (sim *MXVTestnetSimulator) HandleInboundFIX(raw string) (string, error) {
 
 	case "D": // New Order Single (Lệnh mới)
 		orderQty, _ := strconv.ParseInt(tags["38"], 10, 64)
-		ordType := tags["40"] // 1=Market, 2=Limit
+		// 07-15: đủ 4 loại theo FIX 4.4 — 1=Market, 2=Limit, 3=Stop, 4=Stop Limit.
+		// Trước đây chỉ nhận 1/2 và mọi ordType khác rơi xuống lỗi
+		// "unsupported OrdType" ⇒ simulator **từ chối** STP/STL dù gateway đã gửi
+		// được (vì trước đó chúng bị gửi sai thành 40=2, nên lỗi này bị che).
+		ordType := tags["40"]
 		priceStr := tags["44"]
 		if priceStr == "" {
 			priceStr = "1400.00"
@@ -61,8 +65,15 @@ func (sim *MXVTestnetSimulator) HandleInboundFIX(raw string) (string, error) {
 		symbol := tags["55"]
 		mxvOrderID := fmt.Sprintf("MXV_ORD_%08d", sim.currentExecID)
 
-		if ordType == "2" {
-			// Lệnh LO: Phản hồi 35=8 New (OrdStatus=0, LeavesQty=OrderQty, CumQty=0)
+		if ordType == "2" || ordType == "3" || ordType == "4" {
+			// LO (40=2) và STP/STL (40=3/4) đều là lệnh **nghỉm trên sàn chờ khớp**:
+			// lệnh dừng chưa kích hoạt thì chưa phải lệnh thị trường, nên trả về
+			// 35=8 New (OrdStatus=0, LeavesQty=OrderQty, CumQty=0) — khớp với nhánh LO.
+			// Chỉ MKT (40=1) mới khớp ngay.
+			//
+			// STP dùng giá dừng (tag 99 StopPx), STL dùng cả 44 và 99. Simulator
+			// không mô phỏng logic kích hoạt theo giá — việc đó thuộc
+			// TriggerEngine, không phải tầng FIX.
 			reply := fmt.Sprintf("8=FIX.4.4|9=0|35=8|34=%d|49=MXV_GW|56=%s|11=%s|37=%s|17=%s|150=0|39=0|55=%s|54=%s|38=%d|44=%s|32=0|31=0|151=%d|14=0|6=0|10=000|",
 				sim.currentExecID, tags["49"], clOrdID, mxvOrderID, execID, symbol, side, orderQty, price.String(), orderQty)
 			return reply, nil

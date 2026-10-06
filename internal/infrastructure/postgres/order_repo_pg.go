@@ -37,23 +37,32 @@ func NewPgOrderRepository(pool *pgxpool.Pool, hot *inmemory.InMemoryOrderReposit
 
 const brokerOrderColumns = `order_id, sub_account_no, customer_id,
 	side, order_type, contract_code, quantity,
-	price, stop_price, time_in_force, status,
+	price, stop_price, time_in_force, expire_date, status,
 	maker_id, checker_id, approved_at, rejected_at,
 	COALESCE(reject_reason, ''), COALESCE(order_engine_id, ''),
 	version_id, created_at, updated_at`
 
 func scanBrokerOrder(row pgx.Row) (*entity.BrokerOrder, error) {
 	o := &entity.BrokerOrder{}
+	// `expire_date` quét vào `**time.Time` (con trỏ cấp hai) chứ không phải
+	// `*time.Time`: pgx điền nil khi cột NULL. Quét thẳng vào `*time.Time` sẽ
+	// vỡ với lệnh không phải GTD — đúng bẫy NULL lặp lần thứ 5 trong repo này
+	// (09-25, 09-26, 09-27 và 2 lần trong chính 07-14).
+	var expireDate *time.Time
 	err := row.Scan(
 		&o.OrderID, &o.SubAccountNo, &o.CustomerID, &o.Side,
 		&o.OrderType, &o.ContractCode, &o.Quantity,
-		&o.Price, &o.StopPrice, &o.TimeInForce, &o.Status,
+		&o.Price, &o.StopPrice, &o.TimeInForce, &expireDate, &o.Status,
 		&o.MakerID, &o.CheckerID, &o.ApprovedAt, &o.RejectedAt,
 		&o.RejectReason, &o.OrderEngineID, &o.VersionID,
 		&o.CreatedAt, &o.UpdatedAt,
 	)
 	if err != nil {
 		return nil, err
+	}
+	if expireDate != nil {
+		t := expireDate.UTC()
+		o.ExpireDate = &t
 	}
 	return o, nil
 }
@@ -68,14 +77,18 @@ func (r *PgOrderRepository) CreateOrder(ctx context.Context, order *entity.Broke
 	now := time.Now()
 	const query = `INSERT INTO broker_orders
 		(order_id, sub_account_no, customer_id, side, order_type, contract_code,
-		 quantity, price, stop_price, time_in_force, status,
+		 quantity, price, stop_price, time_in_force, expire_date, status,
 		 maker_id, checker_id, order_engine_id, version_id, created_at, updated_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,1,$15,$15)`
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,1,$16,$16)`
+	// 07-15: `expire_date` PHẢI được ghi. Bỏ nó khỏi INSERT (như trước đây) thì
+	// lệnh GTD lưu xuống không có ngày hết hạn — lệnh sống vô hạn, và đọc lại
+	// cũng không biết nó là GTD cho tới khi domain Validate bắt. Con trỏ nil cho
+	// lệnh không phải GTD ⇒ ghi NULL, đúng với cột nullable.
 	_, err := r.pool.Exec(ctx, query,
 		order.OrderID, order.SubAccountNo, order.CustomerID,
 		string(order.Side), string(order.OrderType), order.ContractCode,
 		order.Quantity, order.Price, order.StopPrice,
-		string(order.TimeInForce), string(order.Status),
+		string(order.TimeInForce), order.ExpireDate, string(order.Status),
 		order.MakerID, order.CheckerID,
 		nullIfEmpty(order.OrderEngineID), now,
 	)
