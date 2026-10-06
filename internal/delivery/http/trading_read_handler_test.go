@@ -31,6 +31,8 @@ type fakeReportStore struct {
 	ordersTotal int
 	matches     []*entity.OrderMatch
 	banks       []*entity.CustomerBankAccount
+	// 07-19: vị thế đang mở.
+	positions []*entity.OpenPosition
 }
 
 func (f *fakeReportStore) ListCashStatements(_ context.Context, sub string, limit, offset int) ([]*entity.CashTransaction, int, error) {
@@ -53,6 +55,11 @@ func (f *fakeReportStore) GetBankAccountsByCustomerID(_ context.Context, custome
 	return f.banks, nil
 }
 
+func (f *fakeReportStore) ListPositions(_ context.Context, sub string) ([]*entity.OpenPosition, error) {
+	f.gotSub = sub
+	return f.positions, nil
+}
+
 func newReadHandler(t *testing.T, store *fakeReportStore, recs map[string]*port.InvestorOwnershipRecord) (*TradingReadHandler, string) {
 	t.Helper()
 	issuer, err := security.NewTokenIssuer("trade-test-secret-du-manh-01")
@@ -66,6 +73,12 @@ func newReadHandler(t *testing.T, store *fakeReportStore, recs map[string]*port.
 	return NewTradingReadHandler(store, &fakeOwnership{recs: recs}, issuer), tok
 }
 
+// doRead gọi qua mux THẬT của handler, không gọi thẳng method.
+//
+// Bản đầu rẽ nhánh bằng `strings.Contains(path, ...)` và `default` gọi `TradeHistory`.
+// Nhánh `default` đó nuốt luôn route mới (`/positions`) ⇒ test báo thiếu dữ liệu trong
+// khi thật ra request chưa hề tới handler được thêm, tức test tự xác nhận sai.
+// Gọi qua mux giúp mọi route cũng được kiểm tra luôn đúng chỗ đăng ký.
 func doRead(t *testing.T, h *TradingReadHandler, path, token string) *httptest.ResponseRecorder {
 	t.Helper()
 	r := httptest.NewRequest("GET", path, nil)
@@ -73,16 +86,10 @@ func doRead(t *testing.T, h *TradingReadHandler, path, token string) *httptest.R
 		r.Header.Set("Authorization", "Bearer "+token)
 	}
 	rec := httptest.NewRecorder()
-	switch {
-	case strings.Contains(path, "cash-statement"):
-		h.CashStatement(rec, r)
-	case strings.Contains(path, "bank-accounts"):
-		h.BankAccounts(rec, r)
-	case strings.Contains(path, "/orders"):
-		h.OrderHistory(rec, r)
-	default:
-		h.TradeHistory(rec, r)
-	}
+	// Mux mới mỗi lần: `ServeMux` panic nếu đăng ký trùng pattern.
+	mux := http.NewServeMux()
+	h.Register(mux)
+	mux.ServeHTTP(rec, r)
 	return rec
 }
 
@@ -255,4 +262,70 @@ func TestTradingRead_ItemsRongKhongPhaiNull(t *testing.T) {
 	if len(items) != 0 || page.Total != 0 {
 		t.Errorf("items=%d total=%d, cần 0 và 0", len(items), page.Total)
 	}
+}
+
+// TestTradingRead_ViThe — 07-19. Route vị thế dùng **đúng** guard của 07-17 và
+// trả giá vốn/phí dạng decimal string.
+func TestTradingRead_ViThe(t *testing.T) {
+	store := &fakeReportStore{
+		positions: []*entity.OpenPosition{
+			{
+				SubAccountNo: "045C100001-1", ContractCode: "ZLEK25", Side: entity.SideBuy,
+				OpenQuantity: 1, AvgCostPrice: decimal.RequireFromString("1040.5"),
+				TotalFeeVND: decimal.RequireFromString("25"),
+			},
+		},
+	}
+	h, tok := newReadHandler(t, store, map[string]*port.InvestorOwnershipRecord{
+		"045C100001-1": {UserID: 9, CustomerID: "CUST-A"},
+	})
+
+	t.Run("tiền và giá vốn là string, có 4 chữ số thập phân", func(t *testing.T) {
+		rec := doRead(t, h, "/api/v1/trading/reports/positions?sub_account_no=045C100001-1", tok)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d (%s)", rec.Code, rec.Body.String())
+		}
+		// Giá trị LITERAL: `decimal.String()` sẽ ra "1040.5" và mất scale.
+		for _, want := range []string{`"avg_cost_price":"1040.5000"`, `"total_fee_vnd":"25.0000"`} {
+			if !strings.Contains(rec.Body.String(), want) {
+				t.Errorf("thiếu %s trong body: %s", want, rec.Body.String())
+			}
+		}
+		if !strings.Contains(rec.Body.String(), `"side":"BUY"`) {
+			t.Errorf("thiếu side BUY: %s", rec.Body.String())
+		}
+		// Handler phải truyền đúng tiểu khoản đã qua guard xuống store.
+		if store.gotSub != "045C100001-1" {
+			t.Errorf("store nhận sub = %q, cần 045C100001-1", store.gotSub)
+		}
+	})
+
+	t.Run("không có trường P&L trong DTO", func(t *testing.T) {
+		rec := doRead(t, h, "/api/v1/trading/reports/positions?sub_account_no=045C100001-1", tok)
+		// Thiếu hệ số nhân (`commodities.contract_size` rỗng) nên báo P&L = 0 là
+		// khẳng định sai. Trường đó không được tồn tại trong API.
+		for _, banned := range []string{"pnl", "PnL", "unrealized", "realized"} {
+			if strings.Contains(rec.Body.String(), banned) {
+				t.Errorf("DTO chứa %q dù chưa có hệ số nhân: %s", banned, rec.Body.String())
+			}
+		}
+	})
+
+	t.Run("tiểu khoản của người khác thì 403, cùng mã", func(t *testing.T) {
+		a := doRead(t, h, "/api/v1/trading/reports/positions?sub_account_no=045C999999-9", tok)
+		if a.Code != http.StatusForbidden {
+			t.Fatalf("status = %d, cần 403", a.Code)
+		}
+		code, _, _ := decodePage(t, a)
+		if code != ErrCodeTradeForbidden {
+			t.Errorf("mã lỗi = %q, cần %q", code, ErrCodeTradeForbidden)
+		}
+	})
+
+	t.Run("thiếu token thì 401", func(t *testing.T) {
+		rec := doRead(t, h, "/api/v1/trading/reports/positions?sub_account_no=045C100001-1", "")
+		if rec.Code != http.StatusUnauthorized {
+			t.Errorf("status = %d, cần 401", rec.Code)
+		}
+	})
 }

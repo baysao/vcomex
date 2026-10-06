@@ -15,8 +15,11 @@ import {
   fetchOrderHistory,
   fetchTradeHistory,
   TradeHistoryEntry,
+  fetchPositions,
+  OpenPosition,
 } from '@/lib/reportApi';
 import NoSourcePanel from '@/components/account/NoSourcePanel';
+import PositionsTable from '@/components/account/PositionsTable';
 import ReportSection, { ReportState } from '@/components/account/ReportSection';
 import {
   AssetSummaryDetail,
@@ -60,6 +63,23 @@ export default function AccountManagementPage() {
     items: [],
     total: 0,
   });
+  // 07-19: vị thế đang mở (suy ra từ `order_matches`). Tách khỏi `cashState` vì nó
+  // là nguồn khác, và tab 1 hiển thị cả hai.
+  const [positionsState, setPositionsState] = useState<ReportState<OpenPosition>>({
+    status: 'idle',
+    items: [],
+    total: 0,
+  });
+
+  const loadPositions = React.useCallback(async () => {
+    setPositionsState((s) => ({ ...s, status: 'loading' }));
+    try {
+      const r = await fetchPositions(subNo);
+      setPositionsState({ status: 'ready', items: r.items, total: r.page.total });
+    } catch (e) {
+      setPositionsState({ status: 'error', items: [], total: 0, error: e instanceof Error ? e.message : 'lỗi không xác định' });
+    }
+  }, [subNo]);
 
   const loadCash = React.useCallback(async () => {
     setCashState((s) => ({ ...s, status: 'loading' }));
@@ -154,7 +174,8 @@ export default function AccountManagementPage() {
     if (activeTab === 'CASH_STATEMENT' && cashState.status === 'idle') void loadCash();
     if (activeTab === 'ORDERS' && ordersState.status === 'idle') void loadOrders();
     if (activeTab === 'TRADES' && tradesState.status === 'idle') void loadTrades();
-  }, [activeTab, cashState.status, ordersState.status, tradesState.status, loadCash, loadOrders, loadTrades]);
+    if (activeTab === 'ASSET' && positionsState.status === 'idle') void loadPositions();
+  }, [activeTab, cashState.status, ordersState.status, tradesState.status, positionsState.status, loadCash, loadOrders, loadTrades, loadPositions]);
 
   const tabStyle = (active: boolean): React.CSSProperties => ({
     padding: '12px 16px', display: 'flex', alignItems: 'center', gap: 8,
@@ -243,12 +264,26 @@ export default function AccountManagementPage() {
               Backoffice), nên chưa tổng hợp được tài sản. Thuộc `07-19`.
               Giữ `MOCK_ASSET_SUMMARY` ở đây là hiển thị số tài chính bịa cho khách —
               đúng dạng lỗi "nút chỉ diễn" đã dính nhiều lần trong dự án. */}
-          {activeTab === 'ASSET' && (
-            <NoSourcePanel
-              title="Tổng quan tài sản chưa có nguồn dữ liệu"
-              detail="Hệ thống chưa có bảng vị thế (positions) nên chưa tổng hợp được NAV. Đang xây ở plan 07-19."
-            />
-          )}
+{activeTab === 'ASSET' && (
+              // 07-19: vị thế đọc thật. Phần NAV / P&L tạm tính vẫn nói rõ là chưa có
+              // nguồn vì thiếu hệ số nhân (`commodities.contract_size` rỗng) — không điền
+              // số bịa để lấp chỗ trống.
+              <>
+                <ReportSection
+                  state={positionsState}
+                  onReload={loadPositions}
+                  loadingLabel="Đang tải vị thế…"
+                  emptyLabel="Tiểu khoản này chưa có vị thế đang mở."
+                  errorLabel="Không tải được vị thế:"
+                >
+                  <PositionsTable positions={positionsState.items} />
+                </ReportSection>
+                <NoSourcePanel
+                  title="Tổng tài sản ròng và lãi/lỗ tạm tính chưa có nguồn dữ liệu"
+                  detail="Công thức định giá cần hệ số nhân của hợp đồng, mà cấu trúc danh mục hiện chưa có giá trị cho trường đó. Vị thế và giá vốn ở trên là số thật; phần định giá sẽ bổ sung khi có dữ liệu danh mục từ MXV."
+                />
+              </>
+            )}
           {activeTab === 'CASH_STATEMENT' && (
             <ReportSection
               state={cashState}

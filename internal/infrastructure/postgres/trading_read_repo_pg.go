@@ -91,14 +91,22 @@ type PgInvestorReportStore struct {
 	// đây sẽ bắt phải tạo thêm một instance PG — tức là **hai** adapter cho cùng bảng.
 	orders    port.OrderRepository
 	customers port.CustomerRepository
+	// 07-19: vị thế đọc từ bảng `positions` (projection của `order_matches`). Nhận
+	// interface để test handler dùng được fake, đúng như ba thành phần trên.
+	positions port.PositionReadPort
 }
 
 func NewPgInvestorReportStore(
 	cash *PgTradingReadRepository,
 	orders port.OrderRepository,
 	customers port.CustomerRepository,
+	positions port.PositionReadPort,
 ) *PgInvestorReportStore {
-	return &PgInvestorReportStore{cash: cash, orders: orders, customers: customers}
+	return &PgInvestorReportStore{cash: cash, orders: orders, customers: customers, positions: positions}
+}
+
+func (s *PgInvestorReportStore) ListPositions(ctx context.Context, subAccountNo string) ([]*entity.OpenPosition, error) {
+	return s.positions.ListPositions(ctx, subAccountNo)
 }
 
 func (s *PgInvestorReportStore) ListCashStatements(ctx context.Context, subAccountNo string, limit, offset int) ([]*entity.CashTransaction, int, error) {

@@ -208,6 +208,46 @@ export async function fetchCashStatements(
   };
 }
 
+export interface PositionRow {
+  contract_code: string;
+  side: string;
+  quantity: number;
+  avg_cost_price: string;
+  total_fee_vnd: string;
+}
+
+/** 07-19: vị thế đang mở, suy ra từ `order_matches`.
+ *
+ *  ⚠ KHÔNG có trường P&L — và đây là cố ý, không phải thiếu sót. Công thức P&L của
+ *  `entity.Position` nhân với `Multiplier`, mà `commodities.contract_size` hiện rỗng
+ *  nên không có hệ số nhân. Trả 0 ở đây sẽ là khẳng định sai cho nhà đầu tư (một lỗi
+ *  đã bắt được ở `07-18` khi status `SENT` bị hiện thành "Đã Khớp"). Thêm P&L sau khi
+ *  có nguồn hệ số nhân, đừng thêm trường rỗng để "có chỗ điền". */
+export interface OpenPosition {
+  contractCode: string;
+  side: 'BUY' | 'SELL';
+  quantity: number;
+  avgCostPrice: number;
+  totalFeeVND: number;
+}
+
+export async function fetchPositions(
+  subAccountNo: string
+): Promise<{ items: OpenPosition[]; page: ReportPage }> {
+  const raw = await fetchReport<PositionRow>('/positions', { sub_account_no: subAccountNo });
+  return {
+    items: raw.items.map((r) => ({
+      contractCode: r.contract_code,
+      side: r.side === 'SELL' ? 'SELL' : 'BUY',
+      quantity: r.quantity,
+      // Parse ở đây — `reportApi.ts` là chỗ DUY NHẤT được phép (07-18 AC-5).
+      avgCostPrice: toNum(r.avg_cost_price),
+      totalFeeVND: toNum(r.total_fee_vnd),
+    })),
+    page: raw.page,
+  };
+}
+
 export async function fetchBankAccounts(
   subAccountNo: string
 ): Promise<{ items: BankAccount[]; page: ReportPage }> {

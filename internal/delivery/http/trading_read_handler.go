@@ -47,6 +47,9 @@ type InvestorReportStore interface {
 	ListOrders(ctx context.Context, filter port.OrderFilter) ([]*entity.BrokerOrder, int, error)
 	ListMatches(ctx context.Context, subAccountNo string, limit int) ([]*entity.OrderMatch, error)
 	GetBankAccountsByCustomerID(ctx context.Context, customerID string) ([]*entity.CustomerBankAccount, error)
+	// 07-19: vị thế đọc từ bảng `positions`. Không có trường P&L ở đây — xem
+	// `OpenPosition` để biết vì sao thiếu hệ số nhân thì không được trả số bịa.
+	ListPositions(ctx context.Context, subAccountNo string) ([]*entity.OpenPosition, error)
 }
 
 type TradingReadHandler struct {
@@ -64,6 +67,8 @@ func (h *TradingReadHandler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/trading/reports/bank-accounts", h.BankAccounts)
 	mux.HandleFunc("GET /api/v1/trading/reports/orders", h.OrderHistory)
 	mux.HandleFunc("GET /api/v1/trading/reports/trades", h.TradeHistory)
+	// 07-19: vị thế đang mở.
+	mux.HandleFunc("GET /api/v1/trading/reports/positions", h.Positions)
 }
 
 // subFromQuery lấy `sub_account_no` từ query string. Route đọc không có body, nên
@@ -315,4 +320,50 @@ func (h *TradingReadHandler) TradeHistory(w http.ResponseWriter, r *http.Request
 	// `ListMatches` có `limit` nhưng KHÔNG có total/offset (xem 07-18 Fact 11) ⇒
 	// `total` bằng số dòng trả về, ghi rõ trong SUMMARY là giới hạn đã biết.
 	WriteSuccess(w, map[string]any{"items": out, "page": reportPage{Total: len(out), Limit: limit, Offset: 0}})
+}
+
+// positionDTO là một vị thế đang mở, một phía một dòng.
+//
+// 07-19 (option-a): suy ra từ `order_matches`. **Không có trường P&L** — xem lý do ở
+// `entity.OpenPosition`: `commodities.contract_size` rỗng nên thiếu hệ số nhân, và
+// `CalculateUnrealizedPnL` nhân với hệ số đó. Trả P&L = 0 bây giờ là "khẳng định sai".
+//
+// `avg_cost_price` là giá vốn bình quân gia quyền, `total_fee_vnd` là tổng phí đã trả
+// trên hợp đồng đó — cả hai đều là `numeric` trong DB nên trả string qua `money4`.
+type positionDTO struct {
+	ContractCode string `json:"contract_code"`
+	Side         string `json:"side"` // BUY = long, SELL = short
+	Quantity     int64  `json:"quantity"`
+	AvgCostPrice string `json:"avg_cost_price"`
+	TotalFeeVND  string `json:"total_fee_vnd"`
+}
+
+// Positions trả vị thế đang mở của tiểu khoản, đã qua guard sở hữu như mọi route khác.
+func (h *TradingReadHandler) Positions(w http.ResponseWriter, r *http.Request) {
+	body, err := subFromQuery(r)
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, ErrCodeTradeValidation, err.Error())
+		return
+	}
+	ic, ok := authorizeInvestor(w, r, h.ownership, h.issuer, body)
+	if !ok {
+		return
+	}
+	rows, err := h.store.ListPositions(r.Context(), ic.SubNo)
+	if err != nil {
+		WriteError(w, http.StatusInternalServerError, ErrCodeTradeValidation, "không đọc được vị thế đang mở")
+		return
+	}
+	out := make([]positionDTO, 0, len(rows))
+	for _, p := range rows {
+		out = append(out, positionDTO{
+			ContractCode: p.ContractCode,
+			Side:         string(p.Side),
+			Quantity:     p.OpenQuantity,
+			AvgCostPrice: money4(p.AvgCostPrice),
+			TotalFeeVND:  money4(p.TotalFeeVND),
+		})
+	}
+	// Danh sách vị thế theo tiểu khoản thì ngắn, không phân trang: `total` = số dòng trả về.
+	WriteSuccess(w, map[string]any{"items": out, "page": reportPage{Total: len(out), Limit: len(out), Offset: 0}})
 }

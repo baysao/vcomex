@@ -890,11 +890,26 @@ func main() {
 	// `PgOrderRepository`/`PgCustomerRepository` đã có sẵn 3 trong 4 phương thức đọc
 	// (khảo sát 07-18 Fact 1) — chỉ truyền chung, KHÔNG viết lại.
 	if dbPool != nil {
+		// 07-19 (option-a): vị thế là **projection** của `order_matches`, nên phải
+		// dựng lại lúc khởi động, sau khi seed. Không dựng thì bảng `positions` rỗng
+		// và `/account` báo "chưa có vị thế" dù có khớp thật — đúng loại "màn trống
+		// trong khi dữ liệu có".
+		positionRepo := postgres.NewPgPositionRepository(dbPool)
+		if n, err := positionRepo.RebuildFromMatches(context.Background()); err != nil {
+			// Không chặn khởi động: đọc báo cáo khác vẫn dùng được. Nhưng phải nói
+			// to, vì im lặng thì màn vị thế rỗng mà không ai biết vì sao.
+			log.Printf("investor positions: KHONG dung duoc vi the tu order_matches: %v", err)
+		} else {
+			log.Printf("investor positions: da dung %d vi the tu order_matches "+
+				"(nguon suy ra, khong phai du lieu nhap tay)", n)
+		}
+
 		deliveryhttp.NewTradingReadHandler(
 			postgres.NewPgInvestorReportStore(
 				postgres.NewPgTradingReadRepository(dbPool),
 				orderBrokerRepo,
-				custRepo),
+				custRepo,
+				positionRepo),
 			postgres.NewPgInvestorOwnershipRepository(dbPool),
 			authIssuer).Register(mux)
 		log.Printf("investor reports: đăng ký /api/v1/trading/reports/* — chỉ đọc, có guard sở hữu")
