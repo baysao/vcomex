@@ -105,6 +105,12 @@ destination: `${apiOrigin}/api/v1/backoffice/security/:path*`,
             source: '/api/v1/trading/market/:path*',
             destination: `${apiOrigin}/api/v1/trading/market/:path*`,
           },
+          // 07-17: lệnh của nhà đầu tư. Endpoint hiện fail-closed (422) nhưng
+          // guard chạy thật nên vẫn cần proxy.
+          {
+            source: '/api/v1/trading/orders/:path*',
+            destination: `${apiOrigin}/api/v1/trading/orders/:path*`,
+          },
     ];
   },
 };

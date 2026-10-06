@@ -98,6 +98,46 @@ type Order struct {
 }
 
 // NewOrder khởi tạo lệnh mới ở trạng thái PENDING_SEND với xác thực invariant ban đầu
+// SetTimeInForce gán TimeInForce + ExpireDate cho lệnh (07-17 — đóng nợ 07-15).
+//
+// VÌ SAO LÀ SETTER chứ không phải tham số của `NewOrder`: `NewOrder` đã có 4 caller
+// không-test (`oco_manager.go`, `trailing_stop.go`, `place_order.go`) và hợp đồng
+// "TIF rỗng = DAY" là hành vi cũ đang chạy. Thêm tham số sẽ phải sửa cả 4 chỗ mà
+// không thêm giá trị gì; setter khớp đúng khuôn `SetConditional`/`SetOco`/
+// `SetTrailing` đã có sẵn trên aggregate này.
+//
+// HỢP ĐỒNG (khớp `BrokerOrder.Validate` ở `broker_order.go:99-104`):
+//   - tif rỗng ⇒ coi là DAY, và `expire` phải nil (thừa ngày hết hạn trên lệnh Day
+//     là dữ liệu vô nghĩa, giữ lại chỉ để sau này có người dựa vào).
+//   - tif ngoài tập 5 giá trị ⇒ lỗi tường minh, KHÔNG âm thầm rơi về Day — âm thầm
+//     là cách một lệnh FOK đi ra sàn thành Day mà không ai thấy.
+//   - GTD mà thiếu `expire`, hoặc `expire` đã qua ⇒ lỗi.
+func (o *Order) SetTimeInForce(tif TimeInForce, expire *time.Time) error {
+	normalized := tif
+	if normalized == "" {
+		normalized = TIFDay
+	}
+	switch normalized {
+	case TIFDay, TIFGTC, TIFIOC, TIFFOK:
+		if expire != nil {
+			return fmt.Errorf("%w: time_in_force=%s không được kèm expire_date", ErrOrderExpireDateRequired, normalized)
+		}
+	case TIFGTD:
+		if expire == nil {
+			return ErrOrderExpireDateRequired
+		}
+		if !expire.After(time.Now()) {
+			return ErrOrderExpireDateInPast
+		}
+	default:
+		return fmt.Errorf("%w: time_in_force=%q không hợp lệ (DAY/GTC/GTD/IOC/FOK)", ErrInvalidOrderStateTransition, tif)
+	}
+
+	o.TimeInForce = normalized
+	o.ExpireDate = expire
+	return nil
+}
+
 func NewOrder(
 	orderID int64,
 	clientOrderID string,

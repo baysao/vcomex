@@ -26,6 +26,10 @@ type PlaceOrderInput struct {
 	TrailOffset   *decimal.Decimal // Trailing Stop: biên độ trượt (12-03)
 	RefPrice      *decimal.Decimal // Trailing Stop: giá tham chiếu để khởi tạo stop (refPrice ∓ offset)
 	Quantity      int64
+	// TimeInForce + ExpireDate (07-17 — đóng nợ 07-15). Rỗng ⇒ DAY, giữ nguyên
+	// hành vi cũ cho mọi caller hiện có (OCO/trailing cũng không khai báo).
+	TimeInForce entity.TimeInForce
+	ExpireDate  *time.Time
 }
 
 // PlaceOrderOutput chứa kết quả trả về sau khi đặt lệnh thành công
@@ -151,6 +155,13 @@ func (uc *PlaceOrderUseCase) Execute(ctx context.Context, input PlaceOrderInput)
 	)
 	if err != nil {
 		return nil, fmt.Errorf("create order entity: %w", err)
+	}
+
+	// 3b. Gán TimeInForce/ExpireDate TRƯỚC bước 4 (risk) để lệnh sai bị chặn sớm,
+	// không tạo rác trong repo. Setter tự kiểm tra: TIF lạ / GTD thiếu ngày /
+	// ngày đã qua đều trả lỗi tường minh chứ không rơi về Day âm thầm.
+	if err := ord.SetTimeInForce(input.TimeInForce, input.ExpireDate); err != nil {
+		return nil, fmt.Errorf("time_in_force: %w", err)
 	}
 
 	// 4. Kiểm tra Pre-trade Risk In-Memory (< 2ms)

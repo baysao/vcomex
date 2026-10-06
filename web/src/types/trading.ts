@@ -4,7 +4,9 @@ export type OrderSide = 'BUY' | 'SELL';
 
 export type OrderType = 'LO' | 'MKT' | 'STP' | 'STL';
 
-export type TimeInForce = 'DAY' | 'IOC' | 'FOK';
+// 07-17: thêm GTC (Good Till Cancel) và GTD (Good Till Date). Trước đó thiếu cả hai
+// ⇒ không diễn đạt được đúng 5 giá trị mà `entity.TimeInForce` và FIX tag 59 dùng.
+export type TimeInForce = 'DAY' | 'GTC' | 'GTD' | 'IOC' | 'FOK';
 
 export type OrderStatus =
   | 'PENDING_NEW'

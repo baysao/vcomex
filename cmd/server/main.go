@@ -864,6 +864,20 @@ func main() {
 	} else {
 		log.Printf("investor market: DB_HOST unset — /api/v1/trading/market/quotes không khả dụng")
 	}
+	// Order API của nhà đầu tư (07-17). Endpoint **cố ý fail-closed**: guard sở
+	// hữu tiểu khoản chạy thật, còn bước đặt lệnh trả 422 `ERR_TRADE_005` vì
+	// `devRiskValidator` đang là no-op và `devFIXClient` chỉ trả mã giả — xem
+	// `investor_order_handler.go` và checkpoint `decision:mức-thật-api-đặt-lệnh`
+	// (option-b, 2026-10-06). KHÔNG đăng ký khi thiếu PG: guard cần đọc chuỗi
+	// `sub_accounts → customers → users`.
+	if dbPool != nil {
+		deliveryhttp.NewInvestorOrderHandler(
+			postgres.NewPgInvestorOwnershipRepository(dbPool),
+			authIssuer).Register(mux)
+		log.Printf("investor order: đăng ký /api/v1/trading/orders — guard sở hữu chạy thật, đặt lệnh trả 422 (chưa có risk thật / chưa nối MXV)")
+	} else {
+		log.Printf("investor order: DB_HOST unset — /api/v1/trading/orders không khả dụng (guard cần đọc chuỗi sở hữu trên PostgreSQL)")
+	}
 
 	// Health endpoints (Phase 17 / EPC-14, 17-01) cho K8s probes của 17-03.
 	// Đi qua cùng middleware như mọi route — không bypass.
