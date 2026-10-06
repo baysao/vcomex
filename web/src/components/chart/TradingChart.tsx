@@ -1,7 +1,20 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
-import { createChart, IChartApi, ISeriesApi, ColorType } from 'lightweight-charts';
+// 07-21 — nâng lightweight-charts 4.2.3 → 5.2.1.
+// V5 bỏ `addCandlestickSeries` / `addHistogramSeries`, thay bằng MỘT hàm `addSeries` nhận
+// **definition** của series. Truyền chuỗi `'Candlestick'` sẽ không đúng kiểu vì generic `T`
+// suy từ `SeriesDefinition<T>` — nên phải truyền hằng `CandlestickSeries`.
+// Còn lại giữ nguyên: `createChart`, `ISeriesApi<'Candlestick'>`, `ColorType`,
+// `priceScale()`, `subscribeCrosshairMove` — xem `07-21-PLAN.md` Facts 4-5.
+import {
+  createChart,
+  IChartApi,
+  ISeriesApi,
+  ColorType,
+  CandlestickSeries,
+  HistogramSeries,
+} from 'lightweight-charts';
 import { Contract, CandleData } from '@/types/trading';
 
 interface TradingChartProps {
@@ -111,7 +124,7 @@ export const TradingChart: React.FC<TradingChartProps> = ({ contract, candles })
     chartRef.current = chart;
 
     // Add Candlestick Series
-    const candleSeries = chart.addCandlestickSeries({
+    const candleSeries = chart.addSeries(CandlestickSeries, {
       upColor: '#0ecb81',
       downColor: '#f6465d',
       borderVisible: true,
@@ -123,7 +136,11 @@ export const TradingChart: React.FC<TradingChartProps> = ({ contract, candles })
     candleSeriesRef.current = candleSeries;
 
     // Add Volume Series
-    const volumeSeries = chart.addHistogramSeries({
+    // `priceScaleId: ''` là **overlay price scale** (cùng pane, scale ẩn). Đã xác minh v5 vẫn
+    // giữ cơ chế này: `priceScaleId?: string` còn trong option của series và chart có
+    // `overlayPriceScales`. Nếu `tsc` hoặc AC-4 (browser) báo hỏng thì chuyển sang pane
+    // riêng: `addSeries(HistogramSeries, opts, 1)`.
+    const volumeSeries = chart.addSeries(HistogramSeries, {
       priceFormat: {
         type: 'volume',
       },
