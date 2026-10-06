@@ -1,3 +1,5 @@
+import type { OrderStatus } from '@/lib/reportApi';
+
 export type MarginStatusLevel = 'SAFE' | 'WARNING' | 'CALL_MARGIN' | 'FORCE_CLOSE';
 
 export interface AssetSummaryDetail {
@@ -32,7 +34,11 @@ export interface OrderAuditRecord {
   orderType: 'LO' | 'MTL' | 'MKT' | 'STP' | 'STP-L';
   price: number;
   quantity: number;
-  status: 'FILLED' | 'PARTIAL' | 'CANCELLED' | 'REJECTED' | 'EXPIRED';
+  // 07-18: dùng chung `OrderStatus` với `reportApi.ts` (một nguồn sự thật).
+  // Trước đây union cũ thiếu PENDING/APPROVED/SENT và dùng chính tả khác
+  // ('PARTIAL'/'CANCELLED') nên phải ép status, dẫn tới hiển thị sai
+  // (SENT -> "Đã Khớp").
+  status: OrderStatus;
   reason?: string;
   timeline: { time: string; status: string; note: string }[];
 }
@@ -45,8 +51,14 @@ export interface ExecutionRecord {
   side: 'BUY' | 'SELL';
   matchPrice: number;
   matchQty: number;
-  mxvFeeVND: number;
-  brokerFeeVND: number;
+  /**
+   * 07-18: MỘT cột phí, không tách MXV / môi giới.
+   *
+   * Trước đây có `mxvFeeVND` + `brokerFeeVND` lấy từ `MOCK_EXECUTIONS`. Bảng
+   * `order_matches` chỉ có MỘT cột `fee` — tách hai phí đó là **bịa số tài chính**.
+   * Đã bỏ và gộp lại thành `feeVND`. Khi nào sàn/phí tách bạch thật thì thêm lại.
+   */
+  feeVND: number;
   netValueUSD: number;
 }
 

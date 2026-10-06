@@ -12,10 +12,10 @@ const tdStyle: React.CSSProperties = { padding: 10 };
 
 export default function TradeHistoryTable({ executions }: TradeHistoryTableProps) {
   const totalVolume = executions.reduce((sum, item) => sum + item.matchQty, 0);
-  const totalFees = executions.reduce(
-    (sum, item) => sum + item.mxvFeeVND + item.brokerFeeVND,
-    0
-  );
+  // 07-18: `fee` là MỘT cột duy nhất trong `order_matches` — trước đây cộng
+  // `mxvFeeVND + brokerFeeVND` lấy từ mock, tức bịa ra một cách chia phí không có
+  // trong dữ liệu. Nay cộng đúng một cột.
+  const totalFees = executions.reduce((sum, item) => sum + item.feeVND, 0);
 
   return (
     <div style={{
@@ -67,9 +67,12 @@ export default function TradeHistoryTable({ executions }: TradeHistoryTableProps
               <th style={tdStyle}>CHIỀU</th>
               <th style={{ ...tdStyle, textAlign: 'right' }}>GIÁ KHỚP</th>
               <th style={{ ...tdStyle, textAlign: 'right' }}>KL KHỚP</th>
-              <th style={{ ...tdStyle, textAlign: 'right' }}>PHÍ MXV (VND)</th>
-              <th style={{ ...tdStyle, textAlign: 'right' }}>PHÍ TVKD (VND)</th>
-              <th style={{ ...tdStyle, textAlign: 'right' }}>GIÁ TRỊ (USD)</th>
+{/* 07-18: gộp "PHÍ MXV" + "PHÍ TVKD" thành một cột — `order_matches` chỉ có
+          một cột `fee`, nên tách là bịa số. */}
+          <th style={{ ...tdStyle, textAlign: 'right' }} title="Chưa tách được phí MXV và phí TVKD — bảng chỉ lưu một cột phí.">
+            PHÍ (VND)
+          </th>
+          <th style={{ ...tdStyle, textAlign: 'right' }}>GIÁ TRỊ (USD)</th>
             </tr>
           </thead>
           <tbody className="tabular-nums" style={{ fontFamily: 'var(--font-mono)' }}>
@@ -97,15 +100,17 @@ export default function TradeHistoryTable({ executions }: TradeHistoryTableProps
                       {item.matchPrice.toFixed(1)}
                     </td>
                     <td style={{ ...tdStyle, textAlign: 'right', color: 'var(--text-on-dark, #ffffff)' }}>{item.matchQty}</td>
-                    <td style={{ ...tdStyle, textAlign: 'right', color: 'var(--text-muted, #707a8a)' }}>
-                      {item.mxvFeeVND.toLocaleString('vi-VN')}
-                    </td>
-                    <td style={{ ...tdStyle, textAlign: 'right', color: 'var(--text-muted, #707a8a)' }}>
-                      {item.brokerFeeVND.toLocaleString('vi-VN')}
-                    </td>
-                    <td style={{ ...tdStyle, textAlign: 'right', fontWeight: 700, color: 'var(--text-on-dark, #ffffff)' }}>
-                      ${item.netValueUSD.toLocaleString('vi-VN')}
-                    </td>
+{/* 07-18: gộp 2 cột phí thành 1 — `order_matches` chỉ có
+                          cột `fee`, không tách được phí MXV và phí môi giới. */}
+                      <td
+                        style={{ ...tdStyle, textAlign: 'right', color: 'var(--text-muted, #707a8a)' }}
+                        title="Bảng order_matches chỉ có một cột phí; chưa tách được phí MXV và phí môi giới."
+                      >
+                        {item.feeVND.toLocaleString('vi-VN')}
+                      </td>
+                      <td style={{ ...tdStyle, textAlign: 'right', fontWeight: 700, color: 'var(--text-on-dark, #ffffff)' }}>
+                        ${item.netValueUSD.toLocaleString('vi-VN')}
+                      </td>
                   </tr>
                 );
               })

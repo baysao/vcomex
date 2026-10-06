@@ -7,6 +7,12 @@ import { Building2, AlertCircle, ArrowRight, ShieldCheck, CheckCircle2, Lock } f
 interface BankTransferFormProps {
   balance: FundBalanceSummary;
   bankAccounts: LinkedBankAccount[];
+  /**
+   * 07-18 (UAT-004): thông báo khi không tải được tài khoản ngân hàng.
+   * KHÔNG để trống âm thầm — dropdown rỗng mà không có lý do khiến người dùng tưởng
+   * họ không có tài khoản ngân hàng nào, trong khi thật ra là lỗi mạng/API.
+   */
+  bankAccountsError?: string;
   onSubmitTransfer: (req: Partial<FundTransferRequest>) => void;
 }
 
@@ -40,6 +46,7 @@ const bannerStyle = (accent: string, bg: string): React.CSSProperties => ({
 export default function BankTransferForm({
   balance,
   bankAccounts,
+  bankAccountsError,
   onSubmitTransfer,
 }: BankTransferFormProps) {
   const [selectedBankId, setSelectedBankId] = useState<string>(
@@ -192,6 +199,34 @@ export default function BankTransferForm({
           {/* Bank selector */}
           <div>
             <label style={fieldLabel}>Ngân Hàng Nhận Thụ Hưởng</label>
+            {/* 07-18: phân biệt 3 trạng thái — lỗi tải / không có tài khoản / có dữ liệu.
+                Gộp cả hai vào "không có" là khiến người dùng đi tìm vấn đề ở chỗ
+                không có vấn đề. */}
+            {bankAccountsError && (
+              <div
+                role="alert"
+                style={{
+                  padding: '8px 12px', marginBottom: 8, borderRadius: 'var(--radius-sm, 4px)',
+                  background: 'rgba(239, 68, 68, 0.12)',
+                  border: '1px solid rgba(239, 68, 68, 0.4)',
+                  color: 'var(--trading-down, #ef4444)', fontSize: 12,
+                }}
+              >
+                Không tải được tài khoản ngân hàng: {bankAccountsError}
+              </div>
+            )}
+            {!bankAccountsError && bankAccounts.length === 0 && (
+              <div
+                style={{
+                  padding: '8px 12px', marginBottom: 8, borderRadius: 'var(--radius-sm, 4px)',
+                  background: 'var(--canvas-dark, #0b0e11)',
+                  border: '1px solid var(--hairline-on-dark, #2b3139)',
+                  color: 'var(--text-muted, #707a8a)', fontSize: 12,
+                }}
+              >
+                Khách hàng chưa đăng ký tài khoản ngân hàng nào.
+              </div>
+            )}
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
               {bankAccounts.map((bank) => {
                 const active = selectedBankId === bank.bankId;

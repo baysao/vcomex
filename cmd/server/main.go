@@ -878,6 +878,22 @@ func main() {
 	} else {
 		log.Printf("investor order: DB_HOST unset — /api/v1/trading/orders không khả dụng (guard cần đọc chuỗi sở hữu trên PostgreSQL)")
 	}
+	// API đọc của nhà đầu tư (07-18): sao kê tiền, ngân hàng đã đăng ký, lịch sử đặt
+	// lệnh, lịch sử khớp lệnh. Dùng CHUNG guard với API đặt lệnh (`authorizeInvestor`).
+	// `PgOrderRepository`/`PgCustomerRepository` đã có sẵn 3 trong 4 phương thức đọc
+	// (khảo sát 07-18 Fact 1) — chỉ truyền chung, KHÔNG viết lại.
+	if dbPool != nil {
+		deliveryhttp.NewTradingReadHandler(
+			postgres.NewPgInvestorReportStore(
+				postgres.NewPgTradingReadRepository(dbPool),
+				orderBrokerRepo,
+				custRepo),
+			postgres.NewPgInvestorOwnershipRepository(dbPool),
+			authIssuer).Register(mux)
+		log.Printf("investor reports: đăng ký /api/v1/trading/reports/* — chỉ đọc, có guard sở hữu")
+	} else {
+		log.Printf("investor reports: DB_HOST unset — /api/v1/trading/reports/* không khả dụng")
+	}
 
 	// Health endpoints (Phase 17 / EPC-14, 17-01) cho K8s probes của 17-03.
 	// Đi qua cùng middleware như mọi route — không bypass.

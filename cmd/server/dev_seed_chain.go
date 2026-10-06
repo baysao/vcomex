@@ -198,6 +198,11 @@ func seedDevChain(ctx context.Context, pool *pgxpool.Pool, cfg devChainCfg) {
 
 	// --- 7. customer_bank_accounts (id la IDENTITY -> RETURNING) ---------
 	seedDevBankAccounts(ctx, pool, customerID, cfg)
+
+	// --- 8. lệnh + khớp lệnh MẪU (07-18) ------------------------------
+	if len(seededSubs) > 0 {
+		seedDevSampleOrders(ctx, pool, seededSubs[0], customerID)
+	}
 }
 
 // seedDevSubAccount tạo 1 tiểu khoản. `cash_balance_*` là NOT NULL nên bắt buộc
@@ -323,4 +328,96 @@ func seedDevBankAccounts(ctx context.Context, pool *pgxpool.Pool, customerID str
 		return
 	}
 	log.Printf("dev chain seed: customer_bank_accounts created (id=%d)", id)
+}
+
+// ---------------------------------------------------------------------------
+// seedDevSampleOrders (07-18) — lệnh và khớp lệnh MẪU cho tiểu khoản dev.
+//
+// ⚠ ĐÂY KHÔNG PHẢI LỊCH SỬ THẬT. Toàn bộ là số liệu mẫu để màn hình có gì hiển
+// thị và để test có dữ liệu. Đừng dùng để kết luận khách hàng đã giao dịch gì.
+//
+// VÌ SAO ĐỌC TỪ `broker_orders`: `entity.Order` (đi qua PlaceOrderUseCase + FIX
+// 35=D) **chưa có bảng riêng** — không có bảng `orders`, chỉ có `broker_orders`.
+// `PgOrderRepository` cũng chỉ ghi `broker_orders` xuống PostgreSQL, phần
+// `entity.Order` nằm trong RAM. Đây là nguồn TẠM, đã ghi ở 07-17 §4 và SUMMARY
+// 07-18. Khi có bảng `orders`, đổi nguồn ở `TradingReadPort`, không đổi API.
+//
+// `maker_id`/`checker_id` khác nhau để không vi phạm SoD (SoD được kiểm ở tầng
+// service, không có CHECK ở DB — nhưng dữ liệu mẫu cũng phải sạch).
+// devSampleOrder là một lệnh mẫu. `matchedQty == 0` ⇒ không tạo dòng `order_matches`.
+type devSampleOrder struct {
+	id, contract, side, status string
+	quantity                   int64
+	price                      string
+	matchedQty                 int64
+}
+
+func seedDevSampleOrders(ctx context.Context, pool *pgxpool.Pool, subNo, customerID string) {
+	samples := []devSampleOrder{
+		// FILLED + khớp đủ: dòng khớp lệnh có dữ liệu đầy đủ.
+		{"DEV-ORD-0001", "ZLEK25", "BUY", "FILLED", 3, "1040.5000", 3},
+		// PARTIAL_FILLED + khớp một phần: lịch sử khớp phải hiện số lượng < lệnh.
+		{"DEV-ORD-0002", "ZLEK25", "SELL", "PARTIAL_FILLED", 5, "1038.0000", 2},
+		// SENT, chưa khớp: lịch sử đặt lệnh có dòng, lịch sử khớp thì không.
+		{"DEV-ORD-0003", "ZLEK25", "BUY", "SENT", 1, "1042.0000", 0},
+		// CANCELED: để UI không chỉ toàn trạng thái "thành công".
+		{"DEV-ORD-0004", "ZCEU26", "SELL", "CANCELED", 2, "650.0000", 0},
+	}
+
+	created := 0
+	for _, s := range samples {
+		var exists bool
+		if err := pool.QueryRow(ctx,
+			`SELECT EXISTS(SELECT 1 FROM broker_orders WHERE order_id = $1)`, s.id).Scan(&exists); err != nil {
+			log.Printf("dev sample orders: kiem tra %q that bai: %v", s.id, err)
+			return
+		}
+		if exists {
+			continue
+		}
+		_, err := pool.Exec(ctx,
+			`INSERT INTO broker_orders
+			   (order_id, sub_account_no, customer_id, side, order_type, contract_code,
+			    quantity, price, status, maker_id, checker_id, version_id)
+			 VALUES ($1,$2,$3,$4,'LO',$5,$6,$7,$8,'dev-seed-maker','dev-seed-checker',1)`,
+			s.id, subNo, customerID, s.side, s.contract, s.quantity,
+			decimal.RequireFromString(s.price), s.status)
+		if err != nil {
+			log.Printf("dev sample orders: tao %s that bai: %v", s.id, err)
+			continue
+		}
+		created++
+
+		if s.matchedQty <= 0 {
+			continue
+		}
+		matchID := "DEV-MTCH-" + s.id[len("DEV-ORD-"):]
+		var mExists bool
+		if err := pool.QueryRow(ctx,
+			`SELECT EXISTS(SELECT 1 FROM order_matches WHERE match_id = $1)`, matchID).Scan(&mExists); err != nil || mExists {
+			continue
+		}
+		if _, err := pool.Exec(ctx,
+			`INSERT INTO order_matches
+			   (match_id, order_id, sub_account_no, contract_code, side, quantity, price, fee)
+			 VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+			matchID, s.id, subNo, s.contract, s.side, s.matchedQty,
+			decimal.RequireFromString(s.price), decimal.RequireFromString("12.5000")); err != nil {
+			log.Printf("dev sample orders: tao khop %s that bai: %v", matchID, err)
+		}
+	}
+	if created > 0 {
+		log.Printf("dev sample orders: %d lenh MAU + %d dong khop lenh da tao cho %s (so lieu mau, khong phai lich su that)",
+			created, countMatched(samples), subNo)
+	}
+}
+
+func countMatched(samples []devSampleOrder) int {
+	n := 0
+	for _, s := range samples {
+		if s.matchedQty > 0 {
+			n++
+		}
+	}
+	return n
 }

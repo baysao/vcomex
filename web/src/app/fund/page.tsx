@@ -8,40 +8,67 @@ import MXVFundTransferForm from '@/components/fund/MXVFundTransferForm';
 import InternalTransferForm from '@/components/fund/InternalTransferForm';
 import FundHistoryTable from '@/components/fund/FundHistoryTable';
 import { LinkedBankAccount, FundBalanceSummary, FundTransferRequest } from '@/types/fund';
+import { fetchBankAccounts, BankAccount } from '@/lib/reportApi';
+import { useAuth } from '@/context/AuthContext';
+// 07-18: `useTradingState().account.subAccountNo` là `'045C000123-1'` hardcode
+// từ 07-09 (mã khách + "-1") — guard sở hữu chặn 403. Sub thật nằm ở phiên.
 import { Wallet, ArrowDownUp, Building2, RefreshCw, History } from 'lucide-react';
 
-const MOCK_BANK_ACCOUNTS: LinkedBankAccount[] = [
-  {
-    bankId: 'BANK-01',
-    bankCode: 'VCB',
-    bankName: 'Ngân hàng TMCP Ngoại Thương Việt Nam (Vietcombank)',
-    accountNo: '1012345678',
-    accountName: 'NGUYEN VAN A',
-    branch: 'Sở Giao Dịch Hà Nội',
-    isDefault: true,
-    dailyLimitVND: 500000000,
-  },
-  {
-    bankId: 'BANK-02',
-    bankCode: 'BIDV',
-    bankName: 'Ngân hàng TMCP Đầu tư và Phát triển Việt Nam',
-    accountNo: '2151000998877',
-    accountName: 'NGUYEN VAN A',
-    branch: 'Chi nhánh Cầu Giấy',
-    isDefault: false,
-    dailyLimitVND: 500000000,
-  },
-];
-
-const MOCK_SUB_ACCOUNTS = ['045C000123-1', '045C000123-2', '045C000123-3'];
+// 07-18 (UAT-004): `MOCK_BANK_ACCOUNTS` và `MOCK_SUB_ACCOUNTS` ĐÃ BỎ. Trước đây
+// `/fund` hiện tài khoản ngân hàng và danh sách tiểu khoản của NGƯỜI KHÁC — số tài
+// khoản `045C000123-1..-3` không thuộc nhà đầu tư đang đăng nhập, và tên ngân hàng
+// bịa. Nay đọc từ API thật, có guard kiểm chủ tiểu khoản.
 
 export default function FundManagementPage() {
   const { account, wsLatencyMs, wsConnected } = useTradingState();
   const [activeTab, setActiveTab] = useState<'MXV' | 'BANK' | 'INTERNAL' | 'HISTORY'>('MXV');
 
+  // 07-18: ngân hàng lấy từ API. Tiểu khoản lấy từ `subAccounts` của AuthContext
+  // (đã là tiểu khoản thật của investor) — không cần API riêng cho danh sách này.
+  const [bankAccounts, setBankAccounts] = useState<LinkedBankAccount[]>([]);
+  const [bankError, setBankError] = useState<string>('');
+  const { subAccounts, activeSubAccount } = useAuth();
+  const subAccountOptions = subAccounts.map((s) => s.subAccountNo);
+  // Sub thật lấy từ phiên đăng nhập — đây cũng là nguồn của header nên đổi sub ở
+  // header thì báo cáo ngân hàng theo sub đó.
+  const activeSubNo = activeSubAccount?.subAccountNo ?? '';
+
+  const loadBankAccounts = React.useCallback(async () => {
+    setBankError('');
+    if (!activeSubNo) {
+      setBankAccounts([]);
+      setBankError('Chưa có tiểu khoản nào trong phiên đăng nhập');
+      return;
+    }
+    try {
+      const res = await fetchBankAccounts(activeSubNo);
+      setBankAccounts(
+        res.items.map((b: BankAccount, idx: number) => ({
+          bankId: `BANK-${idx + 1}`,
+          bankCode: b.bankCode,
+          bankName: b.bankName,
+          accountNo: b.accountNumber,
+          accountName: b.accountHolder,
+          // Cột `branch` và hạn mức/ngày KHÔNG có trong bảng
+          // `customer_bank_accounts` — để rỗng thay vì bịa số.
+          branch: '',
+          isDefault: b.isDefault,
+          dailyLimitVND: 0,
+        }))
+      );
+    } catch (e) {
+      setBankAccounts([]);
+      setBankError(e instanceof Error ? e.message : 'Không tải được tài khoản ngân hàng');
+    }
+  }, [activeSubNo]);
+
+  React.useEffect(() => {
+    void loadBankAccounts();
+  }, [loadBankAccounts]);
+
   // Dynamic balance state for demonstration
   const [fundBalance, setFundBalance] = useState<FundBalanceSummary>({
-    subAccountNo: account.subAccountNo,
+    subAccountNo: activeSubNo || account.subAccountNo,
     cashTVKDVND: account.cashTVKD,
     usableCashTVKDVND: account.cashTVKD,
     cashMXVVND: account.cashMXV,
@@ -210,7 +237,8 @@ export default function FundManagementPage() {
           {activeTab === 'BANK' && (
             <BankTransferForm
               balance={fundBalance}
-              bankAccounts={MOCK_BANK_ACCOUNTS}
+              bankAccounts={bankAccounts}
+              bankAccountsError={bankError}
               onSubmitTransfer={handleCreateTransfer}
             />
           )}
@@ -218,7 +246,7 @@ export default function FundManagementPage() {
           {activeTab === 'INTERNAL' && (
             <InternalTransferForm
               balance={fundBalance}
-              subAccounts={MOCK_SUB_ACCOUNTS}
+              subAccounts={subAccountOptions}
               onSubmitTransfer={handleCreateTransfer}
             />
           )}

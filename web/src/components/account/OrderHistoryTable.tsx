@@ -18,7 +18,10 @@ function statusBadgeStyle(status: string): React.CSSProperties {
   switch (status) {
     case 'FILLED':
       return { ...base, background: 'var(--trading-up-bg, rgba(14,203,129,0.12))', color: 'var(--trading-up, #0ecb81)' };
-    case 'PARTIAL':
+    case 'PARTIAL_FILLED':
+    case 'PENDING':
+    case 'APPROVED':
+    case 'SENT':
       return { ...base, background: 'rgba(252,213,53,0.12)', color: 'var(--primary, #fcd535)' };
     case 'REJECTED':
       return { ...base, background: 'var(--trading-down-bg, rgba(246,70,93,0.12))', color: 'var(--trading-down, #f6465d)' };
@@ -36,15 +39,24 @@ export default function OrderHistoryTable({ orders }: OrderHistoryTableProps) {
     return ord.status === statusFilter;
   });
 
-  const getStatusBadge = (status: string) => {
-    const label =
-      status === 'FILLED' ? 'Đã Khớp'
-      : status === 'PARTIAL' ? 'Khớp Part'
-      : status === 'CANCELLED' ? 'Đã Hủy'
-      : status === 'REJECTED' ? 'Từ Chối'
-      : status;
-    return <span style={statusBadgeStyle(status)}>{label}</span>;
-  };
+  // 07-18: nhãn theo đúng từ khoá DB, không gộp trạng thái. Trước đây
+    // 'SENT'/'PENDING' bị đổi thành 'Đã Khớp' — investor thấy lệnh chưa khớp
+    // nhưng bị báo đã khớp.
+    const ORDER_STATUS_LABELS: Record<string, string> = {
+      PENDING: 'Chờ Duyệt',
+      APPROVED: 'Đã Duyệt',
+      SENT: 'Đã Gửi Sàn',
+      PARTIAL_FILLED: 'Khớp Một Phần',
+      FILLED: 'Đã Khớp',
+      CANCELED: 'Đã Hủy',
+      REJECTED: 'Từ Chối',
+      EXPIRED: 'Hết Hạn',
+    };
+
+    const getStatusBadge = (status: string) => {
+      const label = ORDER_STATUS_LABELS[status] ?? status;
+      return <span style={statusBadgeStyle(status)}>{label}</span>;
+    };
 
   const toggleExpand = (id: string) => {
     setExpandedOrderId((prev) => (prev === id ? null : id));
@@ -82,10 +94,11 @@ export default function OrderHistoryTable({ orders }: OrderHistoryTableProps) {
             }}
           >
             <option value="ALL">Tất cả Trạng Thái Lệnh</option>
-            <option value="FILLED">Đã Khớp Toàn Bộ</option>
-            <option value="PARTIAL">Khớp Một Phần</option>
-            <option value="CANCELLED">Đã Hủy</option>
-            <option value="REJECTED">Từ Chối</option>
+            {Object.entries(ORDER_STATUS_LABELS).map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
           </select>
         </div>
       </div>

@@ -3,42 +3,19 @@
 import React, { useState } from 'react';
 import { AccountHeader } from '@/components/layout/AccountHeader';
 import { useTradingState } from '@/hooks/useTradingState';
-import OnlineConfirmationModal, { UnconfirmedOrder } from '@/components/utilities/OnlineConfirmationModal';
+import NoSourcePanel from '@/components/account/NoSourcePanel';
 import PriceAlertModal from '@/components/utilities/PriceAlertModal';
 import { Wrench, Bell, FileCheck } from 'lucide-react';
 
-const MOCK_UNCONFIRMED_ORDERS: UnconfirmedOrder[] = [
-  {
-    orderId: 'ORD-8801',
-    orderTime: '2026-09-25 14:15:20',
-    contractCode: 'ZWEU24',
-    side: 'BUY',
-    price: 580.0,
-    quantity: 2,
-    matchPrice: 580.0,
-    matchQty: 2,
-    status: 'FILLED',
-  },
-  {
-    orderId: 'ORD-8802',
-    orderTime: '2026-09-25 11:30:45',
-    contractCode: 'CLEV24',
-    side: 'SELL',
-    price: 74.5,
-    quantity: 1,
-    matchPrice: 74.5,
-    matchQty: 1,
-    status: 'FILLED',
-  },
-];
+// 07-18: đã bỏ `MOCK_UNCONFIRMED_ORDERS` + `OnlineConfirmationModal` ở trang này.
+// Danh sách bịa `ORD-8801`/`ORD-8802` kèm form PIN/OTP mà `handleConfirmAll` chỉ
+// `console.log` khiến nhà đầu tư tưởng đã ký được lệnh thật. Không có nguồn
+// trạng thái ký nên hiện "chưa có nguồn"; `OnlineConfirmationModal` được giữ lại
+// cho kế hoạch xác nhận lệnh sau này.
 
 export default function UtilitiesPage() {
   const { account, wsLatencyMs, wsConnected } = useTradingState();
   const [activeTab, setActiveTab] = useState<'CONFIRMATION' | 'PRICE_ALERTS'>('CONFIRMATION');
-
-  const handleConfirmAll = (pin: string, otp: string) => {
-    console.log('Confirmed all orders with PIN & OTP');
-  };
 
   const tabStyle = (active: boolean): React.CSSProperties => ({
     padding: '12px 16px', display: 'flex', alignItems: 'center', gap: 8,
@@ -98,9 +75,9 @@ export default function UtilitiesPage() {
         {/* Content */}
         <div>
           {activeTab === 'CONFIRMATION' && (
-            <OnlineConfirmationModal
-              unconfirmedOrders={MOCK_UNCONFIRMED_ORDERS}
-              onConfirmAll={handleConfirmAll}
+            <NoSourcePanel
+              title="Xác nhận lệnh online chưa có nguồn dữ liệu"
+              detail="Hệ thống chưa lưu trạng thái khách đã ký phiếu, nên chưa xác định được phiếu nào còn chờ xác nhận. Tính năng này sẽ nối vào nguồn thật ở kế hoạch riêng."
             />
           )}
 

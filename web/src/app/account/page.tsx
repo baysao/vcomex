@@ -3,12 +3,21 @@
 import React, { useState } from 'react';
 import { AccountHeader } from '@/components/layout/AccountHeader';
 import { useTradingState } from '@/hooks/useTradingState';
+import { useAuth } from '@/context/AuthContext';
 import AssetSummaryView from '@/components/account/AssetSummaryView';
 import CashStatementTable from '@/components/account/CashStatementTable';
 import OrderHistoryTable from '@/components/account/OrderHistoryTable';
 import TradeHistoryTable from '@/components/account/TradeHistoryTable';
 import RealizedPnLTable from '@/components/account/RealizedPnLTable';
-import OnlineConfirmationModal from '@/components/utilities/OnlineConfirmationModal';
+
+import {
+  fetchCashStatements,
+  fetchOrderHistory,
+  fetchTradeHistory,
+  TradeHistoryEntry,
+} from '@/lib/reportApi';
+import NoSourcePanel from '@/components/account/NoSourcePanel';
+import ReportSection, { ReportState } from '@/components/account/ReportSection';
 import {
   AssetSummaryDetail,
   CashLedgerEntry,
@@ -18,122 +27,134 @@ import {
 } from '@/types/report';
 import { UserCheck, PieChart, FileText, ListFilter, Activity, TrendingUp, CheckSquare } from 'lucide-react';
 
-const MOCK_ASSET_SUMMARY: AssetSummaryDetail = {
-  subAccountNo: '045C000123-1',
-  totalEquityVND: 512400000,
-  cashTVKDVND: 150000000,
-  cashMXVVND: 350000000,
-  openPnLUSD: 500,
-  openPnLVND: 12400000,
-  initialMarginVND: 148750000,
-  maintenanceMarginVND: 119000000,
-  usableMarginVND: 213650000,
-  marginRatio: 42.5,
-  statusLevel: 'SAFE',
-};
-
-const MOCK_CASH_LEDGER: CashLedgerEntry[] = [
-  {
-    transactionId: 'LEDGER-8801',
-    timestamp: '2026-09-25 14:30:10',
-    transactionType: 'Nộp ký quỹ MXV',
-    description: 'Chuyển tiền từ Tiền mặt TVKD sang Ký quỹ MXV',
-    amountVND: -100000000,
-    runningBalanceVND: 150000000,
-  },
-  {
-    transactionId: 'LEDGER-8802',
-    timestamp: '2026-09-25 10:15:22',
-    transactionType: 'Chốt Lãi Vị Thế',
-    description: 'Tất toán vị thế ZWEU24 (2 Lô)',
-    amountVND: 24800000,
-    runningBalanceVND: 250000000,
-  },
-  {
-    transactionId: 'LEDGER-8803',
-    timestamp: '2026-09-24 16:00:00',
-    transactionType: 'Phí Giao Dịch',
-    description: 'Trừ phí giao dịch MXV và TVKD phiên 24/09',
-    amountVND: -700000,
-    runningBalanceVND: 225200000,
-  },
-];
-
-const MOCK_ORDER_HISTORY: OrderAuditRecord[] = [
-  {
-    orderId: 'ORD-10089',
-    time: '2026-09-25 14:10:02',
-    contractCode: 'ZWEU24',
-    side: 'BUY',
-    orderType: 'LO',
-    price: 580.25,
-    quantity: 2,
-    status: 'FILLED',
-    timeline: [
-      { time: '14:10:02.102', status: 'PENDING', note: 'Gửi lệnh từ Client Web Trading' },
-      { time: '14:10:02.115', status: 'SENT', note: 'Order Engine chuyển tiếp MXV Gateway' },
-      { time: '14:10:02.145', status: 'MATCHED', note: 'Khớp toàn bộ 2 lô @ 580.25' },
-    ],
-  },
-  {
-    orderId: 'ORD-10090',
-    time: '2026-09-25 11:05:40',
-    contractCode: 'CLEV24',
-    side: 'SELL',
-    orderType: 'STP-L',
-    price: 72.5,
-    quantity: 1,
-    status: 'CANCELLED',
-    timeline: [
-      { time: '11:05:40.012', status: 'PENDING', note: 'Gửi lệnh Stop-Limit' },
-      { time: '11:15:00.000', status: 'CANCELLED', note: 'Khách hàng chủ động hủy lệnh' },
-    ],
-  },
-];
-
-const MOCK_EXECUTIONS: ExecutionRecord[] = [
-  {
-    executionId: 'FILL-99012',
-    orderId: 'ORD-10089',
-    matchTime: '2026-09-25 14:10:02.145',
-    contractCode: 'ZWEU24',
-    side: 'BUY',
-    matchPrice: 580.25,
-    matchQty: 2,
-    mxvFeeVND: 250000,
-    brokerFeeVND: 100000,
-    netValueUSD: 58025,
-  },
-];
-
-const MOCK_REALIZED_PNL: RealizedPnLEntry[] = [
-  {
-    contractCode: 'ZWEU24',
-    totalClosedQty: 4,
-    avgOpenPrice: 575.0,
-    avgClosePrice: 585.0,
-    grossPnLUSD: 1000,
-    grossPnLVND: 24800000,
-    totalFeeVND: 1400000,
-    netPnLVND: 23400000,
-  },
-  {
-    contractCode: 'CLEV24',
-    totalClosedQty: 1,
-    avgOpenPrice: 75.2,
-    avgClosePrice: 74.0,
-    grossPnLUSD: -1200,
-    grossPnLVND: -29760000,
-    totalFeeVND: 350000,
-    netPnLVND: -30110000,
-  },
-];
 
 export default function AccountManagementPage() {
   const { account, wsLatencyMs, wsConnected } = useTradingState();
   const [activeTab, setActiveTab] = useState<
     'ASSET' | 'CASH_STATEMENT' | 'ORDERS' | 'TRADES' | 'REALIZED_PNL' | 'CONFIRM'
   >('ASSET');
+
+  // 07-18 (UAT-003): 3 tab đọc API thật. Tiền được parse MỘT LẦN trong `reportApi.ts`
+  // rồi đưa vào đây dạng số — component không tự parse lại.
+  // 07-18: sub account lấy từ PHIÊN ĐĂNG NHẬP (`activeSubAccount`), KHÔNG lấy
+  // `useTradingState().account.subAccountNo` — value đó là `'045C000123-1'`
+  // hardcode từ 07-09 (mã khách + "-1"), guard sở hữu từ chối 403. Nguồn đúng
+  // cũng là nguồn của header nên đổi sub ở header là đổi cả báo cáo này.
+  const { activeSubAccount } = useAuth();
+  const subNo = activeSubAccount?.subAccountNo ?? '';
+  // 07-18: state lưu theo kiểu mà COMPONENT dùng (`CashLedgerEntry` /
+  // `OrderAuditRecord` / `ExecutionRecord`), đã map từ DTO thô trong `reportApi.ts`.
+  // Nhờ vậy không phải ép kiểu ở chỗ render.
+  const [cashState, setCashState] = useState<ReportState<CashLedgerEntry>>({
+    status: 'idle',
+    items: [],
+    total: 0,
+  });
+  const [ordersState, setOrdersState] = useState<ReportState<OrderAuditRecord>>({
+    status: 'idle',
+    items: [],
+    total: 0,
+  });
+  const [tradesState, setTradesState] = useState<ReportState<ExecutionRecord>>({
+    status: 'idle',
+    items: [],
+    total: 0,
+  });
+
+  const loadCash = React.useCallback(async () => {
+    setCashState((s) => ({ ...s, status: 'loading' }));
+    try {
+      const r = await fetchCashStatements(subNo);
+      setCashState({
+        status: 'ready',
+        // Đổi tên field cho khớp `CashLedgerEntry`. KHÔNG parse ở đây — `reportApi.ts`
+        // đã parse đúng một lần.
+        items: r.items.map((x) => ({
+          transactionId: x.transactionId,
+          timestamp: x.occurredAt,
+          transactionType: x.transactionType,
+          description: x.description,
+          amountVND: x.amountVND,
+          runningBalanceVND: x.runningBalanceVND,
+          referenceNo: x.referenceNo,
+        })),
+        total: r.page.total,
+      });
+    } catch (e) {
+      setCashState({ status: 'error', items: [], total: 0, error: e instanceof Error ? e.message : 'lỗi không xác định' });
+    }
+  }, [subNo]);
+
+  const loadOrders = React.useCallback(async () => {
+    setOrdersState((s) => ({ ...s, status: 'loading' }));
+    try {
+      const r = await fetchOrderHistory(subNo);
+      setOrdersState({
+        status: 'ready',
+        items: r.items.map((x) => {
+          // 07-18: `status` truyền THẲNG từ DB. Bản đầu ép `SENT`/`APPROVED`/
+          // `PENDING` thành `'FILLED'` để lấy vừa union UI cũ, hậu quả là
+          // `DEV-ORD-0003` (status thật `SENT`) hiện "Đã Khớp". `types/report.ts`
+          // đã đổi union sang đúng `broker_orders_status_check` nên không cần ép.
+          const typeMap: Record<string, OrderAuditRecord['orderType']> = {
+            LO: 'LO',
+            MKT: 'MKT',
+            STP: 'STP',
+            STL: 'STP-L',
+          };
+          // `timeline` dựng từ CỐT CÓ THẬT trong `broker_orders`
+          // (`created_at`/`approved_at`/`rejected_at`). Không bịa mốc thời gian.
+          const timeline: OrderAuditRecord['timeline'] = [{ time: x.placedAt, status: 'Đặt lệnh', note: x.status }];
+          return {
+            orderId: x.orderId,
+            time: x.placedAt,
+            contractCode: x.contractCode,
+            side: (x.side === 'SELL' ? 'SELL' : 'BUY') as OrderAuditRecord['side'],
+            orderType: typeMap[x.orderType] ?? 'LO',
+            price: x.price,
+            quantity: x.quantity,
+            status: x.status,
+            reason: x.rejectReason,
+            timeline,
+          };
+        }),
+        total: r.page.total,
+      });
+    } catch (e) {
+      setOrdersState({ status: 'error', items: [], total: 0, error: e instanceof Error ? e.message : 'lỗi không xác định' });
+    }
+  }, [subNo]);
+
+  const loadTrades = React.useCallback(async () => {
+    setTradesState((s) => ({ ...s, status: 'loading' }));
+    try {
+      const r = await fetchTradeHistory(subNo);
+      setTradesState({
+        status: 'ready',
+        items: r.items.map((x) => ({
+          executionId: x.matchId,
+          orderId: x.orderId,
+          matchTime: x.matchedAt,
+          contractCode: x.contractCode,
+          side: (x.side === 'SELL' ? 'SELL' : 'BUY') as ExecutionRecord['side'],
+          matchPrice: x.matchPrice,
+          matchQty: x.matchQty,
+          feeVND: x.feeVND,
+          netValueUSD: x.netValueUSD,
+        })),
+        total: r.page.total,
+      });
+    } catch (e) {
+      setTradesState({ status: 'error', items: [], total: 0, error: e instanceof Error ? e.message : 'lỗi không xác định' });
+    }
+  }, [subNo]);
+
+  // Chỉ tải khi tab được mở — không tải trước 3 báo cáo cho tab đang xem.
+  React.useEffect(() => {
+    if (activeTab === 'CASH_STATEMENT' && cashState.status === 'idle') void loadCash();
+    if (activeTab === 'ORDERS' && ordersState.status === 'idle') void loadOrders();
+    if (activeTab === 'TRADES' && tradesState.status === 'idle') void loadTrades();
+  }, [activeTab, cashState.status, ordersState.status, tradesState.status, loadCash, loadOrders, loadTrades]);
 
   const tabStyle = (active: boolean): React.CSSProperties => ({
     padding: '12px 16px', display: 'flex', alignItems: 'center', gap: 8,
@@ -205,8 +226,9 @@ export default function AccountManagementPage() {
           </button>
 
           {/* 07-10-FIX F4 — Xác nhận lệnh mở được từ tab Tài khoản (guide §3.4.1
-              đặt dưới Tài khoản → Thanh toán, không chỉ ở /utilities).
-              Dùng chung `OnlineConfirmationModal`, không nhân bản logic. */}
+              đặt dưới Tài khoản → Thanh toán, không chỉ ở /utilities). 07-18: tab
+              này hiện `NoSourcePanel` vì chưa có nguồn trạng thái ký — xem chú
+              thích cạnh nội dung bên dưới. */}
           <button type="button" onClick={() => setActiveTab('CONFIRM')} style={tabStyle(activeTab === 'CONFIRM')}>
             <CheckSquare style={{ width: 16, height: 16 }} />
             <span>6. Xác Nhận Lệnh</span>
@@ -215,22 +237,71 @@ export default function AccountManagementPage() {
 
         {/* Tab Content Rendering */}
         <div>
-          {activeTab === 'ASSET' && <AssetSummaryView asset={MOCK_ASSET_SUMMARY} />}
-          {activeTab === 'CASH_STATEMENT' && (
-            <CashStatementTable entries={MOCK_CASH_LEDGER} />
+          {/* 07-18: tab 1 (Tổng quan tài sản) chuyển sang `NoSourcePanel`. Lý do:
+              PostgreSQL KHÔNG có bảng `positions` (chỉ có `positions_for_force_close`,
+              `position_closures`, `position_cost_basis` — đều là bảng phụ cho một màn
+              Backoffice), nên chưa tổng hợp được tài sản. Thuộc `07-19`.
+              Giữ `MOCK_ASSET_SUMMARY` ở đây là hiển thị số tài chính bịa cho khách —
+              đúng dạng lỗi "nút chỉ diễn" đã dính nhiều lần trong dự án. */}
+          {activeTab === 'ASSET' && (
+            <NoSourcePanel
+              title="Tổng quan tài sản chưa có nguồn dữ liệu"
+              detail="Hệ thống chưa có bảng vị thế (positions) nên chưa tổng hợp được NAV. Đang xây ở plan 07-19."
+            />
           )}
-          {activeTab === 'ORDERS' && <OrderHistoryTable orders={MOCK_ORDER_HISTORY} />}
-          {activeTab === 'TRADES' && <TradeHistoryTable executions={MOCK_EXECUTIONS} />}
+          {activeTab === 'CASH_STATEMENT' && (
+            <ReportSection
+              state={cashState}
+              onReload={loadCash}
+              loadingLabel="Đang tải sao kê tiền…"
+              emptyLabel="Tiểu khoản này chưa có giao dịch tiền nào."
+              errorLabel="Không tải được sao kê tiền:"
+            >
+              <CashStatementTable entries={cashState.items} />
+            </ReportSection>
+          )}
+          {activeTab === 'ORDERS' && (
+            <ReportSection
+              state={ordersState}
+              onReload={loadOrders}
+              loadingLabel="Đang tải lịch sử đặt lệnh…"
+              emptyLabel="Tiểu khoản này chưa có lệnh nào."
+              errorLabel="Không tải được lịch sử đặt lệnh:"
+            >
+              <OrderHistoryTable orders={ordersState.items} />
+            </ReportSection>
+          )}
+          {activeTab === 'TRADES' && (
+            <ReportSection
+              state={tradesState}
+              onReload={loadTrades}
+              loadingLabel="Đang tải lịch sử khớp lệnh…"
+              emptyLabel="Tiểu khoản này chưa có lệnh khớp nào."
+              errorLabel="Không tải được lịch sử khớp lệnh:"
+            >
+              <TradeHistoryTable executions={tradesState.items} />
+            </ReportSection>
+          )}
+          {/* 07-18: tab 5 (Lãi/Lỗ thực hiện) cũng chưa có nguồn — PG không có bảng
+              P&L chuẩn, chỉ có `order_matches` (fill, không có dấu vết đóng vị thế
+              hay giá vốn). Cùng `07-19`. `MOCK_REALIZED_PNL` không được hiển thị. */}
           {activeTab === 'REALIZED_PNL' && (
-            <RealizedPnLTable pnls={MOCK_REALIZED_PNL} />
+            <NoSourcePanel
+              title="Báo cáo Lãi/Lỗ thực hiện chưa có nguồn dữ liệu"
+              detail="Hệ thống chưa lưu giá vốn và dấu vết đóng vị thế, nên chưa tính được lãi/lỗ đã thực hiện. Đang xây ở plan 07-19."
+            />
           )}
           {activeTab === 'CONFIRM' && (
-            <OnlineConfirmationModal
-              unconfirmedOrders={[]}
-              onConfirmAll={() => {
-                // Chưa có backend xác nhận lệnh (07-16) — giữ chỗ, không giả vờ
-                // xác nhận được. Danh sách rỗng cho tới khi có API thật.
-              }}
+            // 07-18: KHÔNG truyền `unconfirmedOrders={[]}` vào
+            // `OnlineConfirmationModal` — với mảng rỗng, component hiện "Tất cả các
+            // phiếu lệnh giao dịch đã được ký xác nhận đầy đủ", tức khẳng định
+            // khách đã ký trong khi DB không lưu trạng thái ký. Đã khảo sát:
+            // `broker_orders`/`order_matches` không có cột nào ghi khách đã ký,
+            // và `PENDING` là chờ maker-checker Backoffice chứ không phải chờ
+            // khách. Nên hiện "chưa có nguồn" thay vì khẳng định sai.
+            <NoSourcePanel
+              title="Xác nhận lệnh online chưa có nguồn dữ liệu"
+              detail="Hệ thống chưa lưu trạng thái khách đã ký phiếu, nên không xác định được phiếu nào còn chờ xác nhận. Đã tách khỏi phạm vi 07-18 và đưa sang kế hoạch riêng."
             />
           )}
         </div>

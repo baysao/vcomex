@@ -111,6 +111,11 @@ destination: `${apiOrigin}/api/v1/backoffice/security/:path*`,
             source: '/api/v1/trading/orders/:path*',
             destination: `${apiOrigin}/api/v1/trading/orders/:path*`,
           },
+          // 07-18: báo cáo đọc của nhà đầu tư.
+          {
+            source: '/api/v1/trading/reports/:path*',
+            destination: `${apiOrigin}/api/v1/trading/reports/:path*`,
+          },
     ];
   },
 };

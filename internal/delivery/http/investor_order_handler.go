@@ -1,11 +1,8 @@
 package http
 
 import (
-	"crypto/subtle"
 	"encoding/json"
-	"errors"
 	"net/http"
-	"strconv"
 	"strings"
 
 	"fcom-trading-platform/internal/domain/port"
@@ -83,78 +80,6 @@ func (h *InvestorOrderHandler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/trading/orders/{clientOrderId}/modify", h.ModifyOrder)
 }
 
-// investorCtx là kết quả sau bước xác thực, dùng tiếp cho các bước sau.
-type investorCtx struct {
-	UserID int64
-	SubNo  string
-}
-
-// authorize chạy guard đầy đủ và TRẢ VỀ (không tự viết response) để mỗi route tự
-// quyết định bước kế tiếp — nhờ vậy guard là đường chạy thật trên mọi route,
-// kể cả những route cuối cùng chỉ trả 422.
-//
-// Gộp cả "tiểu khoản không tồn tại" lẫn "không phải của tôi" vào **cùng** mã 403:
-// nếu tách mã, client dò ra được tiểu khoản nào tồn tại (chống enumeration).
-func (h *InvestorOrderHandler) authorize(w http.ResponseWriter, r *http.Request, body subAccountNo) (investorCtx, bool) {
-	token, ok := BearerToken(r)
-	if !ok {
-		WriteError(w, http.StatusUnauthorized, ErrCodeTradeUnauthorized, "thiếu authorization header")
-		return investorCtx{}, false
-	}
-	userIDStr, role, err := h.issuer.Verify(token)
-	if err != nil {
-		WriteError(w, http.StatusUnauthorized, ErrCodeTradeUnauthorized, "token không hợp lệ hoặc đã hết hạn")
-		return investorCtx{}, false
-	}
-	// Token hợp lệ nhưng sai quần thể. Cố ý KHÔNG dùng RBACGuard — xem ghi chú đầu file.
-	if role != InvestorRoleClaim {
-		WriteError(w, http.StatusForbidden, ErrCodeTradeForbidden, "token không thuộc phía nhà đầu tư")
-		return investorCtx{}, false
-	}
-	userID, err := strconv.ParseInt(userIDStr, 10, 64)
-	if err != nil {
-		WriteError(w, http.StatusUnauthorized, ErrCodeTradeUnauthorized, "token không hợp lệ")
-		return investorCtx{}, false
-	}
-
-	sub := strings.TrimSpace(body.SubAccountNo)
-	if sub == "" {
-		WriteError(w, http.StatusBadRequest, ErrCodeTradeValidation, "thiếu sub_account_no")
-		return investorCtx{}, false
-	}
-
-	// Cả hai lỗi dưới đây cùng trả 403 + cùng mã — cố ý gộp (chống enumeration).
-	rec, err := h.ownership.FindOwnershipBySubAccount(r.Context(), sub)
-	if err != nil {
-		switch {
-		case errors.Is(err, port.ErrInvestorOwnershipNotFound),
-			errors.Is(err, port.ErrInvestorOwnershipUnresolved):
-			WriteError(w, http.StatusForbidden, ErrCodeTradeForbidden, "tiểu khoản không thuộc nhà đầu tư này")
-		default:
-			// Lỗi hạ tầng (DB down…) KHÔNG phải 403 — 403 sẽ khiến client tưởng mình
-			// không có quyền rồi ngừng thử. Phải là lỗi server.
-			WriteError(w, http.StatusInternalServerError, ErrCodeTradeValidation, "không tra cứu được quyền sở hữu tiểu khoản")
-		}
-		return investorCtx{}, false
-	}
-	if rec.UserID != userID {
-		WriteError(w, http.StatusForbidden, ErrCodeTradeForbidden, "tiểu khoản không thuộc nhà đầu tư này")
-		return investorCtx{}, false
-	}
-
-	// Q5 (2026-10-05): `call_pin` chỉ bắt buộc khi khách giao dịch qua điện thoại.
-	if rec.IsCallTrading {
-		supplied := strings.TrimSpace(body.CallPIN)
-		if supplied == "" || subtle.ConstantTimeCompare([]byte(supplied), []byte(rec.CallPIN)) != 1 {
-			// KHÔNG log `supplied`/`rec.CallPIN` ở đâu cả — mật khẩu giao dịch.
-			WriteError(w, http.StatusUnauthorized, ErrCodeTradeCallPINInvalid, "call_pin không đúng")
-			return investorCtx{}, false
-		}
-	}
-
-	return investorCtx{UserID: userID, SubNo: sub}, true
-}
-
 func (h *InvestorOrderHandler) notReady(w http.ResponseWriter) {
 	WriteError(w, http.StatusUnprocessableEntity, ErrCodeTradeNotReady,
 		"chưa có đường đặt lệnh thật: engine rủi ro trước giao dịch đang là no-op và "+
@@ -162,11 +87,6 @@ func (h *InvestorOrderHandler) notReady(w http.ResponseWriter) {
 }
 
 // --- DTO --------------------------------------------------------------------
-
-type subAccountNo struct {
-	SubAccountNo string `json:"sub_account_no"`
-	CallPIN      string `json:"call_pin"`
-}
 
 type placeOrderRequest struct {
 	SubAccountNo string `json:"sub_account_no"`
@@ -200,7 +120,7 @@ func (h *InvestorOrderHandler) PlaceOrder(w http.ResponseWriter, r *http.Request
 	}
 	// Guard trước, validate sau: kiểm quyền sở hữu là bước rẻ hơn và phải chạy
 	// trên mọi request.
-	if _, ok := h.authorize(w, r, subAccountNo{SubAccountNo: req.SubAccountNo, CallPIN: req.CallPIN}); !ok {
+	if _, ok := authorizeInvestor(w, r, h.ownership, h.issuer, subAccountNo{SubAccountNo: req.SubAccountNo, CallPIN: req.CallPIN}); !ok {
 		return
 	}
 	// Validate phần còn lại TRƯỚC khi trả 422, để lỗi đầu vào vẫn được báo đúng
@@ -242,7 +162,7 @@ func (h *InvestorOrderHandler) cancelOrModify(w http.ResponseWriter, r *http.Req
 		WriteError(w, http.StatusBadRequest, ErrCodeTradeValidation, "body không hợp lệ: "+err.Error())
 		return
 	}
-	if _, ok := h.authorize(w, r, req); !ok {
+	if _, ok := authorizeInvestor(w, r, h.ownership, h.issuer, req); !ok {
 		return
 	}
 	// Guard đã chạy thật; bước thao tác lệnh thì chưa tới được — xem notReady.
