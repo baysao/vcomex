@@ -82,7 +82,7 @@ func TestHistoryHandler_BadRequests400(t *testing.T) {
 	mux, token := newHistoryTestRig(t, &fakeHistoryProvider{})
 	for path, want := range map[string]string{
 		"/api/v1/trading/market/history?resolution=15m":                    "thieu symbol",
-		"/api/v1/trading/market/history?symbol=X&resolution=3m":            "resolution la",
+		"/api/v1/trading/market/history?symbol=X&resolution=90m":                 "resolution la",
 		"/api/v1/trading/market/history?symbol=X&resolution=15m&limit=abc": "limit sai",
 	} {
 		rr := doHistoryGet(t, mux, path, token)

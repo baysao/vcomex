@@ -56,10 +56,18 @@ var sactResolution = map[string]string{
 	"60m": "60", "1h": "60", "120m": "120", "2h": "120", "180m": "180",
 	"3h": "180", "240m": "240", "4h": "240", "1d": "D", "d": "D",
 	"1w": "W", "w": "W", "m": "M",
+	// Khung chữ hoa web ("1D"/"1W"/"1M") tra exact trước — vì lookup dưới
+	// lowercase nên "1M" sẽ rớt thành "1m" (1 phút) nếu thiếu key này.
+	// Bug thật (07-26): tháng biến thành phút.
+	"1D": "D", "1W": "W", "1M": "M",
 }
 
 func mapSACTResolution(tf string) string {
-	if r, ok := sactResolution[strings.ToLower(strings.TrimSpace(tf))]; ok {
+	tf = strings.TrimSpace(tf)
+	if r, ok := sactResolution[tf]; ok {
+		return r
+	}
+	if r, ok := sactResolution[strings.ToLower(tf)]; ok {
 		return r
 	}
 	return "15"

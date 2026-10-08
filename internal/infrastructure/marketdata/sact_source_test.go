@@ -182,7 +182,7 @@ func TestSACTQuote_MissSentinel(t *testing.T) {
 }
 
 func TestMapSACTResolution(t *testing.T) {
-	cases := map[string]string{"1m": "1", "5m": "5", "15m": "15", "1h": "60", "4h": "240", "1d": "D", "1w": "W", "M": "M", "bogus": "15", "": "15"}
+	cases := map[string]string{"1m": "1", "5m": "5", "15m": "15", "1h": "60", "4h": "240", "1d": "D", "1w": "W", "M": "M", "45m": "45", "2h": "120", "3h": "180", "1D": "D", "1W": "W", "1M": "M", "bogus": "15", "": "15"}
 	for in, want := range cases {
 		if got := mapSACTResolution(in); got != want {
 			t.Errorf("map(%q)=%q, muon %q", in, got, want)

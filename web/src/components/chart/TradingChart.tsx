@@ -28,7 +28,18 @@ interface TradingChartProps {
   candlesStatus?: 'loading' | 'live' | 'fallback';
 }
 
-const TIMEFRAMES = ['1m', '3m', '5m', '15m', '30m', '1h', '4h', '1D'] as const;
+const TIMEFRAME_GROUPS = [
+  { label: 'PHÚT', items: ['1m', '3m', '5m', '15m', '30m', '45m'] },
+  { label: 'GIỜ', items: ['1h', '2h', '3h', '4h'] },
+  { label: 'NGÀY', items: ['1D', '1W', '1M'] },
+] as const;
+
+const TIMEFRAME_LABELS: Record<string, string> = {
+  '1m': '1 phút', '3m': '3 phút', '5m': '5 phút', '15m': '15 phút',
+  '30m': '30 phút', '45m': '45 phút',
+  '1h': '1 giờ', '2h': '2 giờ', '3h': '3 giờ', '4h': '4 giờ',
+  '1D': '1 ngày', '1W': '1 tuần', '1M': '1 tháng',
+};
 
 type ChartColorTheme = 'dark' | 'light';
 
@@ -91,6 +102,7 @@ export const TradingChart: React.FC<TradingChartProps> = ({
   // 07-25: controlled khi consumer truyền timeframe (refetch ở hook),
   // uncontrolled như cũ khi không truyền.
   const [internalTimeframe, setInternalTimeframe] = useState<string>('15m');
+  const [tfMenuOpen, setTfMenuOpen] = useState(false);
   const activeTimeframe = activeTimeframeProp ?? internalTimeframe;
   const changeTimeframe = onTimeframeChange ?? setInternalTimeframe;
   const [hoveredCandle, setHoveredCandle] = useState<CandleData | null>(null);
@@ -302,24 +314,61 @@ export const TradingChart: React.FC<TradingChartProps> = ({
           </div>
         </div>
 
-        {/* Timeframe selector */}
-        <div style={{ display: 'flex', gap: '2px', backgroundColor: 'var(--canvas-dark)', padding: '2px', borderRadius: 'var(--radius-sm)' }}>
-          {TIMEFRAMES.map((tf) => (
-            <button
-              key={tf}
-              onClick={() => changeTimeframe(tf)}
-              style={{
-                padding: '2px 8px',
-                fontSize: '11px',
-                fontWeight: activeTimeframe === tf ? 600 : 400,
-                color: activeTimeframe === tf ? 'var(--primary)' : 'var(--text-muted)',
-                backgroundColor: activeTimeframe === tf ? 'var(--surface-elevated-dark)' : 'transparent',
-                borderRadius: 'var(--radius-xs)',
-              }}
-            >
-              {tf}
-            </button>
-          ))}
+        {/* Timeframe selector: nút hiện tại + menu nhóm (đóng khi chọn ngoài) */}
+        <div style={{ position: 'relative' }}>
+          <button
+            onClick={() => setTfMenuOpen((v) => !v)}
+            style={{
+              padding: '2px 8px',
+              fontSize: '11px',
+              fontWeight: 600,
+              color: 'var(--primary)',
+              backgroundColor: 'var(--canvas-dark)',
+              borderRadius: 'var(--radius-sm)',
+              border: 'none',
+              cursor: 'pointer',
+            }}
+          >
+            {TIMEFRAME_LABELS[activeTimeframe] ?? activeTimeframe} ▾
+          </button>
+          {tfMenuOpen && (
+            <>
+              <div
+                onClick={() => setTfMenuOpen(false)}
+                style={{ position: 'fixed', inset: 0, zIndex: 19 }}
+              />
+              <div
+                style={{
+                  position: 'absolute', right: 0, top: '100%', zIndex: 20,
+                  backgroundColor: 'var(--surface-elevated-dark)',
+                  borderRadius: 'var(--radius-sm)', padding: '4px', minWidth: '128px',
+                }}
+              >
+                {TIMEFRAME_GROUPS.map((g) => (
+                  <div key={g.label}>
+                    <div style={{ fontSize: '10px', color: 'var(--text-muted)', padding: '4px 8px 2px' }}>
+                      {g.label}
+                    </div>
+                    {g.items.map((tf) => (
+                      <div
+                        key={tf}
+                        onClick={() => { changeTimeframe(tf); setTfMenuOpen(false); }}
+                        style={{
+                          padding: '3px 8px', fontSize: '11px', cursor: 'pointer',
+                          fontWeight: activeTimeframe === tf ? 600 : 400,
+                          color: activeTimeframe === tf ? 'var(--primary)' : 'var(--text-body)',
+                          borderRadius: 'var(--radius-xs)',
+                          backgroundColor: activeTimeframe === tf ? 'var(--canvas-dark)' : 'transparent',
+                        }}
+                      >
+                        {TIMEFRAME_LABELS[tf] ?? tf}
+                      </div>
+                    ))}
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
         </div>
       </div>
 

@@ -601,9 +601,14 @@ export function useTradingState() {
     '5m': 60000,
     '15m': 120000,
     '30m': 180000,
+    '45m': 180000,
     '1h': 300000,
+    '2h': 300000,
+    '3h': 300000,
     '4h': 600000,
     '1D': 600000,
+    '1W': 600000,
+    '1M': 600000,
   };
   useEffect(() => {
     const contract = contracts.find((c) => c.symbol === selectedSymbol);
