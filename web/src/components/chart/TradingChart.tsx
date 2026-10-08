@@ -28,7 +28,7 @@ interface TradingChartProps {
   candlesStatus?: 'loading' | 'live' | 'fallback';
 }
 
-const TIMEFRAMES = ['1m', '5m', '15m', '1h', '1D'] as const;
+const TIMEFRAMES = ['1m', '3m', '5m', '15m', '30m', '1h', '4h', '1D'] as const;
 
 type ChartColorTheme = 'dark' | 'light';
 

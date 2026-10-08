@@ -597,9 +597,12 @@ export function useTradingState() {
   //   Refetch nền KHÔNG set loading (tránh flicker), tab ẩn thì bỏ qua.
   const REFETCH_BY_TIMEFRAME: Record<string, number> = {
     '1m': 30000,
+    '3m': 60000,
     '5m': 60000,
     '15m': 120000,
+    '30m': 180000,
     '1h': 300000,
+    '4h': 600000,
     '1D': 600000,
   };
   useEffect(() => {

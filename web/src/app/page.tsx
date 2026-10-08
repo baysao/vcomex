@@ -102,8 +102,9 @@ export default function TradingPlatformPage() {
         >
           {/* Top Center: TradingView Candlestick Chart */}
           <div className="panel-card" style={{ position: 'relative' }}>
-            {/* 07-13 AC-3: nến chart VẪN là dữ liệu mô phỏng (chưa có candle
-                store) — nhãn này cấm gỡ cho tới khi nến đọc từ API thật. */}
+            {/* Nến live từ API thì ẩn nhãn; fallback/loading (mock) thì hiện —
+                điều kiện cấm-gỡ của 07-13 đã tới: nến đọc từ API thật khi live. */}
+            {candlesStatus !== 'live' && (
             <span
               title="Nến hiển thị được sinh bằng dữ liệu mô phỏng trong trình duyệt, không phải giá sàn. Giá hiện tại (tick) đã đọc thật."
               style={{
@@ -121,6 +122,7 @@ export default function TradingPlatformPage() {
             >
               MÔ PHỎNG
             </span>
+            )}
             <TradingChart
               contract={selectedContract}
               candles={candles}

@@ -72,8 +72,8 @@ export default function TradingChartPage() {
             />
           </section>
           <section className="panel-card" style={{ position: 'relative', minHeight: 480 }}>
-            {/* 07-13 AC-3: nến VẪN là dữ liệu mô phỏng (chưa có candle store) —
-                nhãn này cấm gỡ cho tới khi nến đọc từ API thật. */}
+            {/* Như page.tsx: chỉ hiện khi nến KHÔNG live (mock/fallback). */}
+            {candlesStatus !== 'live' && (
             <span
               title="Nến hiển thị được sinh bằng dữ liệu mô phỏng trong trình duyệt, không phải giá sàn. Giá hiện tại (tick) đã đọc thật."
               style={{
@@ -84,6 +84,7 @@ export default function TradingChartPage() {
             >
               MÔ PHỎNG
             </span>
+            )}
             <TradingChart
               contract={selectedContract}
               candles={candles}

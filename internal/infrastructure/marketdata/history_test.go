@@ -18,10 +18,10 @@ func TestParseResolution(t *testing.T) {
 			t.Errorf("ParseResolution(%q)=%v, muon ok", r, err)
 		}
 	}
-	for _, bad := range []string{"3m", "1w", "D", "bogus", ""} {
+	for _, bad := range []string{"2h", "1w", "D", "bogus", ""} {
 		if _, err := ParseResolution(bad); err == nil {
 			t.Errorf("ParseResolution(%q) phai loi", bad)
-		} else if !strings.Contains(err.Error(), "1m|5m|15m|1h|1D") {
+		} else if !strings.Contains(err.Error(), "1m|3m|5m|15m|30m|1h|4h|1D") {
 			t.Errorf("err=%v, muon kem valid list", err)
 		}
 	}
@@ -109,7 +109,7 @@ func TestSACTHistory_UpstreamNotOK(t *testing.T) {
 func TestSACTHistory_BadResolution(t *testing.T) {
 	src, _ := NewSACTSource(SACTConfig{RestURL: "https://x.invalid", WSURL: "wss://x.invalid/y", Timeout: time.Second, PollEvery: 5 * time.Second})
 	defer src.Close()
-	if _, err := src.History(context.Background(), "X", "3m", 10); err == nil {
+	if _, err := src.History(context.Background(), "X", "2h", 10); err == nil {
 		t.Error("resolution la phai loi truoc khi goi mang")
 	}
 }
@@ -160,7 +160,7 @@ func TestMockHistory_MissAndBadResolution(t *testing.T) {
 	if _, err := m.History(ctx, "NOPE26", "15m", 10); err != persistence.ErrQuoteNotFound {
 		t.Errorf("ma la phai sentinel, duoc %v", err)
 	}
-	if _, err := m.History(ctx, "SI5COF27", "3m", 10); err == nil {
+	if _, err := m.History(ctx, "SI5COF27", "2h", 10); err == nil {
 		t.Error("resolution la phai loi")
 	}
 }

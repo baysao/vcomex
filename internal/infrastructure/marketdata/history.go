@@ -40,12 +40,14 @@ type HistoryProvider interface {
 var ErrBadResolution = fmt.Errorf("marketdata: resolution không hỗ trợ")
 
 // WebResolutions là bộ timeframe web TradingChart đang dùng — cũng là bộ duy
-// nhất endpoint history phục vụ ở plan này (mở rộng sau là plan khác).
-var WebResolutions = []string{"1m", "5m", "15m", "1h", "1D"}
+// nhất endpoint history phục vụ (đều có trong mapSACTResolution + SACT
+// supported_resolutions: 3m→3, 30m→30, 4h→240).
+var WebResolutions = []string{"1m", "3m", "5m", "15m", "30m", "1h", "4h", "1D"}
 
 // resolutionSeconds độ dài nến tính bằng giây (dùng align grid cho mock).
 var resolutionSeconds = map[string]int64{
-	"1m": 60, "5m": 300, "15m": 900, "1h": 3600, "1D": 86400,
+	"1m": 60, "3m": 180, "5m": 300, "15m": 900, "30m": 1800,
+	"1h": 3600, "4h": 14400, "1D": 86400,
 }
 
 // ParseResolution chuẩn hóa resolution web → mã SACT (qua mapSACTResolution
