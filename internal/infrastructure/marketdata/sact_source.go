@@ -16,6 +16,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"math/rand"
 	"net/http"
 	"net/url"
@@ -161,6 +162,9 @@ func (s *SACTSource) History(ctx context.Context, symbol, resolution string, lim
 	q.Set("symbol", symbol)
 	q.Set("resolution", sactRes)
 	q.Set("limit", fmt.Sprintf("%d", limit))
+	// SACT bắt buộc `to` (mốc kết thúc, unix giây) — thiếu thì 400
+	// "Required parameter 'to' is not present" (đúng station: to=now).
+	q.Set("to", fmt.Sprintf("%d", time.Now().Unix()))
 	req.URL.RawQuery = q.Encode()
 	req.Header.Set("x-devicetype", "WEB")
 	req.Header.Set("x-lang", "vi")
@@ -169,12 +173,16 @@ func (s *SACTSource) History(ctx context.Context, symbol, resolution string, lim
 		return nil, fmt.Errorf("sact history: %w", err)
 	}
 	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
+	if err != nil {
+		return nil, fmt.Errorf("sact history đọc body: %w", err)
+	}
 	var udf udfHistory
-	if err := json.NewDecoder(resp.Body).Decode(&udf); err != nil {
-		return nil, fmt.Errorf("sact history decode: %w", err)
+	if err := json.Unmarshal(body, &udf); err != nil {
+		return nil, fmt.Errorf("sact history decode (http=%d, symbol=%s): %w", resp.StatusCode, symbol, err)
 	}
 	if udf.S != "ok" || len(udf.T) == 0 {
-		return nil, fmt.Errorf("sact history: upstream trả s=%q (symbol=%s)", udf.S, symbol)
+		return nil, fmt.Errorf("sact history: upstream trả s=%q http=%d (symbol=%s) body=%.200s", udf.S, resp.StatusCode, symbol, strings.TrimSpace(string(body)))
 	}
 	n := len(udf.T)
 	for _, arr := range [][]json.Number{udf.O, udf.H, udf.L, udf.C, udf.V} {

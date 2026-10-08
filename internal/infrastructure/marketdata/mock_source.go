@@ -24,13 +24,16 @@ import (
 )
 
 // mockSeed: mã → giá gốc (decimal string, KHÔNG float — Rule #1).
+// Danh mục + giá khớp priceboard SACT live ngày 2026-10-08 (tradingDate
+// 20261008): 4 SI + 4 PL + 4 CP. Lưu ý live KHÔNG có CP2COV26/PL1NYV26
+// (station catalog cũ) mà có CP2COG27/PL1NYV27 — dùng sai mã là 404/502.
 var mockSeed = map[string]string{
-	// Bạc COMEX (~60 USD/oz).
-	"SI5COF27": "60.1200", "SI5COH27": "60.3500", "SI5COK27": "60.5800", "SI5COZ26": "61.0200",
-	// Bạch kim NYMEX (~1974 USD/oz).
-	"PL1NYF27": "1974.3000", "PL1NYJ27": "1978.1000", "PL1NYN27": "1982.6000", "PL1NYV26": "1968.9000",
-	// Đồng COMEX (~4.5 USD/lb).
-	"CP2COF27": "4.5120", "CP2COV26": "4.5280", "CP2COX26": "4.5410", "CP2COZ26": "4.5590",
+	// Bạc Nano ACM (~60 USD/oz).
+	"SI5COF27": "60.3400", "SI5COH27": "60.7450", "SI5COK27": "61.2400", "SI5COZ26": "60.0200",
+	// Bạch kim Nano ACM (~1640-1710 USD/oz).
+	"PL1NYF27": "1640.9000", "PL1NYJ27": "1661.5000", "PL1NYN27": "1681.3000", "PL1NYV27": "1707.9000",
+	// Đồng Nano ACM (~6.6 USD/lb).
+	"CP2COF27": "6.6750", "CP2COG27": "6.7205", "CP2COX26": "6.6045", "CP2COZ26": "6.6355",
 }
 
 func mustDec(s string) decimal.Decimal {

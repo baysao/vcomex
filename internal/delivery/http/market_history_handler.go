@@ -19,6 +19,7 @@ package http
 // ==============================================================================
 
 import (
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -132,6 +133,10 @@ func (h *MarketHistoryHandler) GetHistory(w http.ResponseWriter, r *http.Request
 		case strings.Contains(err.Error(), marketdata.ErrBadResolution.Error()):
 			WriteError(w, http.StatusBadRequest, ErrCodeMarketBadHistory, err.Error())
 		default:
+			// 07-26: log lý do nguồn hỏng (kèm s= của upstream trong err) để
+			// phân biệt "sai symbol / upstream no_data" với bug mapping mà
+			// không cần gọi tay upstream. Không log token/secret/URL.
+			log.Printf("market history: symbol=%s resolution=%s lỗi nguồn: %v", symbol, resolution, err)
 			WriteError(w, http.StatusBadGateway, ErrCodeMarketHistoryUpstream, "nguồn nến tạm hỏng, thử lại sau")
 		}
 		return

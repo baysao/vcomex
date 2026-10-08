@@ -85,6 +85,10 @@ func historyCheckHandler(t *testing.T, body string, status int) http.Handler {
 		if q.Get("symbol") == "" || q.Get("resolution") == "" || q.Get("limit") == "" {
 			t.Errorf("thieu query symbol/resolution/limit: %q", r.URL.RawQuery)
 		}
+		// SACT bắt buộc `to` (unix giây, ~hiện tại) — thiếu là 400 thật.
+		if q.Get("to") == "" {
+			t.Errorf("thieu query to (SACT 400): %q", r.URL.RawQuery)
+		}
 		w.WriteHeader(status)
 		fmt.Fprint(w, body)
 	})

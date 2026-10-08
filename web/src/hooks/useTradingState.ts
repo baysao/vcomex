@@ -55,16 +55,16 @@ const INITIAL_CONTRACTS: Contract[] = [
     multiplier: 1000,
     tickSize: 0.01,
     initialMarginVND: 120000000,
-    lastPrice: 60.12,
-    previousClose: 60.12,
+    lastPrice: 60.34,
+    previousClose: 60.34,
     change: 0,
     changePercent: 0,
-    bidPrice: 60.11,
+    bidPrice: 60.33,
     bidQty: 8,
-    askPrice: 60.13,
+    askPrice: 60.35,
     askQty: 12,
-    high: 60.12,
-    low: 60.12,
+    high: 60.34,
+    low: 60.34,
     volume: 0,
     lastUpdate: Date.now(),
   },
@@ -77,16 +77,16 @@ const INITIAL_CONTRACTS: Contract[] = [
     multiplier: 1000,
     tickSize: 0.01,
     initialMarginVND: 120000000,
-    lastPrice: 60.35,
-    previousClose: 60.35,
+    lastPrice: 60.745,
+    previousClose: 60.745,
     change: 0,
     changePercent: 0,
-    bidPrice: 60.34,
+    bidPrice: 60.735,
     bidQty: 8,
-    askPrice: 60.36,
+    askPrice: 60.755,
     askQty: 12,
-    high: 60.35,
-    low: 60.35,
+    high: 60.745,
+    low: 60.745,
     volume: 0,
     lastUpdate: Date.now(),
   },
@@ -99,16 +99,16 @@ const INITIAL_CONTRACTS: Contract[] = [
     multiplier: 1000,
     tickSize: 0.01,
     initialMarginVND: 120000000,
-    lastPrice: 60.58,
-    previousClose: 60.58,
+    lastPrice: 61.24,
+    previousClose: 61.24,
     change: 0,
     changePercent: 0,
-    bidPrice: 60.57,
+    bidPrice: 61.23,
     bidQty: 8,
-    askPrice: 60.59,
+    askPrice: 61.25,
     askQty: 12,
-    high: 60.58,
-    low: 60.58,
+    high: 61.24,
+    low: 61.24,
     volume: 0,
     lastUpdate: Date.now(),
   },
@@ -121,16 +121,16 @@ const INITIAL_CONTRACTS: Contract[] = [
     multiplier: 1000,
     tickSize: 0.01,
     initialMarginVND: 120000000,
-    lastPrice: 61.02,
-    previousClose: 61.02,
+    lastPrice: 60.02,
+    previousClose: 60.02,
     change: 0,
     changePercent: 0,
-    bidPrice: 61.01,
+    bidPrice: 60.01,
     bidQty: 8,
-    askPrice: 61.03,
+    askPrice: 60.03,
     askQty: 12,
-    high: 61.02,
-    low: 61.02,
+    high: 60.02,
+    low: 60.02,
     volume: 0,
     lastUpdate: Date.now(),
   },
@@ -143,16 +143,16 @@ const INITIAL_CONTRACTS: Contract[] = [
     multiplier: 10,
     tickSize: 0.1,
     initialMarginVND: 65000000,
-    lastPrice: 1974.3,
-    previousClose: 1974.3,
+    lastPrice: 1640.9,
+    previousClose: 1640.9,
     change: 0,
     changePercent: 0,
-    bidPrice: 1974.2,
+    bidPrice: 1640.8,
     bidQty: 6,
-    askPrice: 1974.4,
+    askPrice: 1641.0,
     askQty: 9,
-    high: 1974.3,
-    low: 1974.3,
+    high: 1640.9,
+    low: 1640.9,
     volume: 0,
     lastUpdate: Date.now(),
   },
@@ -165,16 +165,16 @@ const INITIAL_CONTRACTS: Contract[] = [
     multiplier: 10,
     tickSize: 0.1,
     initialMarginVND: 65000000,
-    lastPrice: 1978.1,
-    previousClose: 1978.1,
+    lastPrice: 1661.5,
+    previousClose: 1661.5,
     change: 0,
     changePercent: 0,
-    bidPrice: 1978.0,
+    bidPrice: 1661.4,
     bidQty: 6,
-    askPrice: 1978.2,
+    askPrice: 1661.6,
     askQty: 9,
-    high: 1978.1,
-    low: 1978.1,
+    high: 1661.5,
+    low: 1661.5,
     volume: 0,
     lastUpdate: Date.now(),
   },
@@ -187,38 +187,38 @@ const INITIAL_CONTRACTS: Contract[] = [
     multiplier: 10,
     tickSize: 0.1,
     initialMarginVND: 65000000,
-    lastPrice: 1982.6,
-    previousClose: 1982.6,
+    lastPrice: 1681.3,
+    previousClose: 1681.3,
     change: 0,
     changePercent: 0,
-    bidPrice: 1982.5,
+    bidPrice: 1681.2,
     bidQty: 6,
-    askPrice: 1982.7,
+    askPrice: 1681.4,
     askQty: 9,
-    high: 1982.6,
-    low: 1982.6,
+    high: 1681.3,
+    low: 1681.3,
     volume: 0,
     lastUpdate: Date.now(),
   },
   {
-    symbol: 'PL1NYV26',
-    name: 'Bạch kim Nano ACM 10/2026',
+    symbol: 'PL1NYV27',
+    name: 'Bạch kim Nano ACM 10/2027',
     group: 'METAL',
     exchange: 'ACM',
     currency: 'USD',
     multiplier: 10,
     tickSize: 0.1,
     initialMarginVND: 65000000,
-    lastPrice: 1968.9,
-    previousClose: 1968.9,
+    lastPrice: 1707.9,
+    previousClose: 1707.9,
     change: 0,
     changePercent: 0,
-    bidPrice: 1968.8,
+    bidPrice: 1707.8,
     bidQty: 6,
-    askPrice: 1969.0,
+    askPrice: 1708.0,
     askQty: 9,
-    high: 1968.9,
-    low: 1968.9,
+    high: 1707.9,
+    low: 1707.9,
     volume: 0,
     lastUpdate: Date.now(),
   },
@@ -231,38 +231,38 @@ const INITIAL_CONTRACTS: Contract[] = [
     multiplier: 2500,
     tickSize: 0.001,
     initialMarginVND: 95000000,
-    lastPrice: 4.512,
-    previousClose: 4.512,
+    lastPrice: 6.675,
+    previousClose: 6.675,
     change: 0,
     changePercent: 0,
-    bidPrice: 4.511,
+    bidPrice: 6.674,
     bidQty: 16,
-    askPrice: 4.513,
+    askPrice: 6.676,
     askQty: 11,
-    high: 4.512,
-    low: 4.512,
+    high: 6.675,
+    low: 6.675,
     volume: 0,
     lastUpdate: Date.now(),
   },
   {
-    symbol: 'CP2COV26',
-    name: 'Đồng Nano ACM 10/2026',
+    symbol: 'CP2COG27',
+    name: 'Đồng Nano ACM 02/2027',
     group: 'METAL',
     exchange: 'ACM',
     currency: 'USD',
     multiplier: 2500,
     tickSize: 0.001,
     initialMarginVND: 95000000,
-    lastPrice: 4.528,
-    previousClose: 4.528,
+    lastPrice: 6.7205,
+    previousClose: 6.7205,
     change: 0,
     changePercent: 0,
-    bidPrice: 4.527,
+    bidPrice: 6.7195,
     bidQty: 16,
-    askPrice: 4.529,
+    askPrice: 6.7215,
     askQty: 11,
-    high: 4.528,
-    low: 4.528,
+    high: 6.7205,
+    low: 6.7205,
     volume: 0,
     lastUpdate: Date.now(),
   },
@@ -275,16 +275,16 @@ const INITIAL_CONTRACTS: Contract[] = [
     multiplier: 2500,
     tickSize: 0.001,
     initialMarginVND: 95000000,
-    lastPrice: 4.541,
-    previousClose: 4.541,
+    lastPrice: 6.6045,
+    previousClose: 6.6045,
     change: 0,
     changePercent: 0,
-    bidPrice: 4.54,
+    bidPrice: 6.6035,
     bidQty: 16,
-    askPrice: 4.542,
+    askPrice: 6.6055,
     askQty: 11,
-    high: 4.541,
-    low: 4.541,
+    high: 6.6045,
+    low: 6.6045,
     volume: 0,
     lastUpdate: Date.now(),
   },
@@ -297,16 +297,16 @@ const INITIAL_CONTRACTS: Contract[] = [
     multiplier: 2500,
     tickSize: 0.001,
     initialMarginVND: 95000000,
-    lastPrice: 4.559,
-    previousClose: 4.559,
+    lastPrice: 6.6355,
+    previousClose: 6.6355,
     change: 0,
     changePercent: 0,
-    bidPrice: 4.558,
+    bidPrice: 6.6345,
     bidQty: 16,
-    askPrice: 4.56,
+    askPrice: 6.6365,
     askQty: 11,
-    high: 4.559,
-    low: 4.559,
+    high: 6.6355,
+    low: 6.6355,
     volume: 0,
     lastUpdate: Date.now(),
   },
@@ -360,9 +360,14 @@ function generateOrderBook(lastPrice: number, tickSize: number): OrderBookData {
   // Seeded PRNG (UAT-005): xem chú thích ở generateCandles. Seed khác để
   // 2 dãy không tương quan.
   const rand = mulberry32(HYDRATION_SEED ^ 0x9e37);
+  // Làm tròn theo tickSize thay vì toFixed(2) cứng — tick 0.001 (đồng) mà cắt
+  // 2 chữ số thì 6 mức sập còn 2-3 giá trị, vừa sai hiển thị vừa trùng key DOM.
+  const tickDecimals = Math.max(0, -Math.floor(Math.log10(tickSize) + 1e-9));
+  const roundTick = (v: number) =>
+    Number((Math.round(v / tickSize) * tickSize).toFixed(tickDecimals));
 
   for (let i = 1; i <= 6; i++) {
-    const bidPrice = +(lastPrice - i * tickSize).toFixed(2);
+    const bidPrice = roundTick(lastPrice - i * tickSize);
     const bidQty = Math.floor(rand() * 20) + 3;
     accBid += bidQty;
     bids.push({
@@ -372,7 +377,7 @@ function generateOrderBook(lastPrice: number, tickSize: number): OrderBookData {
       percentage: Math.min(100, (accBid / 80) * 100),
     });
 
-    const askPrice = +(lastPrice + i * tickSize).toFixed(2);
+    const askPrice = roundTick(lastPrice + i * tickSize);
     const askQty = Math.floor(rand() * 20) + 3;
     accAsk += askQty;
     asks.push({
@@ -388,7 +393,7 @@ function generateOrderBook(lastPrice: number, tickSize: number): OrderBookData {
     timestamp: Date.now(),
     bids,
     asks,
-    spread: +(tickSize * 2).toFixed(2),
+    spread: roundTick(tickSize * 2),
   };
 }
 
@@ -460,7 +465,7 @@ export function useTradingState() {
   const [contracts, setContracts] = useState<Contract[]>(INITIAL_CONTRACTS);
   const [selectedSymbol, setSelectedSymbol] = useState<string>('SI5COF27');
   const [candles, setCandles] = useState<CandleData[]>(() =>
-    generateCandles(60.12, 0.01)
+    generateCandles(60.34, 0.01)
   );
   // 07-25: timeframe + cache nến theo (symbol, timeframe). Nút timeframe ở chart
   // trước đây chỉ setState local (chết) — nay là nguồn refetch ở hook này.
@@ -472,7 +477,7 @@ export function useTradingState() {
   const [candlesStatus, setCandlesStatus] = useState<'loading' | 'live' | 'fallback'>('loading');
   const candlesReqRef = useRef(0);
   const [orderBook, setOrderBook] = useState<OrderBookData>(() =>
-    generateOrderBook(60.12, 0.01)
+    generateOrderBook(60.34, 0.01)
   );
 
   const [priceFlashMap, setPriceFlashMap] = useState<Record<string, 'up' | 'down'>>({});
@@ -587,10 +592,20 @@ export function useTradingState() {
   // - HISTORY_UNAVAILABLE (404 pg) / lỗi mạng ⇒ fallback mock, chart không trắng.
   // - 401 ⇒ giữ nến hiện tại (không giấu sai auth bằng mock mới).
   // - Request id tăng dần: đổi nhanh symbol/timeframe chỉ nhận response mới nhất.
+  // - Refetch định kỳ theo resolution + khi window focus (học station
+  //   useSfvnChartQuery): nến đã đóng và nến mới không thể chỉ nhờ WS tick.
+  //   Refetch nền KHÔNG set loading (tránh flicker), tab ẩn thì bỏ qua.
+  const REFETCH_BY_TIMEFRAME: Record<string, number> = {
+    '1m': 30000,
+    '5m': 60000,
+    '15m': 120000,
+    '1h': 300000,
+    '1D': 600000,
+  };
   useEffect(() => {
     const contract = contracts.find((c) => c.symbol === selectedSymbol);
     const fallback = () => {
-      setCandles(generateCandles(contract?.lastPrice ?? 60.12, contract?.tickSize ?? 0.01));
+      setCandles(generateCandles(contract?.lastPrice ?? 60.34, contract?.tickSize ?? 0.01));
       setCandlesStatus('fallback');
     };
     if (!isAuthenticated) {
@@ -599,32 +614,46 @@ export function useTradingState() {
     }
     const key = `${selectedSymbol}:${activeTimeframe}`;
     const cached = candlesCacheRef.current[key];
+    let dead = false;
+    const load = (quiet: boolean) => {
+      const myReq = ++candlesReqRef.current;
+      if (!quiet) setCandlesStatus('loading');
+      getHistory(selectedSymbol, activeTimeframe)
+        .then((fresh) => {
+          if (dead || candlesReqRef.current !== myReq) return;
+          if (fresh.length === 0) {
+            if (!quiet) fallback();
+            return;
+          }
+          candlesCacheRef.current[key] = fresh;
+          setCandles(fresh);
+          setCandlesStatus('live');
+        })
+        .catch((e: unknown) => {
+          if (dead || candlesReqRef.current !== myReq) return;
+          if (e instanceof AuthApiError && e.httpStatus === 401) return; // giữ nến hiện tại
+          if (!quiet) fallback();
+        });
+    };
+    // Key đã cache: hiện ngay, bỏ qua load đầu nhưng VẪN dựng timer/focus
+    // bên dưới để nến không đứng yên.
     if (cached) {
       setCandles(cached);
       setCandlesStatus('live');
-      return;
+    } else {
+      load(false);
     }
-    const myReq = ++candlesReqRef.current;
-    let dead = false;
-    setCandlesStatus('loading');
-    getHistory(selectedSymbol, activeTimeframe)
-      .then((fresh) => {
-        if (dead || candlesReqRef.current !== myReq) return;
-        if (fresh.length === 0) {
-          fallback();
-          return;
-        }
-        candlesCacheRef.current[key] = fresh;
-        setCandles(fresh);
-        setCandlesStatus('live');
-      })
-      .catch((e: unknown) => {
-        if (dead || candlesReqRef.current !== myReq) return;
-        if (e instanceof AuthApiError && e.httpStatus === 401) return; // giữ nến hiện tại
-        fallback();
-      });
+    const intervalMs = REFETCH_BY_TIMEFRAME[activeTimeframe] ?? 60000;
+    const timer = setInterval(() => {
+      if (document.hidden) return;
+      load(true);
+    }, intervalMs);
+    const onFocus = () => load(true);
+    window.addEventListener('focus', onFocus);
     return () => {
       dead = true;
+      clearInterval(timer);
+      window.removeEventListener('focus', onFocus);
     };
     // contracts cố ý vắng: chỉ giá seed cho fallback lúc chưa có gì; nến theo
     // endpoint + WS tick, không bám contracts để tránh refetch loop.
