@@ -20,6 +20,9 @@ export default function TradingPlatformPage() {
     selectedContract,
     selectedSymbol,
     candles,
+    activeTimeframe,
+    setActiveTimeframe,
+    candlesStatus,
     orderBook,
     priceFlashMap,
     account,
@@ -118,7 +121,13 @@ export default function TradingPlatformPage() {
             >
               MÔ PHỎNG
             </span>
-            <TradingChart contract={selectedContract} candles={candles} />
+            <TradingChart
+              contract={selectedContract}
+              candles={candles}
+              activeTimeframe={activeTimeframe}
+              onTimeframeChange={setActiveTimeframe}
+              candlesStatus={candlesStatus}
+            />
           </div>
 
           {/* Bottom Center: Portfolio Tabs (Positions & Orders) */}

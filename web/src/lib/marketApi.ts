@@ -71,3 +71,57 @@ export function listQuotes(): Promise<MarketQuote[]> {
 export function getQuote(code: string): Promise<MarketQuote> {
   return marketFetch<MarketQuote>(`/quotes/${encodeURIComponent(code)}`);
 }
+
+/** Mã lỗi client cho history vắng (server 404): caller fallback mock, KHÔNG
+ *  coi là lỗi auth hay lỗi mạng. */
+export const HISTORY_UNAVAILABLE = 'HISTORY_UNAVAILABLE';
+
+/** Nến endpoint `GET /market/history` (07-24): time số nguyên giây, giá/volume
+ *  chuỗi decimal ở wire — `Number()` tại BIÊN này (hiển thị chart, không vào
+ *  money path nào của server). */
+export interface MarketCandleDTO {
+  time: number;
+  open: string;
+  high: string;
+  low: string;
+  close: string;
+  volume: string;
+}
+
+export interface HistoryCandle {
+  time: number;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+}
+
+/** Nến lịch sử một mã theo resolution. Server 404 (pg không nến) ⇒ throw
+ *  HISTORY_UNAVAILABLE để caller fallback mock; 401 ⇒ throw auth (login lại,
+ *  không giấu bằng mock); lỗi khác ⇒ throw nguyên. */
+export async function getHistory(
+  symbol: string,
+  resolution: string,
+  limit?: number
+): Promise<HistoryCandle[]> {
+  const params = new URLSearchParams({ symbol, resolution });
+  if (limit !== undefined) params.set('limit', String(limit));
+  let dtos: MarketCandleDTO[];
+  try {
+    dtos = await marketFetch<MarketCandleDTO[]>(`/history?${params.toString()}`);
+  } catch (e) {
+    if (e instanceof AuthApiError && e.httpStatus === 404) {
+      throw new AuthApiError(HISTORY_UNAVAILABLE, 'Nguồn này không có nến lịch sử', 404, '');
+    }
+    throw e;
+  }
+  return dtos.map((d) => ({
+    time: d.time,
+    open: Number(d.open),
+    high: Number(d.high),
+    low: Number(d.low),
+    close: Number(d.close),
+    volume: Number(d.volume),
+  }));
+}

@@ -20,6 +20,12 @@ import { Contract, CandleData } from '@/types/trading';
 interface TradingChartProps {
   contract: Contract;
   candles: CandleData[];
+  // 07-25: timeframe nâng lên hook (nguồn refetch). Optional để tương thích —
+  // không truyền thì chart giữ state local như cũ (nút chết như trước).
+  activeTimeframe?: string;
+  onTimeframeChange?: (tf: string) => void;
+  // Trạng thái nguồn nến: loading/live/fallback. Không truyền ⇒ không overlay.
+  candlesStatus?: 'loading' | 'live' | 'fallback';
 }
 
 const TIMEFRAMES = ['1m', '5m', '15m', '1h', '1D'] as const;
@@ -70,13 +76,23 @@ function applyChartTheme(chart: IChartApi, theme: ChartColorTheme): void {
   });
 }
 
-export const TradingChart: React.FC<TradingChartProps> = ({ contract, candles }) => {
+export const TradingChart: React.FC<TradingChartProps> = ({
+  contract,
+  candles,
+  activeTimeframe: activeTimeframeProp,
+  onTimeframeChange,
+  candlesStatus,
+}) => {
   const chartContainerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const candleSeriesRef = useRef<ISeriesApi<'Candlestick'> | null>(null);
   const volumeSeriesRef = useRef<ISeriesApi<'Histogram'> | null>(null);
 
-  const [activeTimeframe, setActiveTimeframe] = useState<string>('15m');
+  // 07-25: controlled khi consumer truyền timeframe (refetch ở hook),
+  // uncontrolled như cũ khi không truyền.
+  const [internalTimeframe, setInternalTimeframe] = useState<string>('15m');
+  const activeTimeframe = activeTimeframeProp ?? internalTimeframe;
+  const changeTimeframe = onTimeframeChange ?? setInternalTimeframe;
   const [hoveredCandle, setHoveredCandle] = useState<CandleData | null>(null);
 
   useEffect(() => {
@@ -291,7 +307,7 @@ export const TradingChart: React.FC<TradingChartProps> = ({ contract, candles })
           {TIMEFRAMES.map((tf) => (
             <button
               key={tf}
-              onClick={() => setActiveTimeframe(tf)}
+              onClick={() => changeTimeframe(tf)}
               style={{
                 padding: '2px 8px',
                 fontSize: '11px',
@@ -342,7 +358,21 @@ export const TradingChart: React.FC<TradingChartProps> = ({ contract, candles })
       )}
 
       {/* Chart Canvas Area */}
-      <div ref={chartContainerRef} style={{ flex: 1, width: '100%', minHeight: '260px' }} />
+      <div ref={chartContainerRef} style={{ flex: 1, width: '100%', minHeight: '260px', position: 'relative' }}>
+        {/* 07-25: overlay tối thiểu — loading khi fetch, empty khi không nến.
+            Tái dùng màu chữ sẵn có, không design system mới. */}
+        {candles.length === 0 && (
+          <div
+            style={{
+              position: 'absolute', inset: 0, zIndex: 5, display: 'flex',
+              alignItems: 'center', justifyContent: 'center', fontSize: '12px',
+              color: 'var(--text-muted)', pointerEvents: 'none',
+            }}
+          >
+            {candlesStatus === 'loading' ? 'Đang tải nến…' : 'Chưa có dữ liệu nến'}
+          </div>
+        )}
+      </div>
     </div>
   );
 };

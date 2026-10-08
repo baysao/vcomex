@@ -15,14 +15,17 @@ import {
   OrderType,
 } from '@/types/trading';
 import { useMarketStream } from './useMarketStream';
-import { listQuotes, type MarketQuote } from '@/lib/marketApi';
+import { listQuotes, getHistory, type MarketQuote } from '@/lib/marketApi';
+import { AuthApiError } from '@/lib/authApi';
 import { useAuth } from '@/context/AuthContext';
 
 const USD_TO_VND = 25400;
 
 // 07-13: nguồn nào trong hook này VẪN là mô phỏng (chưa có backend).
 // UI phải đánh dấu 2 nguồn này để không thể nhầm thành dữ liệu thật (AC-3).
-// Nến thật + order-book L2 thật thuộc plan sau (cần candle store + API lệnh).
+// 07-25: nến ưu tiên endpoint `/market/history`; mock chỉ còn là fallback khi
+// endpoint 404 (pg không nến) hoặc lỗi mạng — order-book L2 thật vẫn thuộc
+// plan sau.
 export const SIMULATED_SOURCES = ['candles', 'dom'] as const;
 
 // 07-13: giá trị hiển thị mặc định cho dòng LIVE thêm từ backend.
@@ -457,6 +460,15 @@ export function useTradingState() {
   const [candles, setCandles] = useState<CandleData[]>(() =>
     generateCandles(432.5, 0.25)
   );
+  // 07-25: timeframe + cache nến theo (symbol, timeframe). Nút timeframe ở chart
+  // trước đây chỉ setState local (chết) — nay là nguồn refetch ở hook này.
+  const [activeTimeframe, setActiveTimeframe] = useState<string>('15m');
+  // Cache nến theo key để bấm qua lại không fetch lại. Ref (không phải
+  // state) để đọc trong effect mà không đưa vào deps (tránh refetch loop);
+  // setCandles đã đủ trigger render.
+  const candlesCacheRef = useRef<Record<string, CandleData[]>>({});
+  const [candlesStatus, setCandlesStatus] = useState<'loading' | 'live' | 'fallback'>('loading');
+  const candlesReqRef = useRef(0);
   const [orderBook, setOrderBook] = useState<OrderBookData>(() =>
     generateOrderBook(432.5, 0.25)
   );
@@ -567,6 +579,56 @@ export function useTradingState() {
     };
   }, [isAuthenticated]);
 
+  // 07-25: nến từ endpoint `/market/history` theo (symbol, timeframe).
+  // - Chưa đăng nhập ⇒ mock như cũ (đúng hành vi "mở lên chưa đăng nhập").
+  // - Cache theo key trong session: bấm qua lại không fetch lại.
+  // - HISTORY_UNAVAILABLE (404 pg) / lỗi mạng ⇒ fallback mock, chart không trắng.
+  // - 401 ⇒ giữ nến hiện tại (không giấu sai auth bằng mock mới).
+  // - Request id tăng dần: đổi nhanh symbol/timeframe chỉ nhận response mới nhất.
+  useEffect(() => {
+    const contract = contracts.find((c) => c.symbol === selectedSymbol);
+    const fallback = () => {
+      setCandles(generateCandles(contract?.lastPrice ?? 432.5, contract?.tickSize ?? 0.25));
+      setCandlesStatus('fallback');
+    };
+    if (!isAuthenticated) {
+      fallback();
+      return;
+    }
+    const key = `${selectedSymbol}:${activeTimeframe}`;
+    const cached = candlesCacheRef.current[key];
+    if (cached) {
+      setCandles(cached);
+      setCandlesStatus('live');
+      return;
+    }
+    const myReq = ++candlesReqRef.current;
+    let dead = false;
+    setCandlesStatus('loading');
+    getHistory(selectedSymbol, activeTimeframe)
+      .then((fresh) => {
+        if (dead || candlesReqRef.current !== myReq) return;
+        if (fresh.length === 0) {
+          fallback();
+          return;
+        }
+        candlesCacheRef.current[key] = fresh;
+        setCandles(fresh);
+        setCandlesStatus('live');
+      })
+      .catch((e: unknown) => {
+        if (dead || candlesReqRef.current !== myReq) return;
+        if (e instanceof AuthApiError && e.httpStatus === 401) return; // giữ nến hiện tại
+        fallback();
+      });
+    return () => {
+      dead = true;
+    };
+    // contracts cố ý vắng: chỉ giá seed cho fallback lúc chưa có gì; nến theo
+    // endpoint + WS tick, không bám contracts để tránh refetch loop.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedSymbol, activeTimeframe, isAuthenticated]);
+
   // Tick WS vào đúng mã đang chọn. Giá thiếu (`stale`) thì giữ giá cũ, không bịa.
   useEffect(() => {
     if (stream.price === null || stream.stale) {
@@ -608,11 +670,11 @@ export function useTradingState() {
   const selectedContract =
     contracts.find((c) => c.symbol === selectedSymbol) || contracts[0];
 
-  // Switch contract handler
+  // Switch contract handler. 07-25: nến theo effect fetch (selectedSymbol),
+  // không regen mock ở đây nữa — orderBook vẫn mock (plan sau).
   const handleSelectContract = useCallback(
     (contract: Contract) => {
       setSelectedSymbol(contract.symbol);
-      setCandles(generateCandles(contract.lastPrice, contract.tickSize));
       setOrderBook(generateOrderBook(contract.lastPrice, contract.tickSize));
     },
     []
@@ -978,6 +1040,10 @@ export function useTradingState() {
     selectedContract,
     selectedSymbol,
     candles,
+    // 07-25: timeframe là nguồn refetch nến + trạng thái nguồn nến cho chart.
+    activeTimeframe,
+    setActiveTimeframe,
+    candlesStatus,
     orderBook,
     priceFlashMap,
     account,

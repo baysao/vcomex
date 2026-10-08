@@ -23,6 +23,9 @@ export default function TradingChartPage() {
     selectedContract,
     selectedSymbol,
     candles,
+    activeTimeframe,
+    setActiveTimeframe,
+    candlesStatus,
     priceFlashMap,
     account,
     wsLatencyMs,
@@ -81,7 +84,13 @@ export default function TradingChartPage() {
             >
               MÔ PHỎNG
             </span>
-            <TradingChart contract={selectedContract} candles={candles} />
+            <TradingChart
+              contract={selectedContract}
+              candles={candles}
+              activeTimeframe={activeTimeframe}
+              onTimeframeChange={setActiveTimeframe}
+              candlesStatus={candlesStatus}
+            />
           </section>
         </div>
       </main>

@@ -543,6 +543,14 @@ func main() {
 	wsMaxConns := envIntOr("WS_MAX_CONNS", 60000)
 	streamIntervalMS := envIntOr("WS_STREAM_INTERVAL_MS", 100)
 
+	// 07-22: chon nguon gia bang config MARKET_DATA_SOURCE (pg|fix|mock|sact).
+	// Key VANG thi mac dinh "pg" (giu hanh vi hom nay); key CO nhung rong/la
+	// thi fail-fast o day — KHONG bao gio im lang roi ve mock hay synthetic.
+	marketCfg, marketCfgErr := marketdata.LoadMarketConfig(os.LookupEnv)
+	if marketCfgErr != nil {
+		log.Fatalf("marketdata config: %v", marketCfgErr)
+	}
+
 	// Deps in-memory
 	subRepo := inmemory.NewInMemorySubAccountRepository()
 	contractRepo := inmemory.NewInMemoryContractRepository()
@@ -802,21 +810,47 @@ func main() {
 	wsGateway.SetStreamInterval(time.Duration(streamIntervalMS) * time.Millisecond)
 	// 07-12: cam nguon gia THAT cho price stream. Truoc day gateway tu goi
 	// `defaultPriceTick` (gia bien 1040.5000) cho moi subscriber. Nay refresher doc
-	// `contract_quotes` tu PostgreSQL moi 2 giay, gateway hoi theo tung symbol.
+	// theo nguon MARKET_DATA_SOURCE moi 2 giay, gateway hoi theo tung symbol.
+	// 07-22: chon nguon qua marketdata.NewSource (pg|mock; sact/fix fail-closed).
+	// Quy tac: pg + khong DB thi GIU NGUYEN synthetic nhu hom nay; nguon nao nap
+	// lan dau that bai cung chi phat synthetic KEM log CANH BAO to — khong im lang.
+	var pgQuoteRepo port.MarketQuotePort
 	if dbPool != nil {
-		marketQuotes := marketdata.New(postgres.NewPgMarketDataRepository(dbPool))
+		pgQuoteRepo = postgres.NewPgMarketDataRepository(dbPool)
+	}
+	quoteSrc, srcErr := marketdata.NewSource(marketCfg.Source, marketCfg, pgQuoteRepo)
+	if srcErr != nil {
+		log.Fatalf("marketdata source %q: %v", marketCfg.Source, srcErr)
+	}
+	var quotePort port.MarketQuotePort
+	if marketCfg.Source == marketdata.SourcePG && dbPool == nil {
+		log.Printf("ws: DB_HOST unset — price stream van dung gia bien defaultPriceTick")
+	} else {
+		var ok bool
+		quotePort, ok = quoteSrc.(port.MarketQuotePort)
+		if !ok {
+			log.Fatalf("marketdata source %q khong phuc vu Refresher/REST (thieu port.MarketQuotePort)", marketCfg.Source)
+		}
+	}
+	if quotePort != nil {
+		marketQuotes := marketdata.New(quotePort)
 		// Nap mot lan ngay: tick dau tien phai co gia chu khong phai chuoi rong.
 		if err := marketQuotes.Refresh(context.Background()); err != nil {
-			log.Printf("ws: nap gia that that bai (van phatgia rong): %v", err)
+			log.Printf("ws: CANH BAO nguon gia %q nap lan dau that bai — dang phat gia rong/synthetic, ly do: %v", marketCfg.Source, err)
 		} else {
 			wsGateway.SetProvider(marketQuotes.Tick)
 			go marketQuotes.Run(context.Background(), 2*time.Second, func(err error) {
-				log.Printf("ws: nap gia that that bai: %v", err)
+				log.Printf("ws: CANH BAO nguon gia %q nap that bai (van phuc vu cache cu): %v", marketCfg.Source, err)
 			})
-			log.Printf("ws: price stream doc tu contract_quotes (PostgreSQL), nap moi 2s — KHONG phai gia MXV truc tiep")
+			log.Printf("ws: price stream doc tu nguon %q, nap moi 2s", marketCfg.Source)
+			// 07-23: nguon co push (sact) tu chay overlay nen cap nhat cache
+			// cua chinh no; poll van la authority. pg/mock khong implement
+			// OverlayRunner nen dong nay la no-op voi chung.
+			if runner, ok := quoteSrc.(marketdata.OverlayRunner); ok {
+				go runner.RunOverlay(context.Background())
+				log.Printf("ws: overlay push cua nguon %q da chay nen", marketCfg.Source)
+			}
 		}
-	} else {
-		log.Printf("ws: DB_HOST unset — price stream van dung gia bien defaultPriceTick")
 	}
 
 	mux := http.NewServeMux()
@@ -862,14 +896,25 @@ func main() {
 		log.Printf("investor auth: DB_HOST unset — /api/v1/trading/auth/login không khả dụng (bảng `users` chỉ có trên PostgreSQL)")
 	}
 	// Market (07-13) giá investor PUBLIC-đọc nhưng vẫn kiểm Bearer — cùng posture
-	// với WS handshake. Chỉ đăng ký khi có PG (không có `contract_quotes` thì
-	// không có gì để đọc); dùng chung `authIssuer` như login investor.
-	if dbPool != nil {
+	// với WS handshake. 07-22: đăng ký khi có nguồn giá (pg + DB, hoặc mock
+	// offline không cần PG); dùng chung `authIssuer` như login investor.
+	if quotePort != nil {
 		deliveryhttp.NewMarketHandler(
-			postgres.NewPgMarketDataRepository(dbPool),
+			quotePort,
 			authIssuer).Register(mux)
+		// 07-24: history cho chart khi nguồn có nến (sact proxy UDF, mock
+		// deterministic). pg KHÔNG có bảng nến nên không implement
+		// HistoryProvider — route vắng đúng hơn là 404 giả.
+		if histProvider, ok := quotePort.(marketdata.HistoryProvider); ok {
+			deliveryhttp.NewMarketHistoryHandler(
+				histProvider,
+				authIssuer).Register(mux)
+			log.Printf("investor market history: đăng ký /api/v1/trading/market/history (nguồn %q)", marketCfg.Source)
+		} else {
+			log.Printf("investor market history: nguồn %q không có nến — /api/v1/trading/market/history không khả dụng", marketCfg.Source)
+		}
 	} else {
-		log.Printf("investor market: DB_HOST unset — /api/v1/trading/market/quotes không khả dụng")
+		log.Printf("investor market: khong co nguon gia (pg thieu DB) — /api/v1/trading/market/quotes không khả dụng")
 	}
 	// Order API của nhà đầu tư (07-17). Endpoint **cố ý fail-closed**: guard sở
 	// hữu tiểu khoản chạy thật, còn bước đặt lệnh trả 422 `ERR_TRADE_005` vì
