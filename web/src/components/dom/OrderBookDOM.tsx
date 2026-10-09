@@ -10,6 +10,8 @@ interface OrderBookDOMProps {
 
 export const OrderBookDOM: React.FC<OrderBookDOMProps> = ({ orderBook, onSelectPrice }) => {
   const { bids, asks, spread } = orderBook;
+  // Mid thật khi book live 1-level; mock thì giữ hành vi cũ (best bid).
+  const midLabel = orderBook.midPrice ?? (bids[0] ? bids[0].price : null);
 
   // Số chữ số hiển thị suy từ data (không prop mới): tick 0.001 mà toFixed(2)
   // cứng thì giá bị cắt — đúng bug vừa thấy ở generateOrderBook.
@@ -26,7 +28,7 @@ export const OrderBookDOM: React.FC<OrderBookDOMProps> = ({ orderBook, onSelectP
   );
 
   return (
-    <div className="panel-card" style={{ height: '50%', borderBottom: '1px solid var(--hairline-on-dark)' }}>
+    <div className="panel-card" style={{ height: '100%', display: 'flex', flexDirection: 'column', borderBottom: '1px solid var(--hairline-on-dark)' }}>
       {/* Panel Header */}
       <div className="panel-header">
         <span>SỔ LỆNH ĐỘ SÂU (DOM L2)</span>
@@ -53,8 +55,10 @@ export const OrderBookDOM: React.FC<OrderBookDOMProps> = ({ orderBook, onSelectP
       </div>
 
       {/* Asks (Bán - Red) - Reversed order so highest is on top */}
-      <div style={{ flex: 1, display: 'flex', flexDirection: 'column-reverse', overflowY: 'hidden' }}>
-        {asks.slice(0, 6).map((level, i) => (
+      {/* 07-27: render hết mảng data (depth 10-20 mức/bên từ endpoint), không
+          còn slice(0,6) cứng — overflow auto để giữ scroll khi sổ dài. */}
+      <div style={{ flex: 1, display: 'flex', flexDirection: 'column-reverse', overflowY: 'auto' }}>
+        {asks.map((level, i) => (
           <div
             // Key theo index, KHÔNG theo giá: giá làm tròn (toFixed) hoặc dư
             // float có thể trùng nhau giữa 2 mức (đã dính `ask-59.16` ×2 với
@@ -88,7 +92,7 @@ export const OrderBookDOM: React.FC<OrderBookDOMProps> = ({ orderBook, onSelectP
               {level.price.toFixed(priceDecimals)}
             </div>
             <div style={{ textAlign: 'right', color: 'var(--text-body)', zIndex: 1 }} className="tabular-nums">
-              {level.quantity}
+              {level.quantity > 0 ? level.quantity : '—'}
             </div>
             <div style={{ textAlign: 'right', color: 'var(--text-muted)', zIndex: 1 }} className="tabular-nums">
               {level.accumulatedQuantity}
@@ -119,13 +123,13 @@ export const OrderBookDOM: React.FC<OrderBookDOMProps> = ({ orderBook, onSelectP
           }}
           className="tabular-nums"
         >
-          {bids[0] ? bids[0].price.toFixed(priceDecimals) : '---'}
+          {midLabel !== null ? midLabel.toFixed(priceDecimals) : '---'}
         </span>
       </div>
 
-      {/* Bids (Mua - Green) */}
-      <div style={{ flex: 1, overflowY: 'hidden' }}>
-        {bids.slice(0, 6).map((level, i) => (
+      {/* Bids (Mua - Green) — 07-27: render hết mảng + scroll như asks. */}
+      <div style={{ flex: 1, overflowY: 'auto' }}>
+        {bids.map((level, i) => (
           <div
             // Như asks ở trên: key theo index để miễn nhiễm giá trùng.
             key={`bid-${i}`}
@@ -156,7 +160,7 @@ export const OrderBookDOM: React.FC<OrderBookDOMProps> = ({ orderBook, onSelectP
               {level.price.toFixed(priceDecimals)}
             </div>
             <div style={{ textAlign: 'right', color: 'var(--text-body)', zIndex: 1 }} className="tabular-nums">
-              {level.quantity}
+              {level.quantity > 0 ? level.quantity : '—'}
             </div>
             <div style={{ textAlign: 'right', color: 'var(--text-muted)', zIndex: 1 }} className="tabular-nums">
               {level.accumulatedQuantity}

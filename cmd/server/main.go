@@ -913,6 +913,17 @@ func main() {
 		} else {
 			log.Printf("investor market history: nguồn %q không có nến — /api/v1/trading/market/history không khả dụng", marketCfg.Source)
 		}
+		// 07-27: depth đa-level khi nguồn có DepthProvider (sact cache WS, mock
+		// deterministic). pg KHÔNG có depth (contract_quotes 1 dòng/mã) — route
+		// vắng đúng hơn là 404 giả, cùng posture history phía trên.
+		if depthProvider, ok := quotePort.(marketdata.DepthProvider); ok {
+			deliveryhttp.NewMarketDepthHandler(
+				depthProvider,
+				authIssuer).Register(mux)
+			log.Printf("investor market depth: đăng ký /api/v1/trading/market/depth (nguồn %q)", marketCfg.Source)
+		} else {
+			log.Printf("investor market depth: nguồn %q không có depth — /api/v1/trading/market/depth không khả dụng", marketCfg.Source)
+		}
 	} else {
 		log.Printf("investor market: khong co nguon gia (pg thieu DB) — /api/v1/trading/market/quotes không khả dụng")
 	}

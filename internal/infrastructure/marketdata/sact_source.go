@@ -21,6 +21,7 @@ import (
 	"net/http"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -131,6 +132,7 @@ type SACTSource struct {
 
 	mu     sync.RWMutex
 	cache  map[string]port.Quote
+	depth  map[string]depthCache
 	lastOK time.Time
 	fails  int
 
@@ -254,6 +256,7 @@ func NewSACTSource(cfg SACTConfig) (*SACTSource, error) {
 		timeout:   timeout,
 		now:       time.Now,
 		cache:     make(map[string]port.Quote),
+		depth:     make(map[string]depthCache),
 	}, nil
 }
 
@@ -528,6 +531,20 @@ func (b *wsBackoff) next() time.Duration {
 
 func (b *wsBackoff) reset() { b.attempt = 0 }
 
+// depthPosOf: entryPosition → pos depth hợp lệ 1..20. Rỗng/null (station gửi
+// null cho L1) coi là pos 1; ngoài dải hoặc không phải số → ok=false (bỏ).
+func depthPosOf(p flexStr) (int, bool) {
+	s := strings.TrimSpace(string(p))
+	if s == "" {
+		return 1, true
+	}
+	n, err := strconv.Atoi(s)
+	if err != nil || n < 1 || n > 20 {
+		return 0, false
+	}
+	return n, true
+}
+
 // sactWSTick tick đã decode từ một frame WS.
 type sactWSTick struct {
 	code   string
@@ -537,6 +554,19 @@ type sactWSTick struct {
 	high   decimal.Decimal
 	low    decimal.Decimal
 	volume decimal.Decimal
+	// Depth đa-level (07-27): giữ pos 1..20 type 0/1 giá dương. Key là pos để
+	// merge "pos mới đè" trong frame (trùng pos → lấy cuối) và khi gộp vào cache.
+	// Path quote L1 bên dưới KHÔNG đổi (vẫn best-bid/best-ask) — depth kênh riêng.
+	depthBids map[int]DepthLevel
+	depthAsks map[int]DepthLevel
+}
+
+// depthCache sổ depth của một mã trong RAM (ephemeral như Refresher — không
+// bảng mới): levels theo pos + `at` để gate frame cũ hơn cache (như overlay).
+type depthCache struct {
+	bids map[int]DepthLevel
+	asks map[int]DepthLevel
+	at   time.Time
 }
 
 // parseWSPacket decode một frame "42[...]". Trả ok=false cho frame không
@@ -568,20 +598,37 @@ func parseWSPacket(line string) (event string, tick sactWSTick, ok bool) {
 		}
 		var matched, bid, ask decimal.Decimal
 		for _, e := range pkt.Entries {
-			if e.Pos != "1" && e.Pos != "" && (string(e.Type) == "0" || string(e.Type) == "1") {
-				continue // bỏ book sâu pos 2..20 — đúng station
-			}
 			px := decOf(e.Px)
 			switch string(e.Type) {
 			case "2":
 				matched = px
 			case "1":
-				if bid.IsZero() {
-					bid = px
+				// Path L1 giữ nguyên: chỉ pos 1 vào best-bid.
+				if e.Pos == "1" || e.Pos == "" {
+					if bid.IsZero() {
+						bid = px
+					}
+				}
+				// 07-27: giữ depth pos 1..20 (gộp cả pos rỗng — station
+				// gửi null cho L1) type 1 giá dương. Trùng pos trong frame:
+				// ghi đè map → lấy entry cuối.
+				if pos, ok := depthPosOf(e.Pos); ok && px.IsPositive() {
+					if tick.depthBids == nil {
+						tick.depthBids = make(map[int]DepthLevel, 20)
+					}
+					tick.depthBids[pos] = DepthLevel{Price: px, Size: decOf(e.Size)}
 				}
 			case "0":
-				if ask.IsZero() {
-					ask = px
+				if e.Pos == "1" || e.Pos == "" {
+					if ask.IsZero() {
+						ask = px
+					}
+				}
+				if pos, ok := depthPosOf(e.Pos); ok && px.IsPositive() {
+					if tick.depthAsks == nil {
+						tick.depthAsks = make(map[int]DepthLevel, 20)
+					}
+					tick.depthAsks[pos] = DepthLevel{Price: px, Size: decOf(e.Size)}
 				}
 			case "5":
 				if px.IsPositive() {
@@ -681,9 +728,62 @@ func (s *SACTSource) applyTick(t sactWSTick, at time.Time) (applied bool) {
 	}
 	next.UpdatedAt = at
 	s.cache[t.code] = next
+	// 07-27: depth cache riêng theo pos. GATE như overlay — frame cũ hơn cache
+	// bị bỏ (không ghi ngược dữ liệu cũ). Merge "pos mới đè": frame gửi full
+	// book thì thay hết, frame gửi thiếu pos thì giữ pos chưa cập nhật.
+	if len(t.depthBids) > 0 || len(t.depthAsks) > 0 {
+		dc, ok := s.depth[t.code]
+		if !ok {
+			dc = depthCache{bids: make(map[int]DepthLevel, 20), asks: make(map[int]DepthLevel, 20)}
+		}
+		if !at.Before(dc.at) {
+			if dc.bids == nil {
+				dc.bids = make(map[int]DepthLevel, 20)
+			}
+			if dc.asks == nil {
+				dc.asks = make(map[int]DepthLevel, 20)
+			}
+			for pos, lvl := range t.depthBids {
+				dc.bids[pos] = lvl
+			}
+			for pos, lvl := range t.depthAsks {
+				dc.asks[pos] = lvl
+			}
+			dc.at = at
+			s.depth[t.code] = dc
+		}
+	}
 	s.mu.Unlock()
 	s.publish(next)
 	return true
+}
+
+// Depth đọc sổ từ depth cache (WS-driven). Chưa có data → ErrNoDepthData
+// (handler ra 404) — KHÔNG bịa levels, KHÔNG suy từ quote L1.
+func (s *SACTSource) Depth(_ context.Context, symbol string, levels int) (DepthBook, error) {
+	symbol = strings.TrimSpace(symbol)
+	if symbol == "" {
+		return DepthBook{}, fmt.Errorf("sact depth: thiếu symbol")
+	}
+	levels = NormalizeLevels(levels)
+	s.mu.RLock()
+	dc, ok := s.depth[symbol]
+	if !ok || (len(dc.bids) == 0 && len(dc.asks) == 0) {
+		s.mu.RUnlock()
+		return DepthBook{}, ErrNoDepthData
+	}
+	bids := make([]DepthLevel, 0, len(dc.bids))
+	for _, l := range dc.bids {
+		bids = append(bids, l)
+	}
+	asks := make([]DepthLevel, 0, len(dc.asks))
+	for _, l := range dc.asks {
+		asks = append(asks, l)
+	}
+	at := dc.at
+	s.mu.RUnlock()
+	bids, asks = sortDepthBook(bids, asks, levels)
+	return DepthBook{Symbol: symbol, Bids: bids, Asks: asks, At: at}, nil
 }
 
 // handleLine xử lý một frame text Sails; tách riêng để test không cần mạng.

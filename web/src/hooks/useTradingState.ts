@@ -15,7 +15,7 @@ import {
   OrderType,
 } from '@/types/trading';
 import { useMarketStream } from './useMarketStream';
-import { listQuotes, getHistory, type MarketQuote } from '@/lib/marketApi';
+import { listQuotes, getHistory, getDepth, type MarketQuote, type DepthBookView } from '@/lib/marketApi';
 import { AuthApiError } from '@/lib/authApi';
 import { useAuth } from '@/context/AuthContext';
 
@@ -397,6 +397,42 @@ function generateOrderBook(lastPrice: number, tickSize: number): OrderBookData {
   };
 }
 
+// 07-27: depth endpoint → OrderBookData. Bids/asks đã sort sẵn từ server
+// (bids desc, asks asc). Percentage = size/size lớn nhất (P90-normalization
+// tối giản: outlier 500-lot chỉ nuốt bar của chính nó, cap 100) — bar_width
+// theo plan Task 2; cột Tổng tích lũy là cumulative thật.
+function orderBookFromDepth(book: DepthBookView): OrderBookData {
+  const maxSize = Math.max(1, ...book.bids.map((l) => l.size), ...book.asks.map((l) => l.size));
+  const mapSide = (levels: { price: number; size: number }[]): OrderBookLevel[] => {
+    let acc = 0;
+    return levels.map((l) => {
+      acc += l.size;
+      return {
+        price: l.price,
+        quantity: l.size,
+        accumulatedQuantity: acc,
+        percentage: Math.min(100, (l.size / maxSize) * 100),
+      };
+    });
+  };
+  const bids = mapSide(book.bids);
+  const asks = mapSide(book.asks);
+  const bestBid = bids[0]?.price;
+  const bestAsk = asks[0]?.price;
+  const spread =
+    book.spread ?? (bestBid !== undefined && bestAsk !== undefined ? bestAsk - bestBid : 0);
+  const mid =
+    book.mid ?? (bestBid !== undefined && bestAsk !== undefined ? (bestBid + bestAsk) / 2 : bestBid);
+  return {
+    symbol: book.symbol,
+    timestamp: Date.now(),
+    bids,
+    asks,
+    spread,
+    midPrice: mid,
+  };
+}
+
 // toLiveContract dựng 1 dòng watchlist từ báo giá backend (07-13).
 //
 // Metadata hiển thị (tên/sàn/nhóm) lấy đúng những gì quote có: mã + 3 giá.
@@ -709,8 +745,102 @@ export function useTradingState() {
   const selectedContract =
     contracts.find((c) => c.symbol === selectedSymbol) || contracts[0];
 
-  // Switch contract handler. 07-25: nến theo effect fetch (selectedSymbol),
-  // không regen mock ở đây nữa — orderBook vẫn mock (plan sau).
+  // 07-27 Phase 1: book live 1-level từ quote thật khi có (bid/ask dương),
+  // mock 6-level khi chưa. Quantity live = 0 (không có size từng mức —
+  // renderer hiện "—"). Spread ĐO thật (ask-bid), không còn hằng 2 ticks.
+  // 07-27 Phase 2 (Task 2): depth endpoint đa-level NUÔI book trước; fallback
+  // 1-level/mock ở đây chỉ chạy khi depth chưa có data (depthLiveRef = false).
+  const [depthStatus, setDepthStatus] = useState<'live' | 'mock'>('mock');
+  const depthStatusRef = useRef<'live' | 'mock'>('mock');
+  const depthLiveRef = useRef(false);
+  const depthReqRef = useRef(0);
+  const applyFallbackBook = useCallback(() => {
+    const c = contracts.find((x) => x.symbol === selectedSymbol);
+    if (
+      isAuthenticated &&
+      c &&
+      liveSymbols.includes(selectedSymbol) &&
+      c.bidPrice > 0 &&
+      c.askPrice > 0 &&
+      c.askPrice >= c.bidPrice
+    ) {
+      const mid = (c.bidPrice + c.askPrice) / 2;
+      setOrderBook({
+        symbol: selectedSymbol,
+        timestamp: Date.now(),
+        bids: [{ price: c.bidPrice, quantity: 0, accumulatedQuantity: 0, percentage: 0 }],
+        asks: [{ price: c.askPrice, quantity: 0, accumulatedQuantity: 0, percentage: 0 }],
+        spread: c.askPrice - c.bidPrice,
+        midPrice: mid,
+      });
+      setDepthStatus('live');
+      depthStatusRef.current = 'live';
+      return;
+    }
+    // Chưa đủ dữ liệu live: về mock MỘT lần (ref guard để WS tick không regen
+    // liên tục — generateOrderBook deterministic nên regen cũng vô hại nhưng phí render).
+    if (depthStatusRef.current !== 'mock') {
+      depthStatusRef.current = 'mock';
+      setDepthStatus('mock');
+      setOrderBook(generateOrderBook(c?.lastPrice ?? 60.34, c?.tickSize ?? 0.01));
+    }
+  }, [contracts, selectedSymbol, liveSymbols, isAuthenticated]);
+  // Latest-ref để nhánh catch của depth effect gọi đúng bản mới nhất mà không
+  // phải đưa applyFallbackBook vào deps (vì contracts đổi theo tick).
+  const applyFallbackBookRef = useRef(applyFallbackBook);
+  applyFallbackBookRef.current = applyFallbackBook;
+  useEffect(() => {
+    // Depth đa-level đang nuôi book → đừng đè bằng fallback.
+    if (depthLiveRef.current) return;
+    applyFallbackBook();
+    // applyFallbackBook bao trọn contracts/selectedSymbol/liveSymbols/isAuthenticated.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [applyFallbackBook]);
+
+  // 07-27 Task 2: depth ĐA-LEVEL từ `GET /market/depth` — refetch 5s như poll
+  // authority + khi đổi symbol. Req-guard tăng dần như candles (đổi nhanh symbol
+  // chỉ nhận response mới nhất). 404 (chưa có WS data) / lỗi nguồn ⇒ fallback
+  // quote/mock; 401 ⇒ GIỮ book (không giấu sai auth). KHÔNG đưa applyFallbackBook
+  // vào deps (contracts đổi theo tick sẽ biến effect này thành fetch mỗi tick).
+  useEffect(() => {
+    if (!isAuthenticated) {
+      depthLiveRef.current = false;
+      return;
+    }
+    let dead = false;
+    const load = () => {
+      const myReq = ++depthReqRef.current;
+      getDepth(selectedSymbol, 10)
+        .then((book) => {
+          if (dead || depthReqRef.current !== myReq) return;
+          if (book.bids.length === 0 && book.asks.length === 0) return; // không bịa sổ rỗng
+          depthLiveRef.current = true;
+          setOrderBook(orderBookFromDepth(book));
+          setDepthStatus('live');
+          depthStatusRef.current = 'live';
+        })
+        .catch((e: unknown) => {
+          if (dead || depthReqRef.current !== myReq) return;
+          if (e instanceof AuthApiError && e.httpStatus === 401) return;
+          // DEPTH_UNAVAILABLE (404, chưa có WS data) / lỗi nguồn / lỗi mạng ⇒
+          // về fallback quote/mock ngay; 5s sau load() tự thử lại.
+          depthLiveRef.current = false;
+          applyFallbackBookRef.current();
+        });
+    };
+    depthLiveRef.current = false; // đổi symbol → depth cũ không còn đúng mã
+    load();
+    const timer = setInterval(() => {
+      if (!document.hidden) load();
+    }, 5000);
+    return () => {
+      dead = true;
+      depthReqRef.current++;
+      clearInterval(timer);
+    };
+    // applyFallbackBookRef cố ý vắng: chỉ dùng ở nhánh catch.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedSymbol, isAuthenticated]);
   const handleSelectContract = useCallback(
     (contract: Contract) => {
       setSelectedSymbol(contract.symbol);
@@ -1083,6 +1213,7 @@ export function useTradingState() {
     activeTimeframe,
     setActiveTimeframe,
     candlesStatus,
+    depthStatus,
     orderBook,
     priceFlashMap,
     account,

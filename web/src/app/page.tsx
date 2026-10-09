@@ -23,6 +23,7 @@ export default function TradingPlatformPage() {
     activeTimeframe,
     setActiveTimeframe,
     candlesStatus,
+    depthStatus,
     orderBook,
     priceFlashMap,
     account,
@@ -163,8 +164,9 @@ export default function TradingPlatformPage() {
         >
           {/* Top Right: DOM L2 Order Book */}
           <div className="panel-card" style={{ position: 'relative' }}>
-            {/* 07-13 AC-3: sổ lệnh DOM VẪN là dữ liệu mô phỏng (chưa có
-                order-book L2 thật) — nhãn này cấm gỡ cho tới khi DOM đọc từ API thật. */}
+            {/* 07-27: depth endpoint live (đa-level hoặc fallback 1-level) thì
+                ẩn nhãn; mock mới hiện — điều kiện cấm-gỡ 07-13 đã tới hạn. */}
+            {depthStatus !== 'live' && (
             <span
               title="Sổ lệnh độ sâu được sinh bằng dữ liệu mô phỏng trong trình duyệt, không phải sổ thật của sàn."
               style={{
@@ -182,6 +184,7 @@ export default function TradingPlatformPage() {
             >
               MÔ PHỎNG
             </span>
+            )}
             <OrderBookDOM
               orderBook={orderBook}
               onSelectPrice={(p) => setSelectedDOMPrice(p)}

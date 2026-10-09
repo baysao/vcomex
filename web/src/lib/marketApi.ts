@@ -125,3 +125,62 @@ export async function getHistory(
     volume: Number(d.volume),
   }));
 }
+
+/** Mã lỗi client cho depth vắng (server 404: chưa có WS data cho mã — plan
+ *  07-27 AC-2): caller fallback quote/mock, KHÔNG coi là lỗi auth hay mạng. */
+export const DEPTH_UNAVAILABLE = 'DEPTH_UNAVAILABLE';
+
+/** Một mức depth ở wire: chuỗi decimal (không số JSON thô). */
+export interface DepthLevelDTO {
+  price: string;
+  size: string;
+}
+
+/** DTO của `GET /market/depth` (07-27) — khớp marketDepthDTO. */
+export interface MarketDepthDTO {
+  symbol: string;
+  bids: DepthLevelDTO[];
+  asks: DepthLevelDTO[];
+  spread?: string;
+  mid?: string;
+}
+
+/** Depth đã ở biên client (Number() tại biên, như HistoryCandle). */
+export interface DepthSideLevel {
+  price: number;
+  size: number;
+}
+
+export interface DepthBookView {
+  symbol: string;
+  bids: DepthSideLevel[];
+  asks: DepthSideLevel[];
+  spread?: number;
+  mid?: number;
+}
+
+/** Sổ depth đa-level một mã. Server 404 (chưa có WS data) ⇒ throw
+ *  DEPTH_UNAVAILABLE để caller fallback; 401 ⇒ throw nguyên (không giấu sai
+ *  auth); lỗi khác ⇒ throw nguyên. */
+export async function getDepth(symbol: string, levels?: number): Promise<DepthBookView> {
+  const params = new URLSearchParams({ symbol });
+  if (levels !== undefined) params.set('levels', String(levels));
+  let dto: MarketDepthDTO;
+  try {
+    dto = await marketFetch<MarketDepthDTO>(`/depth?${params.toString()}`);
+  } catch (e) {
+    if (e instanceof AuthApiError && e.httpStatus === 404) {
+      throw new AuthApiError(DEPTH_UNAVAILABLE, 'Mã này chưa có dữ liệu depth', 404, '');
+    }
+    throw e;
+  }
+  const side = (rows: DepthLevelDTO[]): DepthSideLevel[] =>
+    rows.map((r) => ({ price: Number(r.price), size: Number(r.size) }));
+  return {
+    symbol: dto.symbol,
+    bids: side(dto.bids),
+    asks: side(dto.asks),
+    spread: dto.spread !== undefined ? Number(dto.spread) : undefined,
+    mid: dto.mid !== undefined ? Number(dto.mid) : undefined,
+  };
+}

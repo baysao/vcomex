@@ -11,6 +11,8 @@ package marketdata
 import (
 	"context"
 	"fmt"
+	"hash/fnv"
+	"math/rand"
 	"sort"
 	"strings"
 	"sync"
@@ -65,7 +67,42 @@ var (
 	_ Subscriber           = (*MockSource)(nil)
 	_ port.MarketQuotePort = (*MockSource)(nil)
 	_ HistoryProvider      = (*MockSource)(nil)
+	_ DepthProvider        = (*MockSource)(nil)
 )
+
+// Depth sổ đa-level deterministic cho dev/tests (07-27): 10 mức/bên quanh
+// lastPrice của mã (đủ cho default clamp 10, ≤ trần wire 20), size lấy PRNG
+// seed fnv64("code|depth") — cùng input cho cùng output qua mọi restart
+// (offline, không mạng). Mã lạ → sentinel như Quote/History (handler ra 404,
+// KHÔNG bịa sổ cho mã không tồn tại).
+func (m *MockSource) Depth(_ context.Context, symbol string, levels int) (DepthBook, error) {
+	m.mu.RLock()
+	q, ok := m.quotes[symbol]
+	m.mu.RUnlock()
+	if !ok {
+		return DepthBook{}, persistence.ErrQuoteNotFound
+	}
+	levels = NormalizeLevels(levels)
+	h := fnv.New64a()
+	h.Write([]byte(symbol + "|depth"))
+	rng := rand.New(rand.NewSource(int64(h.Sum64())))
+	tick := tickOf(symbol)
+	const n = 10
+	bids := make([]DepthLevel, 0, n)
+	asks := make([]DepthLevel, 0, n)
+	for i := 1; i <= n; i++ {
+		bids = append(bids, DepthLevel{
+			Price: q.LastPrice.Sub(tick.Mul(decimal.NewFromInt(int64(i)))),
+			Size:  decimal.NewFromInt(rng.Int63n(50) + 1),
+		})
+		asks = append(asks, DepthLevel{
+			Price: q.LastPrice.Add(tick.Mul(decimal.NewFromInt(int64(i)))),
+			Size:  decimal.NewFromInt(rng.Int63n(50) + 1),
+		})
+	}
+	bids, asks = sortDepthBook(bids, asks, levels)
+	return DepthBook{Symbol: symbol, Bids: bids, Asks: asks, At: q.UpdatedAt}, nil
+}
 
 // History tổng hợp nến deterministic từ giá seed của mã (offline, không
 // mạng). Mã lạ → sentinel (cùng hợp đồng miss như Quote).

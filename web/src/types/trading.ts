@@ -61,6 +61,8 @@ export interface OrderBookData {
   bids: OrderBookLevel[];
   asks: OrderBookLevel[];
   spread: number;
+  // Giá giữa (chỉ có khi book live 1-level từ quote thật).
+  midPrice?: number;
 }
 
 export interface Order {
