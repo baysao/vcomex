@@ -18,6 +18,7 @@ export default function LoginPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [mode, setMode] = useState<'fcom' | 'sact'>('fcom');
 
   useEffect(() => {
     if (sessionReady && isAuthenticated) {
@@ -32,14 +33,16 @@ export default function LoginPage() {
       setError('Vui lòng nhập tên đăng nhập (số tài khoản chứng khoán).');
       return;
     }
-    if (!/^\d{3}[A-Z]\d{6}$/.test(username.trim())) {
+    // 07-35: mode FCom giữ validate mã TKCK cũ; mode SACT nhận username SACT
+    // tự do (ví dụ 002C222002 — không khớp regex FCom nên không ép).
+    if (mode === 'fcom' && !/^\d{3}[A-Z]\d{6}$/.test(username.trim())) {
       setError('Tên đăng nhập phải là mã tài khoản chứng khoán (ví dụ: 045C000123).');
       return;
     }
     setLoading(true);
 
     try {
-      const success = await login(username, password);
+      const success = await login(username, password, { mode });
       if (success) {
         router.push('/');
       } else {
@@ -85,6 +88,28 @@ export default function LoginPage() {
 
         {error && <div className="login-error-alert">{error}</div>}
 
+        {/* 07-35: chọn cổng đăng nhập — FCom (mặc định, giữ hành vi cũ) hoặc
+            SACT live (verify qua gateway ở server, nhận cùng phiên INVESTOR). */}
+        <div style={{ display: 'flex', gap: 8, marginBottom: 16 }} role="tablist" aria-label="Cổng đăng nhập">
+          {(['fcom', 'sact'] as const).map((m) => (
+            <button
+              key={m}
+              type="button"
+              role="tab"
+              aria-selected={mode === m}
+              onClick={() => { setMode(m); setError(''); }}
+              style={{
+                flex: 1, padding: '8px 12px', borderRadius: 8, fontSize: 13, fontWeight: 700, cursor: 'pointer',
+                background: mode === m ? 'var(--primary, #fcd535)' : 'transparent',
+                color: mode === m ? '#000' : 'var(--text-muted, #707a8a)',
+                border: '1px solid var(--hairline-on-dark, #2b3139)',
+              }}
+            >
+              {m === 'fcom' ? 'Tài khoản FCom' : 'Tài khoản SACT'}
+            </button>
+          ))}
+        </div>
+
         <form onSubmit={handleSubmit} className="login-form">
           <div className="form-group">
             <label className="form-label">{t('username')}</label>
@@ -94,7 +119,7 @@ export default function LoginPage() {
                 type="text"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
-                placeholder="Nhập số tài khoản / tên đăng nhập"
+                placeholder={mode === 'sact' ? 'Tên đăng nhập SACT (ví dụ: 002C222002)' : 'Nhập số tài khoản / tên đăng nhập'}
                 required
                 className="form-input"
               />

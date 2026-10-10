@@ -80,6 +80,24 @@ func (r *PgInvestorAuthRepository) ResetFailedLogin(ctx context.Context, userID 
 	return err
 }
 
+// UpsertSACTUser chèn user SACT lần đầu login, hoặc trả dòng đã có.
+//
+// Vì sao ON CONFLICT DO NOTHING + SELECT thay vì DO UPDATE: password_hash của
+// tài khoản FCom trùng username PHẢI giữ nguyên (login FCom vẫn sống); email/
+// phone bịa rỗng không được đè dữ liệu thật. Không có gì để update nên không
+// update gì — "ghi đè" ở đây là no-op có chủ đích, không phải thiếu sót.
+func (r *PgInvestorAuthRepository) UpsertSACTUser(ctx context.Context, username, email, phone string) (*entity.User, error) {
+	_, err := r.pool.Exec(ctx,
+		`INSERT INTO users (username, password_hash, email, phone_number, status, failed_login_count)
+		 VALUES ($1, 'SACT-EXTERNAL', $2, $3, 'ACTIVE', 0)
+		 ON CONFLICT (username) DO NOTHING`,
+		username, email, phone)
+	if err != nil {
+		return nil, err
+	}
+	return r.GetByUsername(ctx, username)
+}
+
 // Create chèn một tài khoản mới và trả về user_id do DB sinh.
 //
 // `users.user_id` là cột GENERATED nên INSERT tay sẽ bị Postgres từ chối

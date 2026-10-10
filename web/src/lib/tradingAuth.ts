@@ -126,3 +126,35 @@ export async function investorLogin(username: string, password: string): Promise
 export async function investorLogout(): Promise<void> {
   clearTradingSession();
 }
+
+/** 07-35 — "Login as SACT": verify credential SACT live ở server rồi nhận
+ *  phiên INVESTOR như login FCom (cùng envelope, cùng kho session — downstream
+ *  không phân biệt hai mode). Password SACT chỉ đi một chiều trong body POST,
+ *  không lưu ở đâu. */
+export async function sactLogin(username: string, password: string): Promise<InvestorLoginResult> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+
+  let response: Response;
+  try {
+    response = await fetch(`${TRADING_AUTH_API}/login-sact`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ username, password }),
+      cache: 'no-store',
+    });
+  } catch {
+    throw new AuthApiError('NETWORK', 'Không kết nối được máy chủ API (dev: backend có chạy ở :8080 chưa?)', 0, '');
+  }
+
+  let env: AuthEnvelope<InvestorLoginResult>;
+  try {
+    env = (await response.json()) as AuthEnvelope<InvestorLoginResult>;
+  } catch {
+    throw new AuthApiError('MALFORMED', 'Phản hồi không phải JSON hợp lệ', response.status, '');
+  }
+
+  if (!response.ok || env.code !== 'SUCCESS') {
+    throw new AuthApiError(env.code || 'UNKNOWN', env.message || 'Không rõ nguyên do', response.status, env.trace_id);
+  }
+  return env.data;
+}

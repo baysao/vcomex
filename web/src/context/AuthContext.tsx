@@ -2,7 +2,7 @@
 
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { UserProfile, SubAccountInfo } from '@/types/auth';
-import { getStoredTradingSession, investorLogin, investorLogout, storeTradingSession, InvestorUser } from '@/lib/tradingAuth';
+import { getStoredTradingSession, investorLogin, investorLogout, sactLogin, storeTradingSession, InvestorUser } from '@/lib/tradingAuth';
 
 interface AuthContextType {
   user: UserProfile | null;
@@ -11,7 +11,7 @@ interface AuthContextType {
   isAuthenticated: boolean;
   sessionReady: boolean;
   isFirstLogin: boolean;
-  login: (username: string, pass: string, opts?: { forceChange?: boolean }) => Promise<boolean>;
+  login: (username: string, pass: string, opts?: { forceChange?: boolean; mode?: 'fcom' | 'sact' }) => Promise<boolean>;
   logout: () => void;
   changeFirstTimePassword: (newPass: string, newPin: string) => Promise<boolean>;
   switchSubAccount: (subAccountNo: string) => void;
@@ -64,7 +64,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setSessionReady(true);
   }, []);
 
-  const login = async (username: string, pass: string, opts?: { forceChange?: boolean }): Promise<boolean> => {
+  const login = async (username: string, pass: string, opts?: { forceChange?: boolean; mode?: 'fcom' | 'sact' }): Promise<boolean> => {
     // 07-14: đăng nhập bằng API thật (`POST /api/v1/trading/auth/login`).
     // 07-08: handoff quên-pass qua sessionStorage (forgot step 3 đặt cờ trước
     // khi về /login); opts.forceChange là API cho đổi-bắt-buộc (server hiện
@@ -80,9 +80,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
     // Lỗi server hiện nguyên văn (không map lại), đăng nhập thất bại ⇒ false
     // chứ không throw — giữ đúng hợp đồng cũ của hook.
+    // 07-35: mode SACT verify qua gateway ở server, nhận cùng phiên INVESTOR.
     let result;
     try {
-      result = await investorLogin(username, pass);
+      result = opts?.mode === 'sact' ? await sactLogin(username, pass) : await investorLogin(username, pass);
     } catch {
       return false;
     }

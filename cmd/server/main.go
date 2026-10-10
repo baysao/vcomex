@@ -39,6 +39,7 @@ import (
 	"fcom-trading-platform/internal/infrastructure/marketdata"
 	"fcom-trading-platform/internal/infrastructure/persistence"
 	"fcom-trading-platform/internal/infrastructure/postgres"
+	"fcom-trading-platform/internal/infrastructure/sact"
 	"fcom-trading-platform/internal/infrastructure/security"
 	appsec "fcom-trading-platform/internal/security"
 	"fcom-trading-platform/internal/usecase/customer"
@@ -892,6 +893,20 @@ func main() {
 			permission.NewBcryptPasswordHasher(0),
 			authIssuer, 0)
 		investorAuthHandler.Register(mux)
+		// 07-35 "Login as SACT": verify credential SACT live rồi cấp token
+		// INVESTOR như trên. Cần SACT_CLIENT_ID/SECRET — thiếu thì skip ồn ào,
+		// không chặn login FCom (hai route độc lập).
+		if sactCfg, err := sact.ConfigFromEnv(); err != nil {
+			log.Printf("investor sact login: THIẾU SACT_CLIENT_ID/SECRET — /api/v1/trading/auth/login-sact không khả dụng (%v)", err)
+		} else if sactAuth, err := sact.NewSACTAuth(sactCfg); err != nil {
+			log.Printf("investor sact login: cấu hình SACT sai — /api/v1/trading/auth/login-sact không khả dụng (%v)", err)
+		} else {
+			deliveryhttp.NewSACTLoginHandler(
+				sactAuth,
+				postgres.NewPgInvestorAuthRepository(dbPool),
+				authIssuer, 0).Register(mux)
+			log.Printf("investor sact login: đăng ký /api/v1/trading/auth/login-sact — verify SACT live + upsert users + token INVESTOR")
+		}
 	} else {
 		log.Printf("investor auth: DB_HOST unset — /api/v1/trading/auth/login không khả dụng (bảng `users` chỉ có trên PostgreSQL)")
 	}
@@ -923,6 +938,17 @@ func main() {
 			log.Printf("investor market depth: đăng ký /api/v1/trading/market/depth (nguồn %q)", marketCfg.Source)
 		} else {
 			log.Printf("investor market depth: nguồn %q không có depth — /api/v1/trading/market/depth không khả dụng", marketCfg.Source)
+		}
+		// 07-28: tape khớp lệnh khi nguồn có TranslogProvider (sact proxy
+		// /datafeed/translog). pg KHÔNG có tape public — route vắng đúng hơn
+		// là 404 giả, cùng posture history/depth phía trên.
+		if translogProvider, ok := quotePort.(marketdata.TranslogProvider); ok {
+			deliveryhttp.NewMarketTranslogHandler(
+				translogProvider,
+				authIssuer).Register(mux)
+			log.Printf("investor market translog: đăng ký /api/v1/trading/market/translog (nguồn %q)", marketCfg.Source)
+		} else {
+			log.Printf("investor market translog: nguồn %q không có tape — /api/v1/trading/market/translog không khả dụng", marketCfg.Source)
 		}
 	} else {
 		log.Printf("investor market: khong co nguon gia (pg thieu DB) — /api/v1/trading/market/quotes không khả dụng")
