@@ -155,6 +155,12 @@ type udfHistory struct {
 // phải thuộc bộ web (ParseResolution fail-closed); UDF khác "ok" hoặc rỗng
 // thì lỗi để handler ra 502 — KHÔNG trả rỗng giả.
 func (s *SACTSource) History(ctx context.Context, symbol, resolution string, limit int) ([]Candle, error) {
+	return s.HistoryPage(ctx, symbol, resolution, 0, limit)
+}
+
+// HistoryPage là History neo cửa sổ tại `to` (<=0 ⇒ now). SACT lờ `from`
+// (live probe 2026-10-09: response byte-identical) nên không gửi from.
+func (s *SACTSource) HistoryPage(ctx context.Context, symbol, resolution string, to int64, limit int) ([]Candle, error) {
 	sactRes, err := ParseResolution(resolution)
 	if err != nil {
 		return nil, err
@@ -164,6 +170,9 @@ func (s *SACTSource) History(ctx context.Context, symbol, resolution string, lim
 		return nil, fmt.Errorf("sact history: thiếu symbol")
 	}
 	limit = NormalizeLimit(limit)
+	if to <= 0 {
+		to = time.Now().Unix()
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.restURL+"/charts/history", nil)
 	if err != nil {
 		return nil, fmt.Errorf("sact history: %w", err)
@@ -174,7 +183,7 @@ func (s *SACTSource) History(ctx context.Context, symbol, resolution string, lim
 	q.Set("limit", fmt.Sprintf("%d", limit))
 	// SACT bắt buộc `to` (mốc kết thúc, unix giây) — thiếu thì 400
 	// "Required parameter 'to' is not present" (đúng station: to=now).
-	q.Set("to", fmt.Sprintf("%d", time.Now().Unix()))
+	q.Set("to", fmt.Sprintf("%d", to))
 	req.URL.RawQuery = q.Encode()
 	req.Header.Set("x-devicetype", "WEB")
 	req.Header.Set("x-lang", "vi")
@@ -190,6 +199,10 @@ func (s *SACTSource) History(ctx context.Context, symbol, resolution string, lim
 	var udf udfHistory
 	if err := json.Unmarshal(body, &udf); err != nil {
 		return nil, fmt.Errorf("sact history decode (http=%d, symbol=%s): %w", resp.StatusCode, symbol, err)
+	}
+	// SACT trả s="no_data" khi hết lịch sử — đây là exhaustion hợp lệ, không phải lỗi.
+	if udf.S == "no_data" || (udf.S == "ok" && len(udf.T) == 0) {
+		return []Candle{}, nil
 	}
 	if udf.S != "ok" || len(udf.T) == 0 {
 		return nil, fmt.Errorf("sact history: upstream trả s=%q http=%d (symbol=%s) body=%.200s", udf.S, resp.StatusCode, symbol, strings.TrimSpace(string(body)))
