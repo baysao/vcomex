@@ -243,3 +243,85 @@ func TestWS_ConcurrentConnections_NoLeak(t *testing.T) {
 	}
 	require.Eventually(t, func() bool { return g.Count() == 0 }, 3*time.Second, 20*time.Millisecond)
 }
+
+// 07-41 AC-1: multi-symbol batch — 1 conn, mỗi kỳ 1 tick cho từng mã.
+func TestWS_MultiSymbol_BatchTicks(t *testing.T) {
+	g, _ := newTestGateway(1000)
+	g.SetProvider(func(symbol string) Tick {
+		return Tick{Sym: symbol, Prc: "60.3400"}
+	})
+	srv := httptest.NewServer(g)
+	defer srv.Close()
+
+	url := "ws" + strings.TrimPrefix(srv.URL, "http") + "/ws?sub=" + testSub + "&symbols=AAA,BBB,CCC"
+	h := http.Header{}
+	h.Set(HeaderUserID, knownUser)
+	conn, _, err := websocket.DefaultDialer.Dial(url, h)
+	require.NoError(t, err)
+	defer conn.Close()
+
+	_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+	got := map[string]string{}
+	for i := 0; i < 3; i++ {
+		var tick Tick
+		require.NoError(t, conn.ReadJSON(&tick))
+		assert.True(t, tick.Ts > 0)
+		assert.Regexp(t, decimalPriceRe, tick.Prc)
+		got[tick.Sym] = tick.Prc
+	}
+	assert.Equal(t, map[string]string{"AAA": "60.3400", "BBB": "60.3400", "CCC": "60.3400"}, got)
+}
+
+// 07-41 AC-1: mã lạ → price rỗng (giữ giá cũ phía client, không bịa).
+func TestWS_MultiSymbol_UnknownSymbol_EmptyPrice(t *testing.T) {
+	g, _ := newTestGateway(1000)
+	g.SetProvider(func(symbol string) Tick { return Tick{} })
+	srv := httptest.NewServer(g)
+	defer srv.Close()
+
+	url := "ws" + strings.TrimPrefix(srv.URL, "http") + "/ws?sub=" + testSub + "&symbols=KNOWN,NOPE"
+	h := http.Header{}
+	h.Set(HeaderUserID, knownUser)
+	conn, _, err := websocket.DefaultDialer.Dial(url, h)
+	require.NoError(t, err)
+	defer conn.Close()
+
+	_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+	for i := 0; i < 2; i++ {
+		var tick Tick
+		require.NoError(t, conn.ReadJSON(&tick))
+		assert.Equal(t, "", tick.Prc)
+	}
+}
+
+// 07-41 SCOPE LIMITS: cap 20 mã/conn.
+func TestWS_MultiSymbol_Cap20(t *testing.T) {
+	g, _ := newTestGateway(1000)
+	g.SetProvider(func(symbol string) Tick { return Tick{Prc: "1.0000"} })
+	srv := httptest.NewServer(g)
+	defer srv.Close()
+
+	var sb strings.Builder
+	for i := 0; i < 21; i++ {
+		if i > 0 {
+			sb.WriteString(",")
+		}
+		sb.WriteString(fmt.Sprintf("M%02d", i))
+	}
+	url := "ws" + strings.TrimPrefix(srv.URL, "http") + "/ws?sub=" + testSub + "&symbols=" + sb.String()
+	h := http.Header{}
+	h.Set(HeaderUserID, knownUser)
+	conn, _, err := websocket.DefaultDialer.Dial(url, h)
+	require.NoError(t, err)
+	defer conn.Close()
+
+	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	seen := map[string]bool{}
+	for i := 0; i < 40; i++ {
+		var tick Tick
+		require.NoError(t, conn.ReadJSON(&tick))
+		seen[tick.Sym] = true
+	}
+	assert.Len(t, seen, 20)
+	assert.False(t, seen["M20"], "mã thứ 21 phải bị cắt")
+}

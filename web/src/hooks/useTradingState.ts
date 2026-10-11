@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   Contract,
   OrderBookData,
@@ -769,6 +769,62 @@ export function useTradingState() {
       )
     );
   }, [stream.price, stream.stale, selectedSymbol]);
+
+  // 07-41: watch stream đa mã trên 1 conn. Set mã ổn định (chỉ reconnect khi
+  // universe đổi, không phải mỗi tick — contracts identity đổi liên tục).
+  const watchSymKey = contracts.map((c) => c.symbol).join(',');
+  const watchSymbols = useMemo(() => watchSymKey.split(','), [watchSymKey]);
+  const watch = useMarketStream({
+    sub: activeSubAccount?.subAccountNo ?? '',
+    symbol: '',
+    userId: user?.userId ?? '',
+    enabled: isAuthenticated,
+    symbols: watchSymbols,
+  });
+  const watchPrevRef = useRef<Record<string, number>>({});
+  // Tick đa mã vào mọi hợp đồng trong watch (cùng công thức tick mã chọn).
+  // Tách effect riêng để đường selected-tick giữ nguyên hành vi.
+  useEffect(() => {
+    const entries = Object.entries(watch.all);
+    if (entries.length === 0) return;
+    const prevMap = watchPrevRef.current;
+    const flashes: Record<string, 'up' | 'down'> = {};
+    for (const [sym, t] of entries) {
+      const prev = prevMap[sym];
+      prevMap[sym] = t.price;
+      if (prev !== undefined && t.price !== prev) flashes[sym] = t.price > prev ? 'up' : 'down';
+    }
+    setContracts((prevContracts) =>
+      prevContracts.map((c) => {
+        const t = watch.all[c.symbol];
+        if (!t) return c;
+        const px = t.price;
+        return {
+          ...c,
+          lastPrice: px,
+          bidPrice: +(px - c.tickSize).toFixed(2),
+          askPrice: +(px + c.tickSize).toFixed(2),
+          change: +(px - c.previousClose).toFixed(2),
+          changePercent: +(((px - c.previousClose) / c.previousClose) * 100).toFixed(2),
+          high: Math.max(c.high, px),
+          low: Math.min(c.low, px),
+          lastUpdate: Date.now(),
+        };
+      })
+    );
+    const keys = Object.keys(flashes);
+    if (keys.length > 0) {
+      setPriceFlashMap((m) => ({ ...m, ...flashes }));
+      setTimeout(() => {
+        setPriceFlashMap((m) => {
+          const copy = { ...m };
+          for (const k of keys) delete copy[k];
+          return copy;
+        });
+      }, 300);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [watch.all]);
 
   const selectedContract =
     contracts.find((c) => c.symbol === selectedSymbol) || contracts[0];

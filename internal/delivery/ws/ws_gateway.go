@@ -22,6 +22,9 @@ const (
 	HeaderUserID = "X-User-ID"
 	QuerySub     = "sub"
 	QuerySymbol  = "symbol"
+	// QuerySymbols là multi-symbol 07-41: `symbols=A,B,C` (trim, bỏ rỗng, cap
+	// maxSymbolsPerConn). Vắng ⇒ fallback `symbol=`/default như cũ.
+	QuerySymbols = "symbols"
 	// QueryUser là đường dự phòng cho trình duyệt (07-14): `new WebSocket()`
 	// không gửi được header tuỳ ý, nên client browser truyền danh tính qua
 	// `?user=`. Đường này KHÔNG bỏ qua bước validate nào (xem ServeHTTP).
@@ -37,6 +40,35 @@ type Tick struct {
 }
 
 var tickCounter atomic.Int64
+
+// maxSymbolsPerConn chặn abuse 1 conn xin hàng trăm mã (watch hiện ~13 mã).
+const maxSymbolsPerConn = 20
+
+// parseSymbols tách `symbols=A,B,C`; vắng thì về đường đơn `symbol=`/default
+// như cũ (tương thích ngược tuyệt đối — tests 07-13 không sửa).
+func parseSymbols(r *http.Request) []string {
+	raw := strings.TrimSpace(r.URL.Query().Get(QuerySymbols))
+	if raw == "" {
+		symbol := r.URL.Query().Get(QuerySymbol)
+		if symbol == "" {
+			symbol = defaultSymbol
+		}
+		return []string{symbol}
+	}
+	var out []string
+	for _, p := range strings.Split(raw, ",") {
+		if s := strings.TrimSpace(p); s != "" {
+			out = append(out, s)
+			if len(out) >= maxSymbolsPerConn {
+				break
+			}
+		}
+	}
+	if len(out) == 0 {
+		return []string{defaultSymbol}
+	}
+	return out
+}
 
 // defaultPriceTick sinh gia theo buoc decimal (khong dung float): ref + k buoc 0.0100.
 func defaultPriceTick(symbol string) Tick {
@@ -179,10 +211,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	g.mu.Unlock()
 
 	// 5) Upgrade
-	symbol := r.URL.Query().Get(QuerySymbol)
-	if symbol == "" {
-		symbol = defaultSymbol
-	}
+	symbols := parseSymbols(r)
 	conn, err := g.upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		g.mu.Lock()
@@ -192,13 +221,14 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 6) Stream + keepalive
-	go g.writePump(conn, symbol)
+	go g.writePump(conn, symbols)
 	g.readPump(conn)
 }
 
 // writePump gui price tick theo streamInterval va ping theo pingPeriod.
-// Ket thuc khi write loi -> dong conn + giam counter.
-func (g *Gateway) writePump(conn *websocket.Conn, symbol string) {
+// Multi-symbol 07-41: mỗi kỳ gửi 1 tick cho TỪNG mã (cùng shape Tick, decimal
+// string như đường đơn). Ket thuc khi write loi -> dong conn + giam counter.
+func (g *Gateway) writePump(conn *websocket.Conn, symbols []string) {
 	streamTicker := time.NewTicker(g.streamInterval)
 	pingTicker := time.NewTicker(g.pingPeriod)
 	defer func() {
@@ -211,11 +241,16 @@ func (g *Gateway) writePump(conn *websocket.Conn, symbol string) {
 	// Tick dau tien gui NGAY sau upgrade: de "latency message" (tick -> client) do duoc
 	// tuc thoi (AC-4: latency message p95-p99 < 50ms) thay vi phai cho het chu ky stream.
 	sendTick := func() bool {
-		tick := g.provider(symbol)
-		tick.Sym = symbol
-		tick.Ts = time.Now().UnixMilli()
-		_ = conn.SetWriteDeadline(time.Now().Add(g.writeWait))
-		return conn.WriteJSON(tick) == nil
+		for _, symbol := range symbols {
+			tick := g.provider(symbol)
+			tick.Sym = symbol
+			tick.Ts = time.Now().UnixMilli()
+			_ = conn.SetWriteDeadline(time.Now().Add(g.writeWait))
+			if conn.WriteJSON(tick) != nil {
+				return false
+			}
+		}
+		return true
 	}
 	if !sendTick() {
 		return
