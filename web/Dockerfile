@@ -35,7 +35,7 @@ WORKDIR /app
 
 ENV NODE_ENV=production \
     NEXT_TELEMETRY_DISABLED=1 \
-    PORT=3000 \
+    PORT=3080 \
     HOSTNAME=0.0.0.0 \
     FCOM_API_ORIGIN=http://order-engine:8080
 
@@ -47,6 +47,6 @@ COPY --from=builder /app/next.config.js ./next.config.js
 # mà không cần; khi có thư mục public thì thêm lại dòng COPY).
 
 USER node
-EXPOSE 3000
+EXPOSE 3080
 
 CMD ["npm", "start"]
