@@ -125,7 +125,18 @@ func (h *MarketHistoryHandler) GetHistory(w http.ResponseWriter, r *http.Request
 		}
 		limit = n
 	}
-	candles, err := h.provider.History(r.Context(), symbol, resolution, limit)
+	// 07-34 — con trỏ phân trang `to` (unix giây, optional; 0/vắng ⇒ now ở
+	// provider). SACT lờ `from` nên endpoint không nhận from.
+	var to int64
+	if raw := strings.TrimSpace(r.URL.Query().Get("to")); raw != "" {
+		n, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || n < 0 {
+			WriteError(w, http.StatusBadRequest, ErrCodeMarketBadHistory, "to phải là unix giây (số nguyên ≥ 0)")
+			return
+		}
+		to = n
+	}
+	candles, err := h.provider.HistoryPage(r.Context(), symbol, resolution, to, limit)
 	if err != nil {
 		switch {
 		case err == persistence.ErrQuoteNotFound:

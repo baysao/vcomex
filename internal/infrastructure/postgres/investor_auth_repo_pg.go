@@ -3,11 +3,13 @@ package postgres
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"fcom-trading-platform/internal/domain/entity"
+	"fcom-trading-platform/internal/domain/port"
 	"fcom-trading-platform/internal/infrastructure/persistence"
 )
 
@@ -96,6 +98,79 @@ func (r *PgInvestorAuthRepository) UpsertSACTUser(ctx context.Context, username,
 		return nil, err
 	}
 	return r.GetByUsername(ctx, username)
+}
+
+// UpsertSACTUserWithCredentials chèn hoặc cập nhật user SACT kèm credentials SACT.
+func (r *PgInvestorAuthRepository) UpsertSACTUserWithCredentials(ctx context.Context, username, email, phone, sactAccessToken, sactRefreshToken string, sactTokenExpiry time.Time, sactAccountID string) (*entity.User, error) {
+	_, err := r.pool.Exec(ctx,
+		`INSERT INTO users (username, password_hash, email, phone_number, status, failed_login_count, sact_access_token, sact_refresh_token, sact_token_expiry, sact_account_id)
+		 VALUES ($1, 'SACT-EXTERNAL', $2, $3, 'ACTIVE', 0, $4, $5, $6, $7)
+		 ON CONFLICT (username) DO UPDATE SET
+			sact_access_token = EXCLUDED.sact_access_token,
+			sact_refresh_token = EXCLUDED.sact_refresh_token,
+			sact_token_expiry = EXCLUDED.sact_token_expiry,
+			sact_account_id = EXCLUDED.sact_account_id,
+			updated_at = now()`,
+		username, email, phone, sactAccessToken, sactRefreshToken, sactTokenExpiry, sactAccountID)
+	if err != nil {
+		return nil, err
+	}
+	return r.GetByUsername(ctx, username)
+}
+
+// GetSACTCredentialsByUserID đọc token SACT đã persist của investor (07-36).
+// Dòng/token thiếu ⇒ port.ErrSACTCredentialsNotFound — handler map thành 401
+// "chưa login SACT" (không phải 500: đây là trạng thái, không phải lỗi hạ tầng).
+func (r *PgInvestorAuthRepository) GetSACTCredentialsByUserID(ctx context.Context, userID int64) (*port.SACTCredentials, error) {
+	var (
+		username                string
+		sactUsername            *string
+		accessToken, refreshTok *string
+		expiry                  *time.Time
+		accountID               *string
+	)
+	err := r.pool.QueryRow(ctx,
+		`SELECT username, sact_username, sact_access_token, sact_refresh_token,
+		        sact_token_expiry, sact_account_id
+		 FROM users WHERE user_id = $1`, userID).
+		Scan(&username, &sactUsername, &accessToken, &refreshTok, &expiry, &accountID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, port.ErrSACTCredentialsNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	creds := &port.SACTCredentials{Username: username}
+	if sactUsername != nil {
+		creds.Username = *sactUsername
+	}
+	if accessToken != nil {
+		creds.AccessToken = *accessToken
+	}
+	if refreshTok != nil {
+		creds.RefreshToken = *refreshTok
+	}
+	if expiry != nil {
+		creds.ExpiresAt = *expiry
+	}
+	if accountID != nil {
+		creds.AccountID = *accountID
+	}
+	if creds.AccessToken == "" {
+		return nil, port.ErrSACTCredentialsNotFound
+	}
+	return creds, nil
+}
+
+// SaveSACTTokens ghi đè cặp token SACT sau lazy-refresh (07-36). Chỉ chạm 3 cột
+// SACT + `updated_at` — password_hash/dữ liệu FCom giữ nguyên.
+func (r *PgInvestorAuthRepository) SaveSACTTokens(ctx context.Context, userID int64, accessToken, refreshToken string, expiry time.Time) error {
+	_, err := r.pool.Exec(ctx,
+		`UPDATE users SET sact_access_token = $2, sact_refresh_token = $3,
+		        sact_token_expiry = $4, updated_at = now()
+		 WHERE user_id = $1`,
+		userID, accessToken, refreshToken, expiry)
+	return err
 }
 
 // Create chèn một tài khoản mới và trả về user_id do DB sinh.

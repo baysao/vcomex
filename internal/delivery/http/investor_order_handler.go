@@ -56,6 +56,12 @@ const (
 	ErrCodeTradeNotReady = "ERR_TRADE_005"
 	// ErrCodeTradeDependencyMissing — chưa có PostgreSQL ⇒ 503
 	ErrCodeTradeDependencyMissing = "ERR_TRADE_006"
+	// ErrCodeTradeInsufficientFunds — buying power SACT không đủ notional ⇒ 400
+	// (07-36, pre-trade risk trước khi gọi SACT Gateway).
+	ErrCodeTradeInsufficientFunds = "ERR_TRADE_009"
+	// ErrCodeTradeSACTRejected — SACT Gateway từ chối nghiệp vụ ⇒ 400, giữ
+	// message gốc `em` (07-36; lỗi hạ tầng/gateway 5xx ⇒ 502, không dùng mã này).
+	ErrCodeTradeSACTRejected = "ERR_TRADE_010"
 )
 
 // InvestorOrderHandler phục vụ nhà đầu tư đã đăng nhập.

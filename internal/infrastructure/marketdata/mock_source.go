@@ -107,6 +107,12 @@ func (m *MockSource) Depth(_ context.Context, symbol string, levels int) (DepthB
 // History tổng hợp nến deterministic từ giá seed của mã (offline, không
 // mạng). Mã lạ → sentinel (cùng hợp đồng miss như Quote).
 func (m *MockSource) History(_ context.Context, symbol, resolution string, limit int) ([]Candle, error) {
+	return m.HistoryPage(context.Background(), symbol, resolution, 0, limit)
+}
+
+// HistoryPage neo cửa sổ deterministic tại `to` (<=0 ⇒ now): cùng
+// (code, resolution, limit, to) cho cùng output qua mọi restart.
+func (m *MockSource) HistoryPage(_ context.Context, symbol, resolution string, to int64, limit int) ([]Candle, error) {
 	if _, err := ParseResolution(resolution); err != nil {
 		return nil, err
 	}
@@ -116,7 +122,11 @@ func (m *MockSource) History(_ context.Context, symbol, resolution string, limit
 	if !ok {
 		return nil, persistence.ErrQuoteNotFound
 	}
-	return mockHistory(symbol, q.LastPrice, strings.TrimSpace(resolution), NormalizeLimit(limit), time.Now()), nil
+	now := time.Now()
+	if to > 0 {
+		now = time.Unix(to, 0)
+	}
+	return mockHistory(symbol, q.LastPrice, strings.TrimSpace(resolution), NormalizeLimit(limit), now), nil
 }
 
 // Quote một mã: miss thì sentinel (KHÔNG bịa giá 0) — cùng hợp đồng với PG.

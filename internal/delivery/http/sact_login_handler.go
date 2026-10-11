@@ -35,6 +35,7 @@ import (
 type SACTUserStore interface {
 	GetByUsername(ctx context.Context, username string) (*entity.User, error)
 	UpsertSACTUser(ctx context.Context, username, email, phone string) (*entity.User, error)
+	UpsertSACTUserWithCredentials(ctx context.Context, username, email, phone, sactAccessToken, sactRefreshToken string, sactTokenExpiry time.Time, sactAccountID string) (*entity.User, error)
 }
 
 // SACTLoginHandler phục vụ endpoint login-sact.
@@ -111,12 +112,9 @@ func (h *SACTLoginHandler) Login(w http.ResponseWriter, r *http.Request) {
 	// Token SACT không trả cho web (phiên FCom là token INVESTOR được cấp dưới
 	// đây). Giữ lại để luồng lệnh thật sau này tái dùng mà không login lại —
 	// hiện tại chưa persist (ngoài phạm vi plan này).
-	_ = tokens
-	// userinfo SACT (fullname/custodycd) không có cột nào trong `users` để giữ —
-	// KHÔNG bịa email/phone. Tên hiển thị thật chờ cột riêng (ngoài phạm vi).
-	_ = userInfo
-
-	user, err := h.store.UpsertSACTUser(r.Context(), req.Username, "", "")
+	// Persist SACT credentials cho luồng lệnh thật sau này (07-36).
+	user, err := h.store.UpsertSACTUserWithCredentials(r.Context(), req.Username, "", "",
+		tokens.AccessToken, tokens.RefreshToken, tokens.ExpiresAt, userInfo.CustodyCD)
 	if err != nil {
 		WriteError(w, http.StatusInternalServerError, CodeInternalError,
 			"lỗi nội bộ, vui lòng báo lại mã trace_id")

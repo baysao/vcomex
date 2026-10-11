@@ -76,6 +76,18 @@ func (f *fakeSACTUserStore) UpsertSACTUser(_ context.Context, username, email, p
 	return &cp, nil
 }
 
+func (f *fakeSACTUserStore) UpsertSACTUserWithCredentials(_ context.Context, username, email, phone, accessToken, refreshToken string, expiry time.Time, accountID string) (*entity.User, error) {
+	if u, ok := f.users[username]; ok {
+		cp := *u
+		return &cp, nil
+	}
+	f.next++
+	u := &entity.User{UserID: f.next, Username: username, PasswordHash: "SACT-EXTERNAL", Email: email, Status: entity.StatusActive}
+	f.users[username] = u
+	cp := *u
+	return &cp, nil
+}
+
 func newSACTLoginRig(t *testing.T) (*SACTLoginHandler, *fakeSACTUserStore, *security.TokenIssuer) {
 	t.Helper()
 	issuer, err := security.NewTokenIssuer("sact-login-test-secret-03")

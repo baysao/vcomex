@@ -964,6 +964,25 @@ func main() {
 			postgres.NewPgInvestorOwnershipRepository(dbPool),
 			authIssuer).Register(mux)
 		log.Printf("investor order: đăng ký /api/v1/trading/orders — guard sở hữu chạy thật, đặt lệnh trả 422 (chưa có risk thật / chưa nối MXV)")
+		// 07-36: đặt lệnh thật qua SACT Gateway REST — route RIÊNG (không đè
+		// route 07-17; trùng pattern là mux panic). Cần SACT_CLIENT_ID/SECRET
+		// như login-sact — thiếu thì skip ồn ào.
+		if sactCfg, err := sact.ConfigFromEnv(); err != nil {
+			log.Printf("investor sact order: THIẾU SACT_CLIENT_ID/SECRET — /api/v1/trading/sact/orders không khả dụng (%v)", err)
+		} else if sactAuth, err := sact.NewSACTAuth(sactCfg); err != nil {
+			log.Printf("investor sact order: cấu hình SACT sai — /api/v1/trading/sact/orders không khả dụng (%v)", err)
+		} else if sactOrder, err := sact.NewSACTOrderAdapter(sact.SACTOrderConfig{BaseURL: sactCfg.BaseURL}); err != nil {
+			log.Printf("investor sact order: cấu hình SACT sai — /api/v1/trading/sact/orders không khả dụng (%v)", err)
+		} else {
+			authRepo := postgres.NewPgInvestorAuthRepository(dbPool)
+			deliveryhttp.NewSACTOrderHandler(
+				sactOrder,
+				postgres.NewPgInvestorOwnershipRepository(dbPool),
+				sactAuth,
+				authIssuer,
+				authRepo).Register(mux)
+			log.Printf("investor sact order: đăng ký /api/v1/trading/sact/orders — LIMIT/MARKET DAY qua SACT Gateway (token từ login-sact)")
+		}
 	} else {
 		log.Printf("investor order: DB_HOST unset — /api/v1/trading/orders không khả dụng (guard cần đọc chuỗi sở hữu trên PostgreSQL)")
 	}

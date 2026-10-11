@@ -24,9 +24,15 @@ import (
 type fakeHistoryProvider struct {
 	candles []marketdata.Candle
 	err     error
+	gotTo   int64
 }
 
 func (f *fakeHistoryProvider) History(_ context.Context, _, _ string, _ int) ([]marketdata.Candle, error) {
+	return f.candles, f.err
+}
+
+func (f *fakeHistoryProvider) HistoryPage(_ context.Context, _, _ string, to int64, _ int) ([]marketdata.Candle, error) {
+	f.gotTo = to
 	return f.candles, f.err
 }
 
@@ -82,8 +88,10 @@ func TestHistoryHandler_BadRequests400(t *testing.T) {
 	mux, token := newHistoryTestRig(t, &fakeHistoryProvider{})
 	for path, want := range map[string]string{
 		"/api/v1/trading/market/history?resolution=15m":                    "thieu symbol",
-		"/api/v1/trading/market/history?symbol=X&resolution=90m":                 "resolution la",
+		"/api/v1/trading/market/history?symbol=X&resolution=90m":           "resolution la",
 		"/api/v1/trading/market/history?symbol=X&resolution=15m&limit=abc": "limit sai",
+		"/api/v1/trading/market/history?symbol=X&resolution=15m&to=abc":    "to sai",
+		"/api/v1/trading/market/history?symbol=X&resolution=15m&to=-5":     "to am",
 	} {
 		rr := doHistoryGet(t, mux, path, token)
 		if rr.Code != http.StatusBadRequest {
@@ -146,5 +154,26 @@ func TestHistoryHandler_Miss404AndUpstream502(t *testing.T) {
 	}
 	if !strings.Contains(rr.Body.String(), "ERR_MARKET_004") {
 		t.Errorf("thieu ERR_MARKET_004: %s", rr.Body.String())
+	}
+}
+
+func TestHistoryHandler_ToCursorPassthrough(t *testing.T) {
+	fp := &fakeHistoryProvider{}
+	mux, token := newHistoryTestRig(t, fp)
+	rr := doHistoryGet(t, mux, historyBase+"&to=1789948799", token)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("to hop le = %d, want 200; body=%s", rr.Code, rr.Body.String())
+	}
+	if fp.gotTo != 1789948799 {
+		t.Errorf("provider nhan to=%d, muon 1789948799", fp.gotTo)
+	}
+	fp2 := &fakeHistoryProvider{}
+	mux2, token2 := newHistoryTestRig(t, fp2)
+	rr = doHistoryGet(t, mux2, historyBase, token2)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("thieu to = %d, want 200", rr.Code)
+	}
+	if fp2.gotTo != 0 {
+		t.Errorf("thieu to phai truyen 0 (now), duoc %d", fp2.gotTo)
 	}
 }

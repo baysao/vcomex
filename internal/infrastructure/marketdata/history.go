@@ -34,6 +34,10 @@ type Candle struct {
 // HistoryProvider phục vụ nến lịch sử cho chart.
 type HistoryProvider interface {
 	History(ctx context.Context, symbol, resolution string, limit int) ([]Candle, error)
+	// HistoryPage là cửa sổ kết thúc tại `to` (unix giây; <=0 ⇒ now).
+	// SACT đã verify lờ `from` (probe 2026-10-09) nên không có param from —
+	// client phân trang thuần bằng to-cursor (to = cây cũ nhất − 1).
+	HistoryPage(ctx context.Context, symbol, resolution string, to int64, limit int) ([]Candle, error)
 }
 
 // ErrBadResolution: resolution ngoài bộ web đang dùng.

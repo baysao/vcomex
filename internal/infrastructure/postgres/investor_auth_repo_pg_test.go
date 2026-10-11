@@ -3,9 +3,11 @@ package postgres
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
+	"fcom-trading-platform/internal/domain/port"
 	"fcom-trading-platform/internal/infrastructure/persistence"
 	"fcom-trading-platform/internal/usecase/permission"
 )
@@ -68,4 +70,39 @@ func TestPgInvestorAuthRepository(t *testing.T) {
 	u2, err := repo.GetByUsername(ctx, username)
 	require.NoError(t, err)
 	require.Equal(t, 0, u2.FailedLoginCount, "sau reset phải về 0")
+}
+
+// TestPgInvestorAuth_SACTCredentials — round-trip token SACT cho 07-36
+// (upsert lúc login-sact → đọc lúc đặt lệnh → ghi đè sau lazy-refresh).
+func TestPgInvestorAuth_SACTCredentials(t *testing.T) {
+	pool := requirePostgres(t)
+	ctx := context.Background()
+	repo := NewPgInvestorAuthRepository(pool)
+
+	const username = "uat36_sact"
+	expiry := time.Now().Add(time.Hour).Truncate(time.Microsecond)
+	// Email phải duy nhất (`uq_users_email_lower`) — rỗng đụng hàng SACT khác.
+	u, err := repo.UpsertSACTUserWithCredentials(ctx, username, "uat36_sact@fcom.vn", "", "tok-1", "ref-1", expiry, "ACC-36")
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = pool.Exec(ctx, `DELETE FROM users WHERE user_id = $1`, u.UserID)
+	})
+
+	creds, err := repo.GetSACTCredentialsByUserID(ctx, u.UserID)
+	require.NoError(t, err)
+	require.Equal(t, username, creds.Username)
+	require.Equal(t, "tok-1", creds.AccessToken)
+	require.Equal(t, "ref-1", creds.RefreshToken)
+	require.Equal(t, "ACC-36", creds.AccountID)
+	require.WithinDuration(t, expiry, creds.ExpiresAt, time.Second)
+
+	expiry2 := time.Now().Add(2 * time.Hour).Truncate(time.Microsecond)
+	require.NoError(t, repo.SaveSACTTokens(ctx, u.UserID, "tok-2", "ref-2", expiry2))
+	creds2, err := repo.GetSACTCredentialsByUserID(ctx, u.UserID)
+	require.NoError(t, err)
+	require.Equal(t, "tok-2", creds2.AccessToken)
+	require.Equal(t, "ref-2", creds2.RefreshToken)
+
+	_, err = repo.GetSACTCredentialsByUserID(ctx, -1)
+	require.ErrorIs(t, err, port.ErrSACTCredentialsNotFound)
 }

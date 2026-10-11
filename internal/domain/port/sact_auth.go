@@ -2,6 +2,7 @@ package port
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/shopspring/decimal"
@@ -59,3 +60,58 @@ type SACTAuthPort interface {
 	// Zero vì rớt mạng phải phân biệt được).
 	AssetBalance(ctx context.Context, token, username, accountID string) (decimal.Decimal, bool)
 }
+
+// SACTOrderPort là driven port gọi SACT Gateway để đặt/hủy lệnh.
+type SACTOrderPort interface {
+	// PlaceOrder đặt lệnh qua SACT Gateway (4 bước: precheck → 2FA init → calc → place).
+	// Trả về orderId và status từ SACT.
+	PlaceOrder(ctx context.Context, accessToken, accountId string, req PlaceOrderRequest) (*PlaceOrderResponse, error)
+
+	// CancelOrder hủy lệnh qua SACT Gateway.
+	CancelOrder(ctx context.Context, accessToken, accountId, username, orderId, side, instrument string) error
+}
+
+// PlaceOrderRequest là request đặt lệnh theo SACT spec.
+type PlaceOrderRequest struct {
+	Username     string // SACT username cho header `x-username` (không phải mã hàng)
+	Instrument   string // Mã hợp đồng (ví dụ: CLE0632)
+	Side       string          // BUY | SELL
+	Type       string          // LIMIT | MARKET | STOP | STOPLIMIT
+	Qty        int             // Số lượng
+	LimitPrice decimal.Decimal // Bắt buộc cho LIMIT/STOPLIMIT
+	StopPrice  decimal.Decimal // Bắt buộc cho STOP/STOPLIMIT
+	TimeType   string          // T=Day, GTC, GTD, IOC, FOK
+	ExpDate    string          // Bắt buộc cho GTD (YYYYMMDD)
+	Code       string          // Client order ID (optional)
+}
+
+// PlaceOrderResponse là response từ SACT khi đặt lệnh thành công.
+type PlaceOrderResponse struct {
+	OrderId  string `json:"orderid"`
+	Status   string `json:"status"`
+	Side     string `json:"side"`
+	Quantity int    `json:"quantity"`
+	Price    string `json:"price"` // decimal string
+}
+
+// ErrSACTCredentialsNotFound — investor chưa login SACT (không có token persist).
+// Handler map thành 401 "chưa login SACT", không phải 500.
+var ErrSACTCredentialsNotFound = errors.New("sact credentials: not found")
+
+// SACTCredentials là token SACT đã persist cho một investor (bảng `users`,
+// 07-35 upsert lúc login-sact, 07-36 đọc lúc đặt lệnh).
+type SACTCredentials struct {
+	Username     string
+	AccessToken  string
+	RefreshToken string
+	ExpiresAt    time.Time
+	AccountID    string
+}
+
+// SACTOrderError là lỗi từ SACT Gateway (s="error", ec, em).
+type SACTOrderError struct {
+	EC int
+	EM string
+}
+
+func (e *SACTOrderError) Error() string { return e.EM }

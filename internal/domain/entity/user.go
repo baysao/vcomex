@@ -13,6 +13,13 @@ type User struct {
 	FailedLoginCount   int       `db:"failed_login_count" json:"failed_login_count"`
 	TwoFactorSecret    string    `db:"two_factor_secret" json:"-"`
 	IsTwoFactorEnabled bool      `db:"is_two_factor_enabled" json:"is_two_factor_enabled"`
+	// SACT credentials (07-36: SACT Order Adapter)
+	SACTUsername    string    `db:"sact_username" json:"-"`
+	SACTPasswordHash string   `db:"sact_password_hash" json:"-"`
+	SACTAccessToken  string    `db:"sact_access_token" json:"-"`
+	SACTRefreshToken string    `db:"sact_refresh_token" json:"-"`
+	SACTTokenExpiry  time.Time `db:"sact_token_expiry" json:"-"`
+	SACTAccountID    string    `db:"sact_account_id" json:"-"`
 	CreatedAt          time.Time `db:"created_at" json:"created_at"`
 	UpdatedAt          time.Time `db:"updated_at" json:"updated_at"`
 }
