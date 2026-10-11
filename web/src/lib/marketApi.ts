@@ -99,14 +99,18 @@ export interface HistoryCandle {
 
 /** Nến lịch sử một mã theo resolution. Server 404 (pg không nến) ⇒ throw
  *  HISTORY_UNAVAILABLE để caller fallback mock; 401 ⇒ throw auth (login lại,
- *  không giấu bằng mock); lỗi khác ⇒ throw nguyên. */
+ *  không giấu bằng mock); lỗi khác ⇒ throw nguyên.
+ *  07-34: `opts.to` (unix giây) neo cửa sổ kết thúc — client phân trang
+ *  lịch sử bằng to-cursor (SACT lờ `from`, không gửi). */
 export async function getHistory(
   symbol: string,
   resolution: string,
-  limit?: number
+  limit?: number,
+  opts?: { to?: number }
 ): Promise<HistoryCandle[]> {
   const params = new URLSearchParams({ symbol, resolution });
   if (limit !== undefined) params.set('limit', String(limit));
+  if (opts?.to !== undefined) params.set('to', String(opts.to));
   let dtos: MarketCandleDTO[];
   try {
     dtos = await marketFetch<MarketCandleDTO[]>(`/history?${params.toString()}`);
@@ -183,4 +187,50 @@ export async function getDepth(symbol: string, levels?: number): Promise<DepthBo
     spread: dto.spread !== undefined ? Number(dto.spread) : undefined,
     mid: dto.mid !== undefined ? Number(dto.mid) : undefined,
   };
+}
+
+/** Mã lỗi client cho tape vắng (server 404: mã lạ hoặc chưa có tick — plan
+ *  07-28 AC-1): caller hiện tape rỗng, KHÔNG coi là lỗi auth hay mạng. */
+export const TAPE_UNAVAILABLE = 'TAPE_UNAVAILABLE';
+
+/** Một dòng tape ở wire: khớp marketTradeTickDTO (tiền chuỗi decimal). */
+export interface TradeTickDTO {
+  time: number;
+  price: string;
+  change: string;
+  size: string;
+  side: 'up' | 'down' | 'flat';
+}
+
+/** Tick tape đã ở biên client (Number() tại biên, như HistoryCandle). */
+export interface TradeTickView {
+  time: number;
+  price: number;
+  change: number;
+  size: number;
+  side: 'up' | 'down' | 'flat';
+}
+
+/** Tape khớp lệnh một mã, mới nhất trước. Server 404 ⇒ throw
+ *  TAPE_UNAVAILABLE để caller hiện rỗng; 401 ⇒ throw nguyên (không giấu sai
+ *  auth); lỗi khác ⇒ throw nguyên. */
+export async function getTranslog(code: string, limit?: number): Promise<TradeTickView[]> {
+  const params = new URLSearchParams({ code });
+  if (limit !== undefined) params.set('limit', String(limit));
+  let dtos: TradeTickDTO[];
+  try {
+    dtos = await marketFetch<TradeTickDTO[]>(`/translog?${params.toString()}`);
+  } catch (e) {
+    if (e instanceof AuthApiError && e.httpStatus === 404) {
+      throw new AuthApiError(TAPE_UNAVAILABLE, 'Mã này chưa có dữ liệu tape', 404, '');
+    }
+    throw e;
+  }
+  return dtos.map((d) => ({
+    time: d.time,
+    price: Number(d.price),
+    change: Number(d.change),
+    size: Number(d.size),
+    side: d.side,
+  }));
 }

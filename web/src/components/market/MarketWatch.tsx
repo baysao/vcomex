@@ -20,7 +20,7 @@ interface MarketWatchProps {
   priceFlashMap?: Record<string, 'up' | 'down'>;
 }
 
-const GROUPS: { key: CommodityGroup; label: string }[] = [
+export const GROUPS: { key: CommodityGroup; label: string }[] = [
   { key: 'ALL', label: 'Tất cả' },
   { key: 'AGRI', label: 'Nông sản' },
   { key: 'METAL', label: 'Kim loại' },

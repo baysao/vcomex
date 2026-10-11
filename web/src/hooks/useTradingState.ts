@@ -15,7 +15,7 @@ import {
   OrderType,
 } from '@/types/trading';
 import { useMarketStream } from './useMarketStream';
-import { listQuotes, getHistory, getDepth, type MarketQuote, type DepthBookView } from '@/lib/marketApi';
+import { listQuotes, getHistory, getDepth, getTranslog, type MarketQuote, type DepthBookView, type TradeTickView } from '@/lib/marketApi';
 import { AuthApiError } from '@/lib/authApi';
 import { useAuth } from '@/context/AuthContext';
 
@@ -27,6 +27,17 @@ const USD_TO_VND = 25400;
 // endpoint 404 (pg không nến) hoặc lỗi mạng — order-book L2 thật vẫn thuộc
 // plan sau.
 export const SIMULATED_SOURCES = ['candles', 'dom'] as const;
+
+// 07-34: gộp nến tăng dần theo time, khử trùng giữ bản sau (chunk cũ + cửa sổ mới).
+function mergeAscDedupe<T extends { time: number }>(a: T[], b: T[]): T[] {
+  const merged = [...a, ...b].sort((x, y) => x.time - y.time);
+  const out: T[] = [];
+  for (const c of merged) {
+    if (out.length > 0 && out[out.length - 1].time === c.time) out[out.length - 1] = c;
+    else out.push(c);
+  }
+  return out;
+}
 
 // 07-13: giá trị hiển thị mặc định cho dòng LIVE thêm từ backend.
 // `Contract` bắt buộc đủ field nên phải điền gì đó — TẤT CẢ các số dưới là
@@ -505,11 +516,14 @@ export function useTradingState() {
   );
   // 07-25: timeframe + cache nến theo (symbol, timeframe). Nút timeframe ở chart
   // trước đây chỉ setState local (chết) — nay là nguồn refetch ở hook này.
-  const [activeTimeframe, setActiveTimeframe] = useState<string>('15m');
+  const [activeTimeframe, setActiveTimeframe] = useState<string>('1h');
   // Cache nến theo key để bấm qua lại không fetch lại. Ref (không phải
   // state) để đọc trong effect mà không đưa vào deps (tránh refetch loop);
   // setCandles đã đủ trigger render.
   const candlesCacheRef = useRef<Record<string, CandleData[]>>({});
+  // 07-34: phân trang lịch sử theo key — oldest/exhausted/loadingOlder trong ref
+  // (đọc trong callback mà không đưa vào deps, như candlesCacheRef).
+  const olderPageRef = useRef<Record<string, { oldest: number; exhausted: boolean; loadingOlder: boolean }>>({});
   const [candlesStatus, setCandlesStatus] = useState<'loading' | 'live' | 'fallback'>('loading');
   const candlesReqRef = useRef(0);
   const [orderBook, setOrderBook] = useState<OrderBookData>(() =>
@@ -669,8 +683,18 @@ export function useTradingState() {
             if (!quiet) fallback();
             return;
           }
-          candlesCacheRef.current[key] = fresh;
-          setCandles(fresh);
+          // 07-34: refetch (timer/focus) MERGE cửa sổ mới vào cache thay vì thay
+          // thế — nếu không chunk cũ cuộn được sẽ bị xóa mỗi 5 phút.
+          const prev = candlesCacheRef.current[key] ?? [];
+          const merged = mergeAscDedupe(prev, fresh);
+          const st = olderPageRef.current[key];
+          candlesCacheRef.current[key] = merged;
+          olderPageRef.current[key] = {
+            oldest: Math.min(st?.oldest ?? fresh[0].time, fresh[0].time),
+            exhausted: st?.exhausted ?? false,
+            loadingOlder: false,
+          };
+          setCandles(merged);
           setCandlesStatus('live');
         })
         .catch((e: unknown) => {
@@ -684,6 +708,10 @@ export function useTradingState() {
     if (cached) {
       setCandles(cached);
       setCandlesStatus('live');
+      // 07-34: key đã có chunk cũ nhưng mất page-state (mount lại) ⇒ dựng lại.
+      if (!olderPageRef.current[key] && cached.length > 0) {
+        olderPageRef.current[key] = { oldest: cached[0].time, exhausted: false, loadingOlder: false };
+      }
     } else {
       load(false);
     }
@@ -839,6 +867,47 @@ export function useTradingState() {
       clearInterval(timer);
     };
     // applyFallbackBookRef cố ý vắng: chỉ dùng ở nhánh catch.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedSymbol, isAuthenticated]);
+
+  // 07-28 Task 2: tape khớp lệnh từ `GET /market/translog` — poll 5s như depth
+  // + khi đổi symbol, req-guard như depth. 404 (mã lạ/chưa tick) ⇒ tape rỗng
+  // (không phải lỗi); 401 ⇒ GIỮ tape cũ (không giấu sai auth); lỗi khác ⇒ giữ
+  // cũ (không có nguồn fallback cho tape — xóa trắng khi mạng chập chờn là
+  // nói dối "chưa khớp lệnh nào"). KHÔNG prepend từ WS quote tick: tick chỉ có
+  // giá khớp mà không có size/change từng lệnh — bịa size là khẳng định sai.
+  const [tape, setTape] = useState<TradeTickView[]>([]);
+  const tapeReqRef = useRef(0);
+  useEffect(() => {
+    if (!isAuthenticated) {
+      setTape([]);
+      return;
+    }
+    let dead = false;
+    const load = () => {
+      const myReq = ++tapeReqRef.current;
+      getTranslog(selectedSymbol, 30)
+        .then((ticks) => {
+          if (dead || tapeReqRef.current !== myReq) return;
+          setTape(ticks);
+        })
+        .catch(() => {
+          if (dead || tapeReqRef.current !== myReq) return;
+          // Giữ tape cũ mọi lỗi (404 đã map rỗng ở marketApi? không — 404 throw
+          // TAPE_UNAVAILABLE, cũng giữ cũ để poll sau tự đầy; đổi symbol đã
+          // xóa dưới nên không kẹt tape mã khác).
+        });
+    };
+    setTape([]); // đổi symbol → tape cũ không còn đúng mã
+    load();
+    const timer = setInterval(() => {
+      if (!document.hidden) load();
+    }, 5000);
+    return () => {
+      dead = true;
+      tapeReqRef.current++;
+      clearInterval(timer);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedSymbol, isAuthenticated]);
   const handleSelectContract = useCallback(
@@ -1204,6 +1273,37 @@ export function useTradingState() {
     [positions, handleClosePosition, handleOrderSubmit]
   );
 
+  // 07-34: chart gọi khi cuộn sát lề trái — fetch chunk cũ hơn (to = oldest − 1)
+  // rồi prepend + dedupe. Hết nguồn ⇒ exhausted, giữ nến đã có, dừng gọi.
+  const loadOlderCandles = () => {
+    if (!isAuthenticated || candlesStatus !== 'live') return;
+    const key = `${selectedSymbol}:${activeTimeframe}`;
+    const st = olderPageRef.current[key];
+    if (!st || st.exhausted || st.loadingOlder) return;
+    st.loadingOlder = true;
+    const myReq = ++candlesReqRef.current;
+    getHistory(selectedSymbol, activeTimeframe, 400, { to: st.oldest - 1 })
+      .then((chunk) => {
+        st.loadingOlder = false;
+        if (candlesReqRef.current !== myReq) return;
+        if (chunk.length === 0 || chunk[0].time >= st.oldest) {
+          st.exhausted = true;
+          return;
+        }
+        const merged = mergeAscDedupe(chunk, candlesCacheRef.current[key] ?? []);
+        candlesCacheRef.current[key] = merged;
+        st.oldest = merged[0].time;
+        if (chunk.length < 400) st.exhausted = true; // trang ngắn = hết nguồn
+        setCandles(merged);
+      })
+      .catch((e: unknown) => {
+        st.loadingOlder = false;
+        if (candlesReqRef.current !== myReq) return;
+        if (e instanceof AuthApiError && e.httpStatus === 401) return; // giữ nến hiện tại
+        st.exhausted = true; // 404/502 giữa chừng: giữ nến đã có, dừng gọi
+      });
+  };
+
   return {
     contracts,
     selectedContract,
@@ -1213,8 +1313,12 @@ export function useTradingState() {
     activeTimeframe,
     setActiveTimeframe,
     candlesStatus,
+    // 07-34: lazy-load chunk cũ khi cuộn chart về trái.
+    loadOlderCandles,
     depthStatus,
     orderBook,
+    // 07-28: tape khớp lệnh cho khối Lịch sử khớp lệnh (rỗng khi chưa có).
+    tape,
     priceFlashMap,
     account,
     positions,

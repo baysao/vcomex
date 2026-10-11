@@ -163,12 +163,20 @@ body {
   height: 100dvh;
   width: 100vw;
   background-color: var(--canvas-dark);
+  overflow-y: auto;
+  overflow-x: hidden;
 }
 
 .workstation-body {
   display: grid;
-  grid-template-columns: 320px 1fr 340px;
-  height: calc(100dvh - 50px - 68px); /* UAT-003: trừ chỗ dock cố định (~48 cao + 12 offset + 8 biên) để không che panel */
+  grid-template-areas:
+    "ticker ticker right"
+    "book   center right";
+  grid-template-columns: 300px 1fr 340px; /* Binance: book trái 300px, center 1fr, watch+tape phải 340px */
+  grid-template-rows: 52px minmax(0, 1fr);
+  min-height: calc(100dvh - 50px);
+  height: calc(100dvh - 50px);
+  flex-shrink: 0;
   width: 100%;
   overflow: hidden;
   gap: 1px;
@@ -234,6 +242,11 @@ select:focus {
 
 .pulse-status {
   animation: pulseSafe 2s infinite ease-in-out;
+}
+
+/* 07-35: spinner cho nút "Kết Nối SACT Ngay" (thêm mới, không đụng keyframes cũ). */
+@keyframes spinSafe {
+  to { transform: rotate(360deg); }
 }
 
 /* Auth Screens — FDS v2.0 §6.4 + §3.1 (Phase 07-02 compliance).
