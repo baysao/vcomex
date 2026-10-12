@@ -1,8 +1,8 @@
 'use client';
 
 import React, { useEffect, useRef } from 'react';
-import { createChart, darkTheme, lightTheme } from 'openalgo-charts';
-import type { Chart, SeriesApi, IndicatorApi } from 'openalgo-charts';
+import { createChart, darkTheme, lightTheme, type Chart, type SeriesApi, type IndicatorApi } from 'openalgo-charts';
+import { compileOscript, applyOscriptStudy } from '@/lib/oscriptRunner';
 // Tier indicators: phải import trước `addIndicator` (descriptors lazy theo docs).
 import 'openalgo-charts/indicators';
 import { EngineCandle, IndicatorSpec, IndicatorId } from '@/lib/chartEngine';
@@ -11,13 +11,19 @@ import type { ChartKind } from './ChartTypeMenu';
 interface OpenAlgoPaneProps {
   candles: EngineCandle[];
   indicators: IndicatorSpec[];
-  height?: number;
+  height?: number | string;
   /** 07-37 Task 5: toggle volume (mặc định hiện). */
   showVolume?: boolean;
   /** 07-40 Task 1: kiểu nến (thử swap addSeries — lib ghi nhận đủ 4 type). */
   chartType?: ChartKind;
   /** 07-38 dùng để gắn openscript study lên cùng chart (type-only, không runtime). */
   onChartReady?: (chart: Chart) => void;
+  /** 07-44: Openscript source để compile và apply study. */
+  oscriptSource?: string | null;
+  /** 07-44: Nonce để trigger re-apply khi source thay đổi. */
+  oscriptNonce?: number;
+  /** 07-44: Callback khi có lỗi compile/apply. */
+  onOscriptResult?: (error: string | null) => void;
 }
 
 // IndicatorSpec.id → id của lib (đã verify có trong catalogue 2.6.0:
@@ -40,14 +46,19 @@ function isLightTheme(): boolean {
   return document.documentElement.getAttribute('data-theme') === 'light';
 }
 
-export const OpenAlgoPane: React.FC<OpenAlgoPaneProps> = ({ candles, indicators, height = 480, showVolume = true, chartType = 'candle', onChartReady }) => {
+export const OpenAlgoPane: React.FC<OpenAlgoPaneProps> = ({ candles, indicators, height = 480, showVolume = true, chartType = 'candle', onChartReady, oscriptSource, oscriptNonce, onOscriptResult }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<Chart | null>(null);
   const seriesRef = useRef<SeriesApi | null>(null);
   const volRef = useRef<SeriesApi | null>(null);
   const handlesRef = useRef<Map<string, IndicatorApi>>(new Map());
   const readyRef = useRef(onChartReady);
+  const oscriptRef = useRef(oscriptSource);
+  const oscriptNonceRef = useRef(oscriptNonce);
+  const registeredIdRef = useRef<string | null>(null);
   readyRef.current = onChartReady;
+  oscriptRef.current = oscriptSource;
+  oscriptNonceRef.current = oscriptNonce;
 
   // Tạo chart 1 lần + destroy cleanup (StrictMode double-mount an toàn).
   // Theme khởi tạo theo global setting; MutationObserver đổi theme runtime
@@ -169,6 +180,33 @@ export const OpenAlgoPane: React.FC<OpenAlgoPaneProps> = ({ candles, indicators,
       }
     });
   }, [candles, indicators]);
+
+  // 07-44: Compile và apply openscript study khi oscriptNonce thay đổi (qua oscriptRunner).
+  useEffect(() => {
+    if (!chartRef.current || !oscriptRef.current) return;
+    const chart = chartRef.current;
+    const source = oscriptRef.current;
+    let cancelled = false;
+
+    try {
+      const { diagnostics, descriptor, id } = compileOscript(source);
+      if (diagnostics || !descriptor || !id) {
+        if (!cancelled) onOscriptResult?.(diagnostics ?? 'Không sinh được chương trình');
+        return;
+      }
+      applyOscriptStudy(chart, descriptor, id);
+      registeredIdRef.current = id;
+      if (!cancelled) onOscriptResult?.(null);
+    } catch (err: unknown) {
+      if (!cancelled) onOscriptResult?.(`Lỗi compile: ${err instanceof Error ? err.message : String(err)}`);
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [oscriptNonce, onOscriptResult]);
+
+  // 07-42-FIX: lib tự ResizeObserver container (fullscreen lan xuống, không cần gọi tay).
 
   return <div ref={containerRef} style={{ width: '100%', height }} />;
 };

@@ -10,7 +10,7 @@
  * KHÔNG được chảy ngược vào money/order path.
  */
 
-export type ChartEngineKind = 'lightweight' | 'openalgo';
+export type ChartEngineKind = 'lightweight' | 'openalgo' | 'vela';
 
 export interface EngineCandle {
   time: number; // unix seconds (UTCTimestamp của lightweight)

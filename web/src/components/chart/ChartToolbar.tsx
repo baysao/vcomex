@@ -28,6 +28,7 @@ interface ChartToolbarProps {
   onRemoveAlert: (id: string) => void;
   /** Hiện badge MÔ PHỎNG khi nến không live (giữ cảnh báo sau khi xóa legend). */
   showMockBadge: boolean;
+  /** 07-44-FIX5: nút zoom duy nhất nằm trong TradingChart — toolbar không render nút zoom. */
 }
 
 // Nhãn VI cho 13 TF backend hỗ trợ. KHÔNG có 1s (min 1m).
@@ -254,6 +255,13 @@ export const ChartToolbar: React.FC<ChartToolbarProps> = ({
           >
             OpenAlgo
           </button>
+          <button
+            onClick={() => onEngineChange('vela')}
+            style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: 12, fontWeight: 700, color: engine === 'vela' ? 'var(--primary, #fcd535)' : 'var(--text-muted, #707a8a)' }}
+          >
+            Vela
+          </button>
+          {/* 07-44-FIX5: không nút zoom ở toolbar (nút duy nhất trong TradingChart). */}
         </div>
       </div>
     </div>

@@ -84,6 +84,9 @@ interface TradingChartProps {
   positions?: Position[];
   alerts?: PriceAlert[];
   previewPrice?: number | null;
+  // 07-44-FIX5: nút zoom nội tại gọi expand-in-page của page. Không truyền ⇒ giữ fullscreen nội như cũ.
+  isExpanded?: boolean;
+  onToggleExpand?: () => void;
 }
 
 const TIMEFRAME_GROUPS = [
@@ -185,6 +188,8 @@ export const TradingChart: React.FC<TradingChartProps> = ({
   positions,
   alerts,
   previewPrice,
+  isExpanded: isExpandedProp,
+  onToggleExpand,
 }) => {
   const chartContainerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
@@ -844,9 +849,9 @@ export const TradingChart: React.FC<TradingChartProps> = ({
   }, [candles, indicators]);
 
   const [chartTab, setChartTab] = useState<'chart' | 'info' | 'data' | 'analysis' | 'square'>('chart');
-  const [isFullscreen, setIsFullscreen] = useState(false);
   const chartWrapperRef = useRef<HTMLDivElement>(null);
 
+  const [isFullscreen, setIsFullscreen] = useState(false);
   const toggleFullscreen = () => {
     if (!chartWrapperRef.current) return;
     if (!document.fullscreenElement) {
@@ -855,6 +860,9 @@ export const TradingChart: React.FC<TradingChartProps> = ({
       document.exitFullscreen().then(() => setIsFullscreen(false)).catch(() => {});
     }
   };
+  // 07-44-FIX5: page truyền expand-in-page thì nút zoom gọi nó; không thì fullscreen nội như cũ.
+  const expanded = isExpandedProp ?? isFullscreen;
+  const toggleZoom = onToggleExpand ?? toggleFullscreen;
 
   const activeCandle = hoveredCandle || candles[candles.length - 1];
 
@@ -1011,9 +1019,9 @@ export const TradingChart: React.FC<TradingChartProps> = ({
             🔔
           </button>
 
-          {/* Fullscreen icon */}
+          {/* 07-44-FIX5: nút zoom duy nhất (page điều khiển expand-in-page). */}
           <button
-            onClick={toggleFullscreen}
+            onClick={toggleZoom}
             style={{
               background: 'none',
               border: 'none',
@@ -1022,9 +1030,9 @@ export const TradingChart: React.FC<TradingChartProps> = ({
               cursor: 'pointer',
               padding: '2px',
             }}
-            title={isFullscreen ? 'Thu nhỏ' : 'Toàn màn hình'}
+            title={expanded ? 'Thu nhỏ' : 'Phóng to biểu đồ'}
           >
-            {isFullscreen ? '⤦' : '⤢'}
+            {expanded ? '⤦' : '⤢'}
           </button>
         </div>
       </div>

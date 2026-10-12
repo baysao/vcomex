@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { useTradingState } from '@/hooks/useTradingState';
 import { useKeyboardShortcuts } from '@/hooks/useKeyboardShortcuts';
@@ -12,6 +12,9 @@ import { MatchTape } from '@/components/dom/MatchTape';
 import { OrderEntry } from '@/components/order/OrderEntry';
 import { IndicatorPopup } from '@/components/chart/IndicatorPopup';
 import { ChartToolbar } from '@/components/chart/ChartToolbar';
+import { SplitScriptEditor, PINE_SMA_CROSS } from '@/components/chart/SplitScriptEditor';
+import { OS_SMA_CROSS } from '@/lib/oscriptRunner';
+import { ChartEngineTabs } from '@/components/chart/ChartEngineTabs';
 import type { ChartKind } from '@/components/chart/ChartTypeMenu';
 import { ChartStylePopup, DEFAULT_CHART_STYLE, DEFAULT_CANDLE_STYLE } from '@/components/chart/ChartStylePopup';
 import type { ChartStyle, CandleStyle } from '@/components/chart/ChartStylePopup';
@@ -118,6 +121,7 @@ import {
   IndicatorSpec,
   defaultSpecs,
 } from '@/lib/chartEngine';
+import type { SavedScript, ScriptLang } from '@/lib/scriptStore';
 import LandingPage from '@/components/landing/LandingPage';
 import { useAuth } from '@/context/AuthContext';
 import { PortfolioTabs } from '@/components/portfolio/PortfolioTabs';
@@ -129,6 +133,12 @@ import { Keyboard, X } from 'lucide-react';
 const OpenAlgoPane = dynamic(
   () => import('@/components/chart/OpenAlgoPane').then((m) => m.OpenAlgoPane),
   { ssr: false, loading: () => <p style={{ padding: 16, fontSize: 12 }}>Đang tải engine OpenAlgo…</p> },
+);
+
+// 07-42: Vela tách chunk riêng — cùng kỷ luật như OpenAlgo.
+const VelaPane = dynamic(
+  () => import('@/components/chart/VelaPane').then((m) => m.VelaPane),
+  { ssr: false, loading: () => <p style={{ padding: 16, fontSize: 12 }}>Đang tải engine Vela…</p> },
 );
 
 export default function TradingPlatformPage() {
@@ -169,6 +179,49 @@ export default function TradingPlatformPage() {
   const [showHotkeysModal, setShowHotkeysModal] = useState<boolean>(false);
   // 07-37: specs chỉ báo (popup) + engine chart — mặc định Gốc như cũ.
   const [chartEngine, setChartEngine] = useState<ChartEngineKind>('lightweight');
+  // 07-42 Task 3 (option-a): Pine script chạy trên Vela (nonce để Apply lại cùng source).
+  const [pineSource, setPineSource] = useState<string | null>(null);
+  const [pineNonce, setPineNonce] = useState(0);
+  const [pineError, setPineError] = useState<string | null>(null);
+  // 07-44: Openscript chạy trên OpenAlgo (nonce để Apply lại cùng source).
+  const [oscriptSource, setOscriptSource] = useState<string | null>(null);
+  const [oscriptNonce, setOscriptNonce] = useState(0);
+  const [oscriptError, setOscriptError] = useState<string | null>(null);
+  // 07-44-FIX3: script mở editor cạnh chart ở split trong trang (FIX15: như zoom, không fullscreen).
+  const [splitScript, setSplitScript] = useState<SavedScript | null>(null);
+  // 07-44-FIX3: bấm code trong My scripts → đóng dialog + đúng engine + split trong trang.
+  // 07-44-FIX13: bấm Create → split với template mới (chưa lưu), editor 1/3.
+  const openSplitEditor = (s: SavedScript) => {
+    setPopupOpen(false);
+    setSplitScript(s);
+    if (s.lang === 'pine' && chartEngine !== 'vela') setChartEngine('vela');
+    if (s.lang === 'oscript' && chartEngine !== 'openalgo') setChartEngine('openalgo');
+    setChartMax(true);
+  };
+  // Click tên script = add to chart (tự chuyển đúng engine nếu lệch).
+  const applyScriptToChart = (s: SavedScript) => {
+    setPopupOpen(false);
+    if (s.lang === 'pine') {
+      if (chartEngine !== 'vela') setChartEngine('vela');
+      setPineSource(s.source);
+      setPineNonce((n) => n + 1);
+    } else {
+      if (chartEngine !== 'openalgo') setChartEngine('openalgo');
+      setOscriptSource(s.source);
+      setOscriptNonce((n) => n + 1);
+    }
+  };
+  const openCreateSplit = (lang: ScriptLang) => {    const engine = lang === 'pine' ? 'vela' : 'openalgo';
+    openSplitEditor({
+      id: `new-${Date.now()}`,
+      name: '',
+      source: lang === 'pine' ? PINE_SMA_CROSS : OS_SMA_CROSS,
+      lang,
+      kind: 'indicator',
+      engine,
+      updatedAt: Date.now(),
+    });
+  };
   const [popupOpen, setPopupOpen] = useState(false);
   const [specs, setSpecs] = useState<IndicatorSpec[]>(() => defaultSpecs());
   // 07-39: popup công cụ thời gian + so sánh ký hiệu.
@@ -223,6 +276,9 @@ export default function TradingPlatformPage() {
       /* storage khóa */
     }
   };
+  // 07-44-FIX15: không còn đường vào browser fullscreen — split theo chartMax, xóa state/listener.
+  const centerPanelRef = useRef<HTMLDivElement>(null);
+  const [chartMax, setChartMax] = useState(false);
   // 07-39 Task 4: prefs neo persist + mốc time chốt lúc Xác nhận (nến cuối hiện tại).
   const [anchorPrefs, setAnchorPrefs] = useState<AnchorPrefs>(() => loadAnchorPrefs());
   const [anchorTime, setAnchorTime] = useState<number | null>(null);
@@ -253,6 +309,9 @@ export default function TradingPlatformPage() {
     },
     onEscape: () => {
       setShowHotkeysModal(false);
+      // 07-44-FIX8: Esc cũng thoát zoom full-chart. FIX15: thoát luôn split.
+      setChartMax(false);
+      setSplitScript(null);
     },
   });
 
@@ -279,13 +338,18 @@ export default function TradingPlatformPage() {
           - Left Column: 300px - DOM L2 Order Book.
           - Center Column: Chart (75%) + Dual OrderEntry (25%).
           - Right Column: 340px - Market Watch + Match Tape. */}
-      <main className="workstation-body">
+      <main
+        className="workstation-body"
+        style={chartMax ? { gridTemplateAreas: '"ticker ticker ticker" "center center center"', gridTemplateColumns: '1fr' } : undefined}
+      >
         {/* Top Ticker Bar: Binance — tràn sang lề trái */}
         <div style={{ gridArea: 'ticker', overflow: 'hidden' }}>
           <MarketTickerBar contract={selectedContract} />
         </div>
 
-        {/* Left Column: 300px - DOM L2 Order Book (Binance — book sang trái). */}
+        {/* Left Column: 300px - DOM L2 Order Book (Binance — book sang trái).
+            07-44-FIX8: zoom full-chart ẩn cột book. */}
+        {!chartMax && (
         <section style={{ gridArea: 'book', height: '100%', overflow: 'hidden' }}>
           <div className="panel-card" style={{ position: 'relative', height: '100%' }}>
             {depthStatus !== 'live' && (
@@ -313,13 +377,14 @@ export default function TradingPlatformPage() {
             />
           </div>
         </section>
+        )}
 
         {/* Center Column: Binance — Chart (tối thiểu 3/4 chiều cao cột = 75%) + Dual OrderEntry (25%) */}
         <section
           style={{
             gridArea: 'center',
             display: 'grid',
-            gridTemplateRows: layers.quickOrder ? 'minmax(0, 3fr) minmax(0, 1fr)' : 'minmax(0, 1fr)',
+            gridTemplateRows: chartMax || !layers.quickOrder ? 'minmax(0, 1fr)' : 'minmax(0, 3fr) minmax(0, 1fr)',
             height: '100%',
             overflow: 'hidden',
             gap: '1px',
@@ -327,7 +392,7 @@ export default function TradingPlatformPage() {
           }}
         >
           {/* Top Center: TradingView Candlestick Chart (>= 75% chiều cao cột giữa) */}
-          <div className="panel-card" style={{ position: 'relative', minHeight: 0, overflow: 'hidden' }}>
+          <div ref={centerPanelRef} className="panel-card" style={chartEngine === 'lightweight' ? { position: 'relative', minHeight: 0, overflow: 'hidden' } : { position: 'relative', minHeight: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
             {/* 07-37 Task 6: toolbar chung render TRONG TradingChart (dưới tab bar) hoặc trên pane OpenAlgo. */}
             {/* 07-39 AC-1: dòng legend chỉ báo đã xóa (TradingChart có legend OHLC riêng, openalgo có "Indicators N"). */}
             {chartEngine === 'lightweight' ? (
@@ -378,11 +443,16 @@ export default function TradingPlatformPage() {
               positions={positions}
               alerts={alerts}
               previewPrice={selectedDOMPrice}
+              isExpanded={chartMax}
+              onToggleExpand={() => setChartMax((m) => !m)}
             />
             ) : (
-            <>
-            {/* Engine OpenAlgo không có tab bar riêng — toolbar đứng trên pane. */}
-            <ChartToolbar
+            <ChartEngineTabs
+              key={chartEngine}
+              contract={selectedContract}
+              isExpanded={chartMax}
+              onToggleExpand={() => setChartMax((m) => !m)}
+              toolbar={<ChartToolbar
               activeTimeframe={activeTimeframe}
               onTimeframeChange={setActiveTimeframe}
               engine={chartEngine}
@@ -402,15 +472,63 @@ export default function TradingPlatformPage() {
               onAddAlert={() => persistAlerts([...alerts, { id: `al-${Date.now()}`, price: selectedContract.lastPrice }].slice(-50))}
               onRemoveAlert={(id) => persistAlerts(alerts.filter((a) => a.id !== id))}
               showMockBadge={candlesStatus !== 'live'}
-            />
-            <OpenAlgoPane candles={candles} indicators={specs} showVolume={showVolume} chartType={chartType} />
+              />}
+              chart={<>
+            {/* 07-44-FIX6: hàng tab mirror Gốc (07-42-FIX pane + FIX3 split nằm trong prop chart). */}
+            {/* 07-42-FIX: pane giãn đầy panel (kể cả fullscreen); thường vẫn 480px. */}
+            {/* 07-44-FIX3: split editor cạnh chart khi mở code ở fullscreen. */}
+            <div style={splitScript && chartMax ? { flex: 1, minHeight: 0, display: 'grid', gridTemplateColumns: '2fr 1fr' } : { flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+            <div style={{ flex: 1, minHeight: 0, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
+            {chartEngine === 'openalgo' ? (
+            <>
+            <div style={{ flex: 1, minHeight: 0 }}>
+            <OpenAlgoPane candles={candles} indicators={specs} showVolume={showVolume} chartType={chartType} height="100%" oscriptSource={oscriptSource} oscriptNonce={oscriptNonce} onOscriptResult={setOscriptError} />
+            </div>
+            {/* 07-44-FIX10: xóa panel Openscript đáy (soạn qua dialog FIX2 / split FIX3, như Vela FIX5). */}
             </>
+            ) : (
+            <>
+            {/* 07-42: engine Vela — chart-type popup giữ cho Gốc (Vela spike nến mặc định). */}
+            <div style={{ flex: 1, minHeight: 0 }}>
+            <VelaPane candles={candles} indicators={specs} showVolume={showVolume} symbol={selectedSymbol} timeframe={activeTimeframe} pineSource={pineSource} pineNonce={pineNonce} onPineResult={setPineError} height="100%" />
+            </div>
+            {/* 07-44-FIX5: xóa panel Pine đáy Vela (soạn qua dialog FIX2 / split FIX3). */}
+            </>
+            )}
+            </div>
+            {splitScript && chartMax && (
+            <div style={{ minHeight: 0, minWidth: 0, overflowY: 'auto', borderLeft: '1px solid var(--hairline-on-dark)', display: 'flex', flexDirection: 'column' }}>
+              <SplitScriptEditor
+                key={splitScript.id}
+                script={splitScript}
+                onApply={(src) => {
+                  if (splitScript.lang === 'pine') { setPineSource(src); setPineNonce((n) => n + 1); }
+                  else { setOscriptSource(src); setOscriptNonce((n) => n + 1); }
+                }}
+                error={splitScript.lang === 'pine' ? pineError : oscriptError}
+                onClose={() => { setSplitScript(null); setChartMax(false); }}
+                onPickScript={(s) => {
+                  setSplitScript({ ...s });
+                  if (s.lang === 'pine' && chartEngine !== 'vela') setChartEngine('vela');
+                  if (s.lang === 'oscript' && chartEngine !== 'openalgo') setChartEngine('openalgo');
+                }}
+                onCreateNew={(lang) => openCreateSplit(lang)}
+              />
+            </div>
+            )}
+            </div>
+            </>}
+            />
             )}
             <IndicatorPopup
               open={popupOpen}
               specs={specs}
               onSave={(next) => { setSpecs(next); setPopupOpen(false); }}
               onClose={() => setPopupOpen(false)}
+              onOpenCode={openSplitEditor}
+              onApplyScript={applyScriptToChart}
+              onCreateSplit={openCreateSplit}
+              isVela={chartEngine === 'vela'}
             />
             {/* 07-40 Task 2: popup Kiểu biểu đồ (modal, draft local, Lưu mới apply). */}
             <ChartStylePopup
@@ -455,8 +573,9 @@ export default function TradingPlatformPage() {
           </div>
 
           {/* Bottom Center: Binance Dual-Column OrderEntry (<= 25% chiều cao cột giữa, có scroll nội bộ nếu cần).
-              07-40 Task 3: layer Lệnh nhanh ẩn/hiện cả panel. */}
-          {layers.quickOrder && (
+              07-40 Task 3: layer Lệnh nhanh ẩn/hiện cả panel.
+              07-44-FIX4: chartMax thu gọn form để chart lấp đầy cột giữa. */}
+          {layers.quickOrder && !chartMax && (
           <div className="panel-card" style={{ minHeight: 0, overflowY: 'auto' }}>
             <OrderEntry
               contract={selectedContract}
@@ -470,7 +589,9 @@ export default function TradingPlatformPage() {
           )}
         </section>
 
-        {/* Right Column: 340px - Market Watch + Match Tape (Binance watch trên, tape dưới). */}
+        {/* Right Column: 340px - Market Watch + Match Tape (Binance watch trên, tape dưới).
+            07-44-FIX8: zoom full-chart ẩn cột phải. */}
+        {!chartMax && (
         <section
           style={{
             gridArea: 'right',
@@ -497,6 +618,7 @@ export default function TradingPlatformPage() {
             <MatchTape ticks={tape} />
           </div>
         </section>
+        )}
       </main>
 
       {/* PortfolioTabs below the fold (scroll xuống mới thấy, không chiếm chỗ màn hình đầu) */}

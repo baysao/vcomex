@@ -9,10 +9,14 @@
     "lint": "next lint"
   },
   "dependencies": {
+    "@luxalgo/vela": "0.8.3",
+    "@luxalgo/vela-pinets": "0.2.15",
     "lightweight-charts": "5.2.1",
     "lucide-react": "^0.460.0",
     "next": "^14.2.15",
     "openalgo-charts": "^2.6.0",
+    "openalgo-script": "^0.8.1",
+    "pinets": "0.11.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"
   },
