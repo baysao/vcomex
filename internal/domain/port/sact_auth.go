@@ -73,8 +73,8 @@ type SACTOrderPort interface {
 
 // PlaceOrderRequest là request đặt lệnh theo SACT spec.
 type PlaceOrderRequest struct {
-	Username     string // SACT username cho header `x-username` (không phải mã hàng)
-	Instrument   string // Mã hợp đồng (ví dụ: CLE0632)
+	Username   string          // SACT username cho header `x-username` (không phải mã hàng)
+	Instrument string          // Mã hợp đồng (ví dụ: CLE0632)
 	Side       string          // BUY | SELL
 	Type       string          // LIMIT | MARKET | STOP | STOPLIMIT
 	Qty        int             // Số lượng
@@ -97,6 +97,23 @@ type PlaceOrderResponse struct {
 // ErrSACTCredentialsNotFound — investor chưa login SACT (không có token persist).
 // Handler map thành 401 "chưa login SACT", không phải 500.
 var ErrSACTCredentialsNotFound = errors.New("sact credentials: not found")
+
+// ErrSACTUnknownOutcome — gửi step-4 xong nhưng không rõ kết quả (timeout,
+// reset, 5xx không body...). KHÔNG phải failed: cấm retry mù, chỉ resolve bằng
+// query-before-retry (16-01 AC-3; venue query đầy đủ thuộc 16-03).
+var ErrSACTUnknownOutcome = errors.New("sact: outcome unknown, do not blind-retry")
+
+// SACTIdempotencyStore ghi nhận intent đặt lệnh TRƯỚC khi gửi step-4 (16-01
+// AC-3). Cùng process: chặn double-submit khi timeout/retry. Cross-process:
+// reconcile venue thuộc 16-03 (inquiry endpoints).
+type SACTIdempotencyStore interface {
+	// Reserve giữ code; trả false nếu code đã có (caller phải Lookup, không gửi lại).
+	Reserve(ctx context.Context, code string) (bool, error)
+	// Confirm chốt kết quả (thành công có orderID, reject có EC/EM).
+	Confirm(ctx context.Context, code, orderID, status, price string, ec int, em string) error
+	// Lookup đọc kết quả đã chốt; found=false ⇒ chưa có gì.
+	Lookup(ctx context.Context, code string) (orderID, status, price string, ec int, em string, confirmed bool, found bool, err error)
+}
 
 // SACTCredentials là token SACT đã persist cho một investor (bảng `users`,
 // 07-35 upsert lúc login-sact, 07-36 đọc lúc đặt lệnh).

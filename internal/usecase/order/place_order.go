@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/shopspring/decimal"
@@ -30,6 +31,9 @@ type PlaceOrderInput struct {
 	// hành vi cũ cho mọi caller hiện có (OCO/trailing cũng không khai báo).
 	TimeInForce entity.TimeInForce
 	ExpireDate  *time.Time
+	// Paper (16-01 AC-1): true ⇒ bỏ qua venue send ở bước 6, lệnh ghi SENT với
+	// mxv_order_id PAPER-<OrderID>. Mặc định false — mọi caller hiện có giữ nguyên.
+	Paper bool
 }
 
 // PlaceOrderOutput chứa kết quả trả về sau khi đặt lệnh thành công
@@ -180,7 +184,19 @@ func (uc *PlaceOrderUseCase) Execute(ctx context.Context, input PlaceOrderInput)
 		return nil, fmt.Errorf("persist pending order: %w", err)
 	}
 
-	// 6. Gửi điện FIX 35=D (New Order Single) sang Sở MXV
+	// 6. Gửi điện FIX 35=D (New Order Single) sang Sở MXV — trừ khi Paper
+	// (16-01 AC-1: paper chặn venue, lệnh vẫn đi hết vòng đời SENT để fill/cancel
+	// test được; mxv_order_id PAPER-<OrderID> phân biệt rõ với venue id thật).
+	if input.Paper {
+		if err := ord.MarkSent("PAPER-" + strconv.FormatInt(ord.OrderID, 10)); err != nil {
+			return nil, fmt.Errorf("mark paper order sent: %w", err)
+		}
+		if err := uc.orderRepo.Save(ctx, ord); err != nil {
+			return nil, fmt.Errorf("update paper sent order: %w", err)
+		}
+		_ = uc.eventPublisher.PublishOrderPlaced(ctx, ord)
+		return &PlaceOrderOutput{Order: ord}, nil
+	}
 	mxvOrderID, err := uc.fixGateway.SendNewOrderSingle(ctx, ord)
 	if err != nil {
 		_ = ord.Reject("FIX Gateway error: " + err.Error())

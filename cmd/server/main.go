@@ -42,6 +42,8 @@ import (
 	"fcom-trading-platform/internal/infrastructure/sact"
 	"fcom-trading-platform/internal/infrastructure/security"
 	appsec "fcom-trading-platform/internal/security"
+	"fcom-trading-platform/internal/usecase/bot"
+	"fcom-trading-platform/internal/usecase/copy"
 	"fcom-trading-platform/internal/usecase/customer"
 	"fcom-trading-platform/internal/usecase/loan"
 	"fcom-trading-platform/internal/usecase/order"
@@ -79,6 +81,20 @@ func (devEventPublisher) PublishOrderRejected(context.Context, *entity.Order, st
 func (devEventPublisher) PublishExecutionReport(context.Context, *entity.Order) error { return nil }
 func (devEventPublisher) PublishOrderExecution(context.Context, *entity.Order) error  { return nil }
 func (devEventPublisher) PublishOrderCanceled(context.Context, *entity.Order) error   { return nil }
+
+// pgOwnershipFallback là ownership RAM cho bot/copy paper khi DB_HOST unset
+// (16-05): mọi sub dev-seed thuộc 1 owner dev (user 9) — đủ cho paper demo,
+// không thay guard thật khi có PG (chỉ dùng nhánh in-memory).
+type pgOwnershipFallback struct{ subs []string }
+
+func (f *pgOwnershipFallback) FindOwnershipBySubAccount(_ context.Context, sub string) (*port.InvestorOwnershipRecord, error) {
+	for _, s := range f.subs {
+		if s == sub {
+			return &port.InvestorOwnershipRecord{UserID: 9, CustomerID: "CUS-DEV"}, nil
+		}
+	}
+	return nil, port.ErrInvestorOwnershipNotFound
+}
 
 // ---------- Seed in-memory ----------
 
@@ -1017,6 +1033,43 @@ func main() {
 	} else {
 		log.Printf("investor reports: DB_HOST unset — /api/v1/trading/reports/* không khả dụng")
 	}
+	// Bot + copy paper (Phase 16: 16-02 grid + 16-05 copy). Paper-only: dùng
+	// chung orderUC dev (no-op risk) như load-test, ownership PG khi có DB
+	// (guard sở hữu thật), RAM khi in-memory. Không chạm venue, không live.
+	// Wiring từng defer từ 16-02 (quyết RAM-vs-PG chưa chốt) — nay chốt: PG
+	// khi dbPool có, RAM khi không (cùng chính sách repo khác trong file).
+	copyPlaceUC := order.NewPlaceOrderUseCase(
+		subRepo,
+		contractRepo,
+		orderRepo,
+		devRiskValidator{},
+		&devFIXClient{},
+		devEventPublisher{},
+	)
+	copyCancelUC := order.NewCancelOrderUseCase(orderRepo, &devFIXClient{}, devEventPublisher{})
+	copyKill := bot.NewKillSwitch(orderRepo, copyCancelUC, nil)
+	var copyOwnership port.InvestorOwnershipPort = &pgOwnershipFallback{subs: subs}
+	if dbPool != nil {
+		copyOwnership = postgres.NewPgInvestorOwnershipRepository(dbPool)
+	}
+	var copyMasters copy.MasterStore = copy.NewMemStores()
+	var copySubs copy.SubStore
+	var copyBroadcast copy.BroadcastStore
+	if ms, ok := copyMasters.(*copy.MemStores); ok {
+		copySubs, copyBroadcast = ms, ms
+	}
+	if dbPool != nil {
+		pgCopy := copy.NewPgCopyStore(dbPool)
+		copyMasters, copySubs, copyBroadcast = pgCopy, pgCopy, pgCopy
+		log.Printf("copy: PostgreSQL enabled; copy_masters/subscriptions/broadcasts persistent")
+	} else {
+		log.Printf("copy: DB_HOST unset — running IN-MEMORY (data not persisted)")
+	}
+	copySvc := copy.NewCopyService(copyMasters, copySubs, copyBroadcast,
+		copyPlaceUC, copyCancelUC, orderRepo, security.NewRBACGuard(nil), nil, 1, 1)
+	deliveryhttp.NewBotHandler(copyPlaceUC, orderRepo, copyKill, copyOwnership, authIssuer).Register(mux)
+	deliveryhttp.NewCopyHandler(copySvc, copyOwnership, authIssuer).Register(mux)
+	log.Printf("bot/copy: đăng ký /api/v1/trading/bots/* + /api/v1/trading/copy/* — paper-only")
 
 	// Health endpoints (Phase 17 / EPC-14, 17-01) cho K8s probes của 17-03.
 	// Đi qua cùng middleware như mọi route — không bypass.

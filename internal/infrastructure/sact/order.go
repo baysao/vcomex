@@ -3,9 +3,12 @@ package sact
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -34,12 +37,13 @@ func NewSACTOrderAdapter(cfg SACTOrderConfig) (*SACTOrderAdapter, error) {
 	if cfg.Timeout <= 0 {
 		cfg.Timeout = 10 * time.Second
 	}
-	return &SACTOrderAdapter{cfg: cfg, cli: &http.Client{Timeout: cfg.Timeout}}, nil
+	return &SACTOrderAdapter{cfg: cfg, cli: &http.Client{Timeout: cfg.Timeout}, idem: NewInMemoryIdempotencyStore()}, nil
 }
 
 type SACTOrderAdapter struct {
-	cfg SACTOrderConfig
-	cli *http.Client
+	cfg  SACTOrderConfig
+	cli  *http.Client
+	idem port.SACTIdempotencyStore
 }
 
 func (a *SACTOrderAdapter) doPost(ctx context.Context, path string, accessToken, username string, payload any) ([]byte, error) {
@@ -110,7 +114,37 @@ func checkSACTError(body []byte) error {
 	return &port.SACTOrderError{EC: tmp.EC, EM: em}
 }
 
+// genClientCode sinh idempotency key khi caller không đưa (16-01 AC-3).
+// Format "F"+millis+6 ký tự ngẫu nhiên (ngắn như station "C"+Date.now()+rand36,
+// đủ duy nhất trong thực tế nhờ millis + crypto rand).
+func genClientCode() string {
+	var b [3]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return fmt.Sprintf("F%d%06d", time.Now().UnixMilli(), time.Now().Nanosecond()%1000000)
+	}
+	return fmt.Sprintf("F%d%X", time.Now().UnixMilli(), b)
+}
+
+// isTransportError phân biệt "không rõ kết quả" (timeout/reset/EOF — cấm retry
+// mù, trả ErrSACTUnknownOutcome) với lỗi có response (SACTOrderError giữ nguyên).
+// Cố ý conservative: không chắc ⇒ unknown.
+func isTransportError(err error) bool {
+	if err == nil {
+		return false
+	}
+	var nerr net.Error
+	if errors.As(err, &nerr) && nerr.Timeout() {
+		return true
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "connection reset by peer") ||
+		strings.Contains(msg, "unexpected EOF") ||
+		strings.Contains(msg, "EOF")
+}
+
 // PlaceOrder thực hiện flow 4 bước: precheck → 2FA init → calc → place.
+// Idempotency (16-01 AC-3): code luôn được gửi ở step-4; Reserve trước send;
+// code đã thấy ⇒ adopt kết quả cũ (không gửi lại) hoặc UNKNOWN (không resend).
 func (a *SACTOrderAdapter) PlaceOrder(ctx context.Context, accessToken, accountId string, req port.PlaceOrderRequest) (*port.PlaceOrderResponse, error) {
 
 	// Bước 1: Precheck
@@ -165,7 +199,28 @@ func (a *SACTOrderAdapter) PlaceOrder(ctx context.Context, accessToken, accountI
 		return nil, err
 	}
 
-	// Bước 4: Place order
+	// Bước 4: Place order (mutating duy nhất — Reserve idempotency TRƯỚC send).
+	if req.Code == "" {
+		req.Code = genClientCode()
+	}
+	reserved, err := a.idem.Reserve(ctx, req.Code)
+	if err != nil {
+		return nil, err
+	}
+	if !reserved {
+		orderID, status, price, ec, em, confirmed, found, err := a.idem.Lookup(ctx, req.Code)
+		if err != nil {
+			return nil, err
+		}
+		if found && confirmed {
+			if ec != 0 || em != "" {
+				return nil, &port.SACTOrderError{EC: ec, EM: em}
+			}
+			return &port.PlaceOrderResponse{OrderId: orderID, Status: status, Side: req.Side, Quantity: req.Qty, Price: price}, nil
+		}
+		// Đã thấy code nhưng chưa có kết quả ⇒ cấm resend mù.
+		return nil, port.ErrSACTUnknownOutcome
+	}
 	placeReq := map[string]any{
 		"instrument": req.Instrument,
 		"side":       req.Side,
@@ -189,9 +244,19 @@ func (a *SACTOrderAdapter) PlaceOrder(ctx context.Context, accessToken, accountI
 	path := fmt.Sprintf("/trade/accounts/%s/orders/create", accountId)
 	bodyBytes, err := a.doPost(ctx, path, accessToken, req.Username, placeReq)
 	if err != nil {
+		// Transport error sau send: venue có thể đã tạo lệnh — UNKNOWN, giữ
+		// reservation để retry cùng code không gửi lại (resolve thuộc 16-03).
+		if isTransportError(err) {
+			return nil, port.ErrSACTUnknownOutcome
+		}
 		return nil, err
 	}
 	if err := checkSACTError(bodyBytes); err != nil {
+		// Reject xác định: chốt lại để retry cùng code trả cùng lỗi, không nã venue.
+		var se *port.SACTOrderError
+		if errors.As(err, &se) {
+			_ = a.idem.Confirm(ctx, req.Code, "", "", "", se.EC, se.EM)
+		}
 		return nil, err
 	}
 
@@ -203,8 +268,10 @@ func (a *SACTOrderAdapter) PlaceOrder(ctx context.Context, accessToken, accountI
 		Price    string `json:"price"`
 	}
 	if err := json.Unmarshal(bodyBytes, &respBody); err != nil {
-		return nil, fmt.Errorf("decode place order response: %w", err)
+		// Body 200 nhưng không parse được sau send thành công: UNKNOWN tương tự.
+		return nil, port.ErrSACTUnknownOutcome
 	}
+	_ = a.idem.Confirm(ctx, req.Code, respBody.OrderId, respBody.Status, respBody.Price, 0, "")
 
 	return &port.PlaceOrderResponse{
 		OrderId:  respBody.OrderId,
