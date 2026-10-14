@@ -49,6 +49,7 @@ import (
 	"fcom-trading-platform/internal/usecase/order"
 	"fcom-trading-platform/internal/usecase/permission"
 	"fcom-trading-platform/internal/usecase/risk"
+	"fcom-trading-platform/internal/usecase/spread"
 	systemadmin "fcom-trading-platform/internal/usecase/system_admin"
 	migrationfiles "fcom-trading-platform/migrations"
 )
@@ -1070,6 +1071,14 @@ func main() {
 		copyPlaceUC, copyCancelUC, orderRepo, security.NewRBACGuard(nil), nil, 1, 1)
 	deliveryhttp.NewBotHandler(copyPlaceUC, orderRepo, copyKill, copyOwnership, authIssuer).Register(mux)
 	deliveryhttp.NewCopyHandler(copySvc, copyOwnership, authIssuer).Register(mux)
+
+	// Spread (EPC-11, 15-04): pair config maker-checker + dat cap paper + offset.
+	var spreadPairs port.SpreadPairRepository = inmemory.NewInMemorySpreadPairRepository()
+	var spreadAppr port.SpreadPairApprovalRepository = inmemory.NewInMemorySpreadPairApprovalRepository()
+	spreadMgr := spread.NewSpreadManager(spreadPairs, copyPlaceUC, orderRepo)
+	deliveryhttp.NewSpreadHandler(spreadPairs, spreadAppr, spreadMgr, copyOwnership, authIssuer).Register(mux)
+	log.Printf("spread: dang ky /api/v1/trading/spread/* — pair config + dat cap paper + offset")
+
 	log.Printf("bot/copy: đăng ký /api/v1/trading/bots/* + /api/v1/trading/copy/* — paper-only")
 
 	// Health endpoints (Phase 17 / EPC-14, 17-01) cho K8s probes của 17-03.

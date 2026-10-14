@@ -121,6 +121,11 @@ destination: `${apiOrigin}/api/v1/backoffice/security/:path*`,
             source: '/api/v1/trading/copy/:path*',
             destination: `${apiOrigin}/api/v1/trading/copy/:path*`,
           },
+          // 15-04: spread trading (EPC-11) — cùng lý do CORS.
+          {
+            source: '/api/v1/trading/spread/:path*',
+            destination: `${apiOrigin}/api/v1/trading/spread/:path*`,
+          },
           // 07-36: đặt lệnh SACT thật — route riêng, cùng lý do CORS như trên.
           {
             source: '/api/v1/trading/sact/:path*',

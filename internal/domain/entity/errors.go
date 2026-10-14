@@ -153,4 +153,15 @@ var (
 	// nhánh mới vào hàm mà quên cập nhật bảng — bắt ở đây để lỗi lộ ra ngay
 	// thay vì hồ sơ bị gán nhãn rỗng trên màn hình Backoffice.
 	ErrLoanDPDBucketUnknown = errors.New("unknown loan dpd bucket")
+
+	// ── 15-01: spread correlation ───────────────────────────────────────────
+
+	// ErrSpreadPairNotFound phát sinh khi không tìm thấy cặp spread.
+	ErrSpreadPairNotFound = errors.New("spread pair not found")
+
+	// ErrSpreadPairExists phát sinh khi cặp legs đã có (UNIQUE).
+	ErrSpreadPairExists = errors.New("spread pair already exists for legs")
+
+	// ErrInvalidCorrelationRatio phát sinh khi rho ngoài [0,1].
+	ErrInvalidCorrelationRatio = errors.New("invalid correlation ratio: must be 0-1")
 )
