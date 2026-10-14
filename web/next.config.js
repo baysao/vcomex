@@ -116,6 +116,11 @@ destination: `${apiOrigin}/api/v1/backoffice/security/:path*`,
             source: '/api/v1/trading/reports/:path*',
             destination: `${apiOrigin}/api/v1/trading/reports/:path*`,
           },
+          // 16-06: copy-trade follower — cùng lý do CORS như trên.
+          {
+            source: '/api/v1/trading/copy/:path*',
+            destination: `${apiOrigin}/api/v1/trading/copy/:path*`,
+          },
           // 07-36: đặt lệnh SACT thật — route riêng, cùng lý do CORS như trên.
           {
             source: '/api/v1/trading/sact/:path*',

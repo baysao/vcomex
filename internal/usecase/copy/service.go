@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/shopspring/decimal"
 
@@ -23,6 +25,7 @@ var (
 	ErrSubExists         = errors.New("follower đã bám master này")
 	ErrSubNotFound       = errors.New("không thấy subscription")
 	ErrCopyInvalid       = errors.New("tham số copy sai")
+	ErrCopyForbidden     = errors.New("không có quyền copy")
 )
 
 // MasterStore/SubStore/BroadcastStore là seam lưu trữ: mem dùng cho
@@ -32,12 +35,17 @@ type MasterStore interface {
 	GetMaster(ctx context.Context, id string) (*CopyMaster, error)
 	// ListDiscoverableMasters trả APPROVED + RETIRED (chết vẫn hiện, AC-4).
 	ListDiscoverableMasters(ctx context.Context) ([]*CopyMaster, error)
+	// ListOwnerMasters trả mọi master của owner (kể PENDING — 16-11).
+	ListOwnerMasters(ctx context.Context, ownerSubNo string) ([]*CopyMaster, error)
 }
 
 type SubStore interface {
 	SaveSub(ctx context.Context, s *CopySubscription) error
 	GetSub(ctx context.Context, id string) (*CopySubscription, error)
 	ListActiveSubs(ctx context.Context, masterID string) ([]*CopySubscription, error)
+	// ListFollowerSubs trả subs của 1 follower (kể cả paused; detached KHÔNG —
+	// tab Đóng không có nguồn hiển thị nên detach giấu hẳn, 16-08).
+	ListFollowerSubs(ctx context.Context, followerSubNo string) ([]*CopySubscription, error)
 	UpdateSub(ctx context.Context, s *CopySubscription) error
 }
 
@@ -45,6 +53,20 @@ type BroadcastStore interface {
 	AppendBroadcast(ctx context.Context, r BroadcastRecord) error
 	ListByMasterIntent(ctx context.Context, intentID string) ([]BroadcastRecord, error)
 	FindByFollowerOrder(ctx context.Context, clientOrderID string) (*BroadcastRecord, error)
+}
+
+// FillStore là seam ledger fills + realized + snapshots metric master (16-13).
+type FillStore interface {
+	AppendFill(ctx context.Context, f MasterFill) error
+	// ListOpenFills trả fills còn open-lots (matched < lots) theo FIFO.
+	ListOpenFills(ctx context.Context, masterID, symbol string) ([]*MasterFill, error)
+	ListFillsSince(ctx context.Context, masterID string, since time.Time) ([]*MasterFill, error)
+	GetFill(ctx context.Context, intentID string) (*MasterFill, error)
+	MarkFillMatched(ctx context.Context, intentID string, matchedLots int64) error
+	AppendRealized(ctx context.Context, r MasterRealized) error
+	ListRealizedSince(ctx context.Context, masterID string, since time.Time) ([]*MasterRealized, error)
+	UpsertSnap(ctx context.Context, s MasterEquitySnap) error
+	ListSnaps(ctx context.Context, masterID string, limit int) ([]*MasterEquitySnap, error)
 }
 
 // CopyAlerter báo skip-pause/CSL (mẫu HaltAlerter của KillSwitch; nil-safe).
@@ -59,6 +81,7 @@ type CopyService struct {
 	masters   MasterStore
 	subs      SubStore
 	broadcast BroadcastStore
+	fills     FillStore
 	placeUC   *order.PlaceOrderUseCase
 	cancelUC  *order.CancelOrderUseCase
 	orderRepo port.OrderRepository
@@ -73,7 +96,7 @@ type CopyService struct {
 	ordSeq atomic.Int64
 }
 
-func NewCopyService(masters MasterStore, subs SubStore, broadcast BroadcastStore,
+func NewCopyService(masters MasterStore, subs SubStore, broadcast BroadcastStore, fills FillStore,
 	placeUC *order.PlaceOrderUseCase, cancelUC *order.CancelOrderUseCase,
 	orderRepo port.OrderRepository, guard *security.RBACGuard, alerter CopyAlerter,
 	lotStep, minLots int64) *CopyService {
@@ -83,15 +106,43 @@ func NewCopyService(masters MasterStore, subs SubStore, broadcast BroadcastStore
 	if minLots <= 0 {
 		minLots = 1
 	}
-	return &CopyService{masters: masters, subs: subs, broadcast: broadcast,
+	return &CopyService{masters: masters, subs: subs, broadcast: broadcast, fills: fills,
 		placeUC: placeUC, cancelUC: cancelUC, orderRepo: orderRepo,
 		guard: guard, alerter: alerter, lotStep: lotStep, minLots: minLots}
 }
 
+// checkMasterProfile validate hồ sơ be-leader (16-11): nickname optional
+// (rỗng → hiện master_id), intro ≤ 500 runes, visibility rỗng = PUBLIC.
+func checkMasterProfile(nickname, intro string, visibility MasterVisibility) (MasterVisibility, error) {
+	nickname = strings.TrimSpace(nickname)
+	if n := utf8.RuneCountInString(nickname); nickname != "" && (n < 2 || n > 32) {
+		return "", fmt.Errorf("%w: nickname 2-32 ký tự", ErrCopyInvalid)
+	}
+	if utf8.RuneCountInString(intro) > 500 {
+		return "", fmt.Errorf("%w: intro tối đa 500 ký tự", ErrCopyInvalid)
+	}
+	if visibility == "" {
+		visibility = MasterPublic
+	}
+	if visibility != MasterPublic && visibility != MasterPrivate {
+		return "", fmt.Errorf("%w: visibility chỉ PUBLIC|PRIVATE", ErrCopyInvalid)
+	}
+	return visibility, nil
+}
+
 // SubmitMaster đăng ký master (maker), trạng thái PENDING — chưa discoverable.
 func (s *CopyService) SubmitMaster(ctx context.Context, id, ownerSub, strategy, symbol, makerID string) (*CopyMaster, error) {
+	return s.SubmitMasterProfile(ctx, id, ownerSub, strategy, symbol, "", "", "", makerID)
+}
+
+// SubmitMasterProfile như SubmitMaster + hồ sơ (nickname/intro/visibility).
+func (s *CopyService) SubmitMasterProfile(ctx context.Context, id, ownerSub, strategy, symbol, nickname, intro string, visibility MasterVisibility, makerID string) (*CopyMaster, error) {
 	if id == "" || ownerSub == "" || makerID == "" {
 		return nil, fmt.Errorf("%w: id/sub/maker trống", ErrCopyInvalid)
+	}
+	visibility, err := checkMasterProfile(nickname, intro, visibility)
+	if err != nil {
+		return nil, err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -99,11 +150,43 @@ func (s *CopyService) SubmitMaster(ctx context.Context, id, ownerSub, strategy, 
 		return nil, fmt.Errorf("%w: %s", ErrMasterExists, id)
 	}
 	m := &CopyMaster{ID: id, OwnerSubNo: ownerSub, StrategyID: strategy,
-		Symbol: symbol, Status: MasterPending, MakerID: makerID, VersionID: 1}
+		Symbol: symbol, Status: MasterPending, Nickname: strings.TrimSpace(nickname),
+		Intro: intro, Visibility: visibility, MakerID: makerID, VersionID: 1}
 	if err := s.masters.SaveMaster(ctx, m); err != nil {
 		return nil, err
 	}
 	return m, nil
+}
+
+// UpdateMasterProfile sửa hồ sơ của chính maker (không phải duyệt tiền nên
+// chỉ check maker, không SoD; giữ VersionID++ theo nếp optimistic).
+func (s *CopyService) UpdateMasterProfile(ctx context.Context, id, makerID, nickname, intro string, visibility MasterVisibility) (*CopyMaster, error) {
+	visibility, err := checkMasterProfile(nickname, intro, visibility)
+	if err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m, err := s.masters.GetMaster(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if m.MakerID != makerID {
+		return nil, fmt.Errorf("%w: chỉ maker sửa hồ sơ", ErrCopyForbidden)
+	}
+	m.Nickname, m.Intro, m.Visibility = strings.TrimSpace(nickname), intro, visibility
+	m.VersionID++
+	if err := s.masters.SaveMaster(ctx, m); err != nil {
+		return nil, err
+	}
+	return m, nil
+}
+
+// ListOwnerMasters ủy quyền thẳng store (mọi status — 16-11).
+func (s *CopyService) ListOwnerMasters(ctx context.Context, ownerSubNo string) ([]*CopyMaster, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.masters.ListOwnerMasters(ctx, ownerSubNo)
 }
 
 // ApproveMaster checker duyệt master. Tự duyệt bị chặn bởi EnforceSoD
@@ -228,7 +311,83 @@ func (s *CopyService) FanOut(ctx context.Context, ev MasterFillEvent) (FanOutRep
 			return rep, err
 		}
 	}
+	// 16-13: ghi fill master + khớp FIFO (lỗi metric không chặn legs đã đặt).
+	if err := s.recordMasterFill(ctx, ev); err != nil {
+		return rep, err
+	}
 	return rep, nil
+}
+
+// recordMasterFill ghi fill master rồi khớp FIFO với opens cùng symbol.
+// Quy ước dấu: BUY mở long (+), SELL đóng long (−); open âm = short, match
+// ngược. Points 1 lot đóng = (giá đóng − giá mở) × dấu-hướng-open.
+func (s *CopyService) recordMasterFill(ctx context.Context, ev MasterFillEvent) error {
+	now := time.Now().UTC()
+	if err := s.fills.AppendFill(ctx, MasterFill{IntentID: ev.MasterIntentID,
+		MasterID: ev.MasterID, Symbol: ev.ContractCode, Side: ev.Side,
+		QtyLots: ev.MasterLots, Price: ev.MasterPrice, CreatedAt: now}); err != nil {
+		return err
+	}
+	self, err := s.fills.GetFill(ctx, ev.MasterIntentID)
+	if err != nil {
+		return err
+	}
+	if self.MatchedLots >= self.QtyLots {
+		return nil
+	}
+	opens, err := s.fills.ListOpenFills(ctx, ev.MasterID, ev.ContractCode)
+	if err != nil {
+		return err
+	}
+	remain := ev.MasterLots
+	for _, o := range opens {
+		if o.IntentID == ev.MasterIntentID || remain <= 0 {
+			continue
+		}
+		if o.Side == ev.Side {
+			continue
+		}
+		open := o.QtyLots - o.MatchedLots
+		take := remain
+		if open < take {
+			take = open
+		}
+		// Hướng open: BUY-open thì lãi khi giá lên; SELL-open (short) ngược lại.
+		dir := decimal.NewFromInt(1)
+		if o.Side != entity.SideBuy {
+			dir = decimal.NewFromInt(-1)
+		}
+		points := ev.MasterPrice.Sub(o.Price).Mul(decimal.NewFromInt(take)).Mul(dir)
+		if err := s.fills.AppendRealized(ctx, MasterRealized{MasterID: ev.MasterID,
+			Symbol: ev.ContractCode, CloseIntent: ev.MasterIntentID, OpenIntent: o.IntentID,
+			Points: points, Lots: take, CreatedAt: now}); err != nil {
+			return err
+		}
+		if err := s.fills.MarkFillMatched(ctx, o.IntentID, o.MatchedLots+take); err != nil {
+			return err
+		}
+		remain -= take
+		// Self-mark cộng dồn đơn điệu: retry chỉ cộng phần khớp mới (opens đã
+		// khớp hiện remainder giảm nên không khớp lại; realized dedupe theo cặp).
+		if err := s.fills.MarkFillMatched(ctx, ev.MasterIntentID, self.MatchedLots+(ev.MasterLots-remain)); err != nil {
+			return err
+		}
+	}
+	return s.snapMasterDay(ctx, ev.MasterID)
+}
+
+// snapMasterDay chốt cumulative-points hôm nay cho sparkline (16-13).
+func (s *CopyService) snapMasterDay(ctx context.Context, masterID string) error {
+	all, err := s.fills.ListRealizedSince(ctx, masterID, time.Time{})
+	if err != nil {
+		return err
+	}
+	total := decimal.Zero
+	for _, r := range all {
+		total = total.Add(r.Points)
+	}
+	return s.fills.UpsertSnap(ctx, MasterEquitySnap{MasterID: masterID,
+		Day: time.Now().UTC().Format("2006-01-02"), CumPoints: total})
 }
 
 func (s *CopyService) sizeLeg(sub *CopySubscription, ev MasterFillEvent) (int64, error) {
@@ -364,6 +523,119 @@ func (s *CopyService) ListDiscoverable(ctx context.Context) ([]*CopyMaster, erro
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.masters.ListDiscoverableMasters(ctx)
+}
+
+// FollowerTotals là thẻ số trang quản lý (16-08): đếm + SUM decimal (caller
+// StringFixed, không float).
+type FollowerTotals struct {
+	Active      int
+	Paused      int
+	EquityTotal decimal.Decimal
+	AmountTotal decimal.Decimal
+}
+
+// MasterMetrics là metric thật của master trong cửa sổ ngày (16-13).
+// PNL đơn vị ĐIỂM (chưa multiplier — không phải tiền, xem 16-13-PLAN).
+type MasterMetrics struct {
+	RealizedPoints decimal.Decimal
+	Legs           int64
+	VolumeLots     int64
+	ActiveDays     int
+	WinRatePct     decimal.Decimal
+	MddPoints      decimal.Decimal
+	Followers      int
+	AUM            decimal.Decimal
+	Spark          []decimal.Decimal
+}
+
+// MasterMetrics tính metric master: fills/realized/snaps + subs.
+func (s *CopyService) MasterMetrics(ctx context.Context, masterID string, days int) (MasterMetrics, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if days <= 0 {
+		days = 30
+	}
+	var mm MasterMetrics
+	since := time.Now().UTC().AddDate(0, 0, -days)
+	fills, err := s.fills.ListFillsSince(ctx, masterID, since)
+	if err != nil {
+		return mm, err
+	}
+	realized, err := s.fills.ListRealizedSince(ctx, masterID, since)
+	if err != nil {
+		return mm, err
+	}
+	daySet := map[string]bool{}
+	for _, f := range fills {
+		mm.Legs++
+		mm.VolumeLots += f.QtyLots
+		daySet[f.CreatedAt.UTC().Format("2006-01-02")] = true
+	}
+	wins := 0
+	for _, r := range realized {
+		mm.RealizedPoints = mm.RealizedPoints.Add(r.Points)
+		if r.Points.IsPositive() {
+			wins++
+		}
+		daySet[r.CreatedAt.UTC().Format("2006-01-02")] = true
+	}
+	mm.ActiveDays = len(daySet)
+	if len(realized) > 0 {
+		mm.WinRatePct = decimal.NewFromInt(int64(wins)).Mul(decimal.NewFromInt(100)).Div(decimal.NewFromInt(int64(len(realized))))
+	}
+	snaps, err := s.fills.ListSnaps(ctx, masterID, days)
+	if err != nil {
+		return mm, err
+	}
+	// Snaps mới-trước → đảo để duyệt xuôi; MDD = peak-to-trough lớn nhất.
+	peak := decimal.Zero
+	first := true
+	for i := len(snaps) - 1; i >= 0; i-- {
+		v := snaps[i].CumPoints
+		mm.Spark = append(mm.Spark, v)
+		if first || v.GreaterThan(peak) {
+			peak = v
+			first = false
+		}
+		if dd := peak.Sub(v); dd.GreaterThan(mm.MddPoints) {
+			mm.MddPoints = dd
+		}
+	}
+	subs, err := s.subs.ListActiveSubs(ctx, masterID)
+	if err != nil {
+		return mm, err
+	}
+	for _, sub := range subs {
+		mm.Followers++
+		mm.AUM = mm.AUM.Add(sub.Equity)
+	}
+	return mm, nil
+}
+
+// ListFollowerSubs trả subs chưa detach của follower + totals (detached giấu).
+func (s *CopyService) ListFollowerSubs(ctx context.Context, followerSubNo string) ([]*CopySubscription, FollowerTotals, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	all, err := s.subs.ListFollowerSubs(ctx, followerSubNo)
+	if err != nil {
+		return nil, FollowerTotals{}, err
+	}
+	var out []*CopySubscription
+	var t FollowerTotals
+	for _, sub := range all {
+		if sub.Detached {
+			continue
+		}
+		out = append(out, sub)
+		if sub.Paused {
+			t.Paused++
+		} else {
+			t.Active++
+		}
+		t.EquityTotal = t.EquityTotal.Add(sub.Equity)
+		t.AmountTotal = t.AmountTotal.Add(sub.Amount)
+	}
+	return out, t, nil
 }
 
 // BoardMasterScores trả score risk-adjusted theo master (AC-4: chết vẫn

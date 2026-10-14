@@ -1055,17 +1055,18 @@ func main() {
 	var copyMasters copy.MasterStore = copy.NewMemStores()
 	var copySubs copy.SubStore
 	var copyBroadcast copy.BroadcastStore
+	var copyFills copy.FillStore
 	if ms, ok := copyMasters.(*copy.MemStores); ok {
-		copySubs, copyBroadcast = ms, ms
+		copySubs, copyBroadcast, copyFills = ms, ms, ms
 	}
 	if dbPool != nil {
 		pgCopy := copy.NewPgCopyStore(dbPool)
-		copyMasters, copySubs, copyBroadcast = pgCopy, pgCopy, pgCopy
+		copyMasters, copySubs, copyBroadcast, copyFills = pgCopy, pgCopy, pgCopy, pgCopy
 		log.Printf("copy: PostgreSQL enabled; copy_masters/subscriptions/broadcasts persistent")
 	} else {
 		log.Printf("copy: DB_HOST unset — running IN-MEMORY (data not persisted)")
 	}
-	copySvc := copy.NewCopyService(copyMasters, copySubs, copyBroadcast,
+	copySvc := copy.NewCopyService(copyMasters, copySubs, copyBroadcast, copyFills,
 		copyPlaceUC, copyCancelUC, orderRepo, security.NewRBACGuard(nil), nil, 1, 1)
 	deliveryhttp.NewBotHandler(copyPlaceUC, orderRepo, copyKill, copyOwnership, authIssuer).Register(mux)
 	deliveryhttp.NewCopyHandler(copySvc, copyOwnership, authIssuer).Register(mux)

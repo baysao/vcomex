@@ -1,6 +1,7 @@
 package http
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -31,9 +32,11 @@ func NewCopyHandler(svc *copy.CopyService, ownership port.InvestorOwnershipPort,
 func (h *CopyHandler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/trading/copy/masters", h.SubmitMaster)
 	mux.HandleFunc("GET /api/v1/trading/copy/masters", h.ListMasters)
+	mux.HandleFunc("GET /api/v1/trading/copy/masters/mine", h.ListMyMasters)
 	mux.HandleFunc("GET /api/v1/trading/copy/leaderboard", h.Leaderboard)
 	mux.HandleFunc("POST /api/v1/trading/copy/masters/{id}/approve", h.ApproveMaster)
 	mux.HandleFunc("POST /api/v1/trading/copy/subscriptions", h.Subscribe)
+	mux.HandleFunc("GET /api/v1/trading/copy/subscriptions", h.ListMySubscriptions)
 	mux.HandleFunc("POST /api/v1/trading/copy/publish", h.Publish)
 	mux.HandleFunc("POST /api/v1/trading/copy/settle", h.Settle)
 }
@@ -43,7 +46,18 @@ type submitMasterRequest struct {
 	OwnerSubNo string `json:"owner_sub_no"`
 	StrategyID string `json:"strategy_id"`
 	Symbol     string `json:"symbol"`
+	Nickname   string `json:"nickname"`
+	Intro      string `json:"intro"`
+	Visibility string `json:"visibility"`
 	CallPIN    string `json:"call_pin"`
+}
+
+// masterRow là 1 dòng master cho mọi list (masters/leaderboard/mine) — một
+// chỗ định shape, khỏi lệch key như bài học 07-18 (union ép vừa).
+func masterRow(m *copy.CopyMaster) map[string]any {
+	return map[string]any{"master_id": m.ID, "symbol": m.Symbol,
+		"strategy_id": m.StrategyID, "status": string(m.Status),
+		"nickname": m.Nickname, "intro": m.Intro, "visibility": string(m.Visibility)}
 }
 
 // SubmitMaster đăng ký master (maker = user trong token, phải chủ sub).
@@ -61,17 +75,24 @@ func (h *CopyHandler) SubmitMaster(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusBadRequest, ErrCodeTradeValidation, "thiếu master_id hoặc symbol")
 		return
 	}
-	m, err := h.svc.SubmitMaster(r.Context(), strings.TrimSpace(req.MasterID),
+	m, err := h.svc.SubmitMasterProfile(r.Context(), strings.TrimSpace(req.MasterID),
 		strings.TrimSpace(req.OwnerSubNo), strings.TrimSpace(req.StrategyID),
-		strings.TrimSpace(req.Symbol), strconv.FormatInt(ictx.UserID, 10))
+		strings.TrimSpace(req.Symbol), req.Nickname, req.Intro,
+		copy.MasterVisibility(strings.TrimSpace(req.Visibility)), strconv.FormatInt(ictx.UserID, 10))
 	if err != nil {
-		WriteError(w, http.StatusConflict, ErrCodeTradeValidation, err.Error())
+		// Trùng id → 409; validation hồ sơ → 400 (trước đây gộp 409 — sai ngữ nghĩa).
+		if errors.Is(err, copy.ErrMasterExists) {
+			WriteError(w, http.StatusConflict, ErrCodeTradeValidation, err.Error())
+		} else {
+			WriteError(w, http.StatusBadRequest, ErrCodeTradeValidation, err.Error())
+		}
 		return
 	}
 	WriteSuccess(w, map[string]any{"master_id": m.ID, "status": string(m.Status)})
 }
 
-// ListMasters trả master APPROVED = discoverable (PENDING giấu, chết vẫn hiện).
+// ListMasters trả master APPROVED + PUBLIC = discoverable (PENDING giấu,
+// PRIVATE giấu, chết vẫn hiện).
 func (h *CopyHandler) ListMasters(w http.ResponseWriter, r *http.Request) {
 	token, ok := BearerToken(r)
 	if !ok {
@@ -89,8 +110,7 @@ func (h *CopyHandler) ListMasters(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]map[string]any, 0, len(masters))
 	for _, m := range masters {
-		out = append(out, map[string]any{"master_id": m.ID, "symbol": m.Symbol,
-			"strategy_id": m.StrategyID, "status": string(m.Status)})
+		out = append(out, masterRow(m))
 	}
 	WriteSuccess(w, map[string]any{"masters": out})
 }
@@ -183,6 +203,53 @@ func (h *CopyHandler) Subscribe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	WriteSuccess(w, map[string]any{"sub_id": sub.ID, "master_id": sub.MasterID})
+}
+
+// ListMyMasters trả mọi master của owner (kể PENDING — 16-11, đóng backlog
+// 16-07 "đơn cũ"). Guard gộp 403 như mọi route investor.
+func (h *CopyHandler) ListMyMasters(w http.ResponseWriter, r *http.Request) {
+	subNo := strings.TrimSpace(r.URL.Query().Get("owner_sub_no"))
+	if _, ok := authorizeInvestor(w, r, h.ownership, h.issuer, subAccountNo{SubAccountNo: subNo}); !ok {
+		return
+	}
+	masters, err := h.svc.ListOwnerMasters(r.Context(), subNo)
+	if err != nil {
+		WriteError(w, http.StatusInternalServerError, ErrCodeTradeValidation, "không đọc được masters")
+		return
+	}
+	out := make([]map[string]any, 0, len(masters))
+	for _, m := range masters {
+		out = append(out, masterRow(m))
+	}
+	WriteSuccess(w, map[string]any{"masters": out})
+}
+
+// ListMySubscriptions trả subs của follower + totals (16-08, trang quản lý).
+// Guard gộp như mọi route investor: sub lạ/không tồn tại cùng 403.
+func (h *CopyHandler) ListMySubscriptions(w http.ResponseWriter, r *http.Request) {
+	subNo := strings.TrimSpace(r.URL.Query().Get("follower_sub_no"))
+	if _, ok := authorizeInvestor(w, r, h.ownership, h.issuer, subAccountNo{SubAccountNo: subNo}); !ok {
+		return
+	}
+	subs, totals, err := h.svc.ListFollowerSubs(r.Context(), subNo)
+	if err != nil {
+		WriteError(w, http.StatusInternalServerError, ErrCodeTradeValidation, "không đọc được subscriptions")
+		return
+	}
+	out := make([]map[string]any, 0, len(subs))
+	for _, s := range subs {
+		out = append(out, map[string]any{
+			"sub_id": s.ID, "master_id": s.MasterID, "mode": string(s.Mode),
+			"amount": s.Amount.StringFixed(4), "equity": s.Equity.StringFixed(4),
+			"max_slippage_bps": s.MaxSlippageBps.StringFixed(4), "csl_pct": s.CslPct.StringFixed(4),
+			"paused": s.Paused, "detached": s.Detached,
+			"consecutive_skips": s.ConsecutiveSkips,
+		})
+	}
+	WriteSuccess(w, map[string]any{"subs": out, "totals": map[string]any{
+		"active": totals.Active, "paused": totals.Paused,
+		"equity_total": totals.EquityTotal.StringFixed(4), "amount_total": totals.AmountTotal.StringFixed(4),
+	}})
 }
 
 type publishRequest struct {
@@ -315,8 +382,28 @@ func (h *CopyHandler) Leaderboard(w http.ResponseWriter, r *http.Request) {
 		if v, found := scores[m.ID]; found {
 			score = v.StringFixed(4)
 		}
-		out = append(out, map[string]any{"master_id": m.ID, "symbol": m.Symbol,
-			"strategy_id": m.StrategyID, "status": string(m.Status), "score": score})
+		row := masterRow(m)
+		row["score"] = score
+		// 16-13: metric thật, PNL đơn vị ĐIỂM (master rỗng = zero-keys).
+		mm, merr := h.svc.MasterMetrics(r.Context(), m.ID, 30)
+		if merr != nil {
+			WriteError(w, http.StatusInternalServerError, ErrCodeTradeValidation, "không tính được metric")
+			return
+		}
+		spark := make([]string, 0, len(mm.Spark))
+		for _, v := range mm.Spark {
+			spark = append(spark, v.StringFixed(4))
+		}
+		row["realized_points_30d"] = mm.RealizedPoints.StringFixed(4)
+		row["legs_30d"] = mm.Legs
+		row["volume_lots_30d"] = mm.VolumeLots
+		row["active_days_30d"] = mm.ActiveDays
+		row["win_rate_30d"] = mm.WinRatePct.StringFixed(2)
+		row["mdd_points_30d"] = mm.MddPoints.StringFixed(4)
+		row["followers"] = mm.Followers
+		row["aum"] = mm.AUM.StringFixed(4)
+		row["spark"] = spark
+		out = append(out, row)
 	}
 	WriteSuccess(w, map[string]any{"masters": out})
 }

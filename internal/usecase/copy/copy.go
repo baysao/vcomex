@@ -4,6 +4,8 @@ import (
 	"time"
 
 	"github.com/shopspring/decimal"
+
+	"fcom-trading-platform/internal/domain/entity"
 )
 
 // MasterStatus vòng đời master copy (paper-only, 16-05 AC-4): chỉ APPROVED
@@ -25,6 +27,15 @@ const (
 	SubModeFixed SubMode = "FIXED" // số tiền cố định / giá
 )
 
+// MasterVisibility quyết định discoverable (16-11): PRIVATE giấu khỏi
+// /masters + /leaderboard; bám trực tiếp bằng id vẫn được (id là lời mời).
+type MasterVisibility string
+
+const (
+	MasterPublic  MasterVisibility = "PUBLIC"
+	MasterPrivate MasterVisibility = "PRIVATE"
+)
+
 // CopyMaster là hồ sơ master: maker đăng ký, checker duyệt (không tự duyệt).
 type CopyMaster struct {
 	ID         string
@@ -32,6 +43,9 @@ type CopyMaster struct {
 	StrategyID string
 	Symbol     string
 	Status     MasterStatus
+	Nickname   string
+	Intro      string
+	Visibility MasterVisibility
 	MakerID    string
 	CheckerID  string
 	RiskScore  decimal.Decimal
@@ -55,6 +69,40 @@ type CopySubscription struct {
 	Detached         bool // CSL detach: chặn mở mới
 	VersionID        int64
 	CreatedAt        time.Time
+}
+
+// MasterFill là 1 leg master đã fill (ghi ở FanOut — 16-13). matched_lots
+// cho FIFO restart-safe (không state RAM như bài học 09-28).
+type MasterFill struct {
+	IntentID    string
+	MasterID    string
+	Symbol      string
+	Side        entity.OrderSide
+	QtyLots     int64
+	Price       decimal.Decimal
+	MatchedLots int64
+	CreatedAt   time.Time
+}
+
+// MasterRealized là 1 lần khớp FIFO đóng vị thế master, đơn vị ĐIỂM
+// (chưa trừ fee, chưa nhân contract_size — không phải tiền). Cặp
+// (close,open) UNIQUE để publish-lại không double-count.
+type MasterRealized struct {
+	ID          int64
+	MasterID    string
+	Symbol      string
+	CloseIntent string
+	OpenIntent  string
+	Points      decimal.Decimal
+	Lots        int64
+	CreatedAt   time.Time
+}
+
+// MasterEquitySnap là cumulative-points cuối ngày cho sparkline (16-13).
+type MasterEquitySnap struct {
+	MasterID  string
+	Day       string
+	CumPoints decimal.Decimal
 }
 
 // BroadcastRecord ánh xạ 1 leg master → leg follower (trace + cancel lan).

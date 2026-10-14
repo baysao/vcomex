@@ -2,6 +2,7 @@ package copy_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/shopspring/decimal"
@@ -76,7 +77,7 @@ func newCopyRig(t *testing.T) (*copy.CopyService, *inmemory.InMemoryOrderReposit
 	cancelUC := order.NewCancelOrderUseCase(orderRepo, copyNoopGW{}, copyNopPub{})
 	stores := copy.NewMemStores()
 	al := &copyAlerter{}
-	svc := copy.NewCopyService(stores, stores, stores, placeUC, cancelUC, orderRepo,
+	svc := copy.NewCopyService(stores, stores, stores, stores, placeUC, cancelUC, orderRepo,
 		security.NewRBACGuard(nil), al, 1, 1)
 	return svc, orderRepo, al
 }
@@ -109,6 +110,90 @@ func TestCopy_ApproveSoD(t *testing.T) {
 	}
 	if m.Status != copy.MasterApproved || m.CheckerID != "checker-9" {
 		t.Fatalf("sau duyệt sai: %+v", m)
+	}
+}
+
+// TestCopy_ListFollowerSubs khóa AC-1 16-08: rows của follower + totals
+// decimal + paused đếm riêng + detached giấu + follower lạ rỗng.
+func TestCopy_ListFollowerSubs(t *testing.T) {
+	ctx := context.Background()
+	subRepo := inmemory.NewInMemorySubAccountRepository()
+	contractRepo := inmemory.NewInMemoryContractRepository()
+	orderRepo := inmemory.NewInMemoryOrderRepository()
+	for _, subNo := range []string{"045C000123-1", "045C000124-1"} {
+		if err := subRepo.Save(ctx, &entity.SubAccount{
+			SubAccountNo: subNo, AccountNumber: "045C000123",
+			SubAccountType: entity.SubAccountStandard, AccountTypeID: "NORMAL",
+			CashBalanceTVKD: decimal.RequireFromString("500000000.0000"),
+			CashBalanceMXV:  decimal.RequireFromString("300000000.0000"),
+			VersionID:       1, Status: "ACTIVE",
+		}); err != nil {
+			t.Fatalf("seed sub %s: %v", subNo, err)
+		}
+	}
+	placeUC := order.NewPlaceOrderUseCase(subRepo, contractRepo, orderRepo,
+		copyAllowRisk{}, copyNoopGW{}, copyNopPub{})
+	cancelUC := order.NewCancelOrderUseCase(orderRepo, copyNoopGW{}, copyNopPub{})
+	stores := copy.NewMemStores()
+	svc := copy.NewCopyService(stores, stores, stores, stores, placeUC, cancelUC, orderRepo,
+		security.NewRBACGuard(nil), &copyAlerter{}, 1, 1)
+	submitApprove(t, svc, "maker-1", "checker-9")
+	if _, err := svc.SubmitMaster(ctx, "M2", "045C000123-1", "GRID-ARITH", "ZLEK25", "maker-1"); err != nil {
+		t.Fatalf("SubmitMaster M2: %v", err)
+	}
+	if _, err := svc.ApproveMaster(ctx, "M2", "checker-9"); err != nil {
+		t.Fatalf("ApproveMaster M2: %v", err)
+	}
+	sub := func(id, master, follower, mode, amount, equity string) {
+		t.Helper()
+		if err := svc.Subscribe(ctx, &copy.CopySubscription{ID: id, MasterID: master,
+			FollowerSubNo: follower, Mode: copy.SubMode(mode),
+			Amount: d(amount), Equity: d(equity)}); err != nil {
+			t.Fatalf("Subscribe %s: %v", id, err)
+		}
+	}
+	sub("S1", "M1", "045C000124-1", "RATIO", "0.02", "1000")
+	sub("S2", "M2", "045C000124-1", "FIXED", "50", "2000")
+
+	pause := func(id string, paused, detached bool) {
+		t.Helper()
+		s, err := stores.GetSub(ctx, id)
+		if err != nil {
+			t.Fatalf("GetSub %s: %v", id, err)
+		}
+		s.Paused, s.Detached = paused, detached
+		if err := stores.UpdateSub(ctx, s); err != nil {
+			t.Fatalf("UpdateSub %s: %v", id, err)
+		}
+	}
+	pause("S2", true, false)
+
+	rows, totals, err := svc.ListFollowerSubs(ctx, "045C000124-1")
+	if err != nil {
+		t.Fatalf("ListFollowerSubs: %v", err)
+	}
+	if len(rows) != 2 || totals.Active != 1 || totals.Paused != 1 {
+		t.Fatalf("1 active + 1 paused kỳ vọng, nhận rows=%d totals=%+v", len(rows), totals)
+	}
+	if totals.EquityTotal.StringFixed(4) != "3000.0000" || totals.AmountTotal.StringFixed(4) != "50.0200" {
+		t.Fatalf("totals sai: %+v", totals)
+	}
+
+	pause("S2", false, true)
+	rows, totals, err = svc.ListFollowerSubs(ctx, "045C000124-1")
+	if err != nil {
+		t.Fatalf("sau detach: %v", err)
+	}
+	if len(rows) != 1 || totals.Active != 1 || totals.Paused != 0 {
+		t.Fatalf("detach phải giấu, nhận rows=%d totals=%+v", len(rows), totals)
+	}
+
+	rows, totals, err = svc.ListFollowerSubs(ctx, "045C000125-9")
+	if err != nil {
+		t.Fatalf("follower lạ: %v", err)
+	}
+	if len(rows) != 0 || totals.Active != 0 || !totals.EquityTotal.IsZero() {
+		t.Fatalf("follower lạ phải rỗng, nhận rows=%d totals=%+v", len(rows), totals)
 	}
 }
 
@@ -310,5 +395,123 @@ func TestCopy_BoardScoresDeadStillRanks(t *testing.T) {
 	}
 	if _, ok := scores["M2"]; ok {
 		t.Fatalf("master chưa duyệt + không sub phải vắng, nhận %+v", scores)
+	}
+}
+
+// TestCopy_FIFORealizedPoints khóa AC-1 16-13: BUY 10 @1000, BUY 10 @1010,
+// SELL 15 @1020 → realized 250 điểm, open còn 5 @1010; publish-lại không double.
+func TestCopy_FIFORealizedPoints(t *testing.T) {
+	svc, _, _ := newCopyRig(t)
+	ctx := context.Background()
+	submitApprove(t, svc, "maker-1", "checker-9")
+	fill := func(intent, side string, lots int64, price string) {
+		t.Helper()
+		if _, err := svc.FanOut(ctx, copy.MasterFillEvent{MasterIntentID: intent,
+			MasterID: "M1", ContractCode: "ZLEK25", Side: entity.OrderSide(side),
+			MasterLots: lots, MasterPrice: d(price), MasterEquity: d("50000")}); err != nil {
+			t.Fatalf("FanOut %s: %v", intent, err)
+		}
+	}
+	fill("I1", "BUY", 10, "1000")
+	fill("I2", "BUY", 10, "1010")
+	fill("I3", "SELL", 15, "1020")
+	mm, err := svc.MasterMetrics(ctx, "M1", 30)
+	if err != nil {
+		t.Fatalf("MasterMetrics: %v", err)
+	}
+	if mm.RealizedPoints.StringFixed(4) != "250.0000" {
+		t.Fatalf("realized phải 250 điểm, nhận %s", mm.RealizedPoints.StringFixed(4))
+	}
+	if mm.Legs != 3 || mm.VolumeLots != 35 || mm.ActiveDays != 1 {
+		t.Fatalf("legs/volume/days sai: %+v", mm)
+	}
+	if len(mm.Spark) != 1 || mm.Spark[0].StringFixed(4) != "250.0000" {
+		t.Fatalf("spark sai: %+v", mm.Spark)
+	}
+	// Publish-lại I3: legs idempotent + realized không double.
+	fill("I3", "SELL", 15, "1020")
+	mm, err = svc.MasterMetrics(ctx, "M1", 30)
+	if err != nil {
+		t.Fatalf("metrics 2: %v", err)
+	}
+	if mm.RealizedPoints.StringFixed(4) != "250.0000" {
+		t.Fatalf("publish-lại double-count: %s", mm.RealizedPoints.StringFixed(4))
+	}
+	// Master trống: zero-keys.
+	mm, err = svc.MasterMetrics(ctx, "M9", 30)
+	if err != nil || !mm.RealizedPoints.IsZero() || len(mm.Spark) != 0 || mm.Followers != 0 {
+		t.Fatalf("master trống phải zero, nhận %+v %v", mm, err)
+	}
+}
+
+// TestCopy_MasterProfile khóa AC-1/AC-2 16-11: validation + PRIVATE vắng
+// discovery nhưng bám được + update maker-only + mine thấy PENDING.
+func TestCopy_MasterProfile(t *testing.T) {
+	svc, _, _ := newCopyRig(t)
+	ctx := context.Background()
+	bad := []struct {
+		name, nick, intro, vis string
+	}{
+		{"nick-1-ký-tự", "A", "", ""},
+		{"nick-33", "012345678901234567890123456789012", "", ""},
+		{"intro-501", "Ok", strings.Repeat("x", 501), ""},
+		{"vis-lạ", "Ok", "", "HIDDEN"},
+	}
+	for _, c := range bad {
+		if _, err := svc.SubmitMasterProfile(ctx, "MX-"+c.name, "045C000123-1", "S", "ZLEK25",
+			c.nick, c.intro, copy.MasterVisibility(c.vis), "maker-1"); err == nil {
+			t.Fatalf("%s phải 400-validation", c.name)
+		}
+	}
+	m, err := svc.SubmitMasterProfile(ctx, "MP1", "045C000123-1", "S", "ZLEK25",
+		"ProTrader", "day-trading SI", copy.MasterPrivate, "maker-1")
+	if err != nil {
+		t.Fatalf("submit PRIVATE: %v", err)
+	}
+	if m.Status != copy.MasterPending || m.Visibility != copy.MasterPrivate {
+		t.Fatalf("submit sai: %+v", m)
+	}
+	if _, err := svc.ApproveMaster(ctx, "MP1", "checker-9"); err != nil {
+		t.Fatalf("approve: %v", err)
+	}
+	disc, err := svc.ListDiscoverable(ctx)
+	if err != nil {
+		t.Fatalf("discoverable: %v", err)
+	}
+	for _, v := range disc {
+		if v.ID == "MP1" {
+			t.Fatalf("PRIVATE phải vắng discovery")
+		}
+	}
+	// PRIVATE + APPROVED vẫn bám được (id là lời mời).
+	if err := svc.Subscribe(ctx, &copy.CopySubscription{ID: "SP1", MasterID: "MP1",
+		FollowerSubNo: "045C000124-1", Mode: copy.SubModeRatio, Amount: d("0.01")}); err != nil {
+		t.Fatalf("bám PRIVATE: %v", err)
+	}
+	// Update: maker được, người khác không.
+	if _, err := svc.UpdateMasterProfile(ctx, "MP1", "maker-1", "Pro2", "", copy.MasterPublic); err != nil {
+		t.Fatalf("maker update: %v", err)
+	}
+	if _, err := svc.UpdateMasterProfile(ctx, "MP1", "checker-9", "Hijack", "", copy.MasterPublic); err == nil {
+		t.Fatal("người khác sửa hồ sơ phải chặn")
+	}
+	// Mine: owner thấy PENDING của mình.
+	if _, err := svc.SubmitMaster(ctx, "MP2", "045C000123-1", "S", "ZLEK25", "maker-1"); err != nil {
+		t.Fatalf("submit MP2: %v", err)
+	}
+	mine, err := svc.ListOwnerMasters(ctx, "045C000123-1")
+	if err != nil {
+		t.Fatalf("mine: %v", err)
+	}
+	seen := map[string]bool{}
+	for _, v := range mine {
+		seen[v.ID] = true
+	}
+	if !seen["MP1"] || !seen["MP2"] {
+		t.Fatalf("mine thiếu: %+v", mine)
+	}
+	mine, err = svc.ListOwnerMasters(ctx, "045C000124-1")
+	if err != nil || len(mine) != 0 {
+		t.Fatalf("owner khác phải rỗng, nhận %+v %v", mine, err)
 	}
 }

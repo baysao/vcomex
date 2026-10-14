@@ -3,7 +3,7 @@
 import React from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { TrendingUp, BarChart2, LineChart, DollarSign, UserCheck, Wrench, HelpCircle, Settings, ShieldCheck } from 'lucide-react';
+import { TrendingUp, Users, DollarSign, UserCheck, Wrench, HelpCircle, Settings, ShieldCheck } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 
 export default function QuickNavigationMenu() {
@@ -21,14 +21,12 @@ export default function QuickNavigationMenu() {
     return null;
   }
 
-// 07-10-FIX F4 — thêm 2 mục cho UAT-006 (/security) và UAT-011 (mục Đồ thị
-  // kỹ thuật riêng theo guide §3.9). `/trading/chart` là route chart THẬT —
-  // trước F4 chỉ có chart nằm trong workspace `/`, nên không có mục riêng nào
-  // mà không trùng "Giao Dịch".
-  const navItems = [
+// 07-45-FIX — revert 07-10-FIX F4: xóa mục "Đồ Thị Kỹ Thuật" (`/trading/chart`
+  // đã xóa) vì trùng workspace `/` — cả hai đều render TradingChart.
+// 16-10 — mục Sao chép giao dịch (2 dòng) sau Giao Dịch → /copy-trading.
+  const navItems: { label: string; sub?: string; path: string; icon: typeof TrendingUp }[] = [
       { label: 'Giao Dịch', path: '/', icon: TrendingUp },
-      { label: 'Bảng Giá', path: '/trading/depth', icon: BarChart2 },
-      { label: 'Đồ Thị Kỹ Thuật', path: '/trading/chart', icon: LineChart },
+      { label: 'Sao chép giao dịch', sub: 'Theo dõi các nhà giao dịch nổi tiếng nhất', path: '/copy-trading', icon: Users },
       { label: 'Nộp/Rút Tiền', path: '/fund', icon: DollarSign },
       { label: 'Tài Sản & Báo Cáo', path: '/account', icon: UserCheck },
       { label: 'Tiện Ích', path: '/utilities', icon: Wrench },
@@ -48,7 +46,9 @@ export default function QuickNavigationMenu() {
     }}>
       {navItems.map((item) => {
         const Icon = item.icon;
-        const isActive = pathname === item.path;
+        // 16-10: active cả cây con (trang be-leader/management/setting vẫn vàng
+        // mục Sao chép); mục cũ không có path con nên startsWith vô hại.
+        const isActive = pathname === item.path || pathname.startsWith(item.path + '/');
 
         return (
           <Link
@@ -65,7 +65,17 @@ export default function QuickNavigationMenu() {
             }}
           >
             <Icon style={{ width: 14, height: 14 }} />
-            <span>{item.label}</span>
+            {item.sub === undefined ? (
+              <span>{item.label}</span>
+            ) : (
+              <span style={{ display: 'flex', flexDirection: 'column', lineHeight: 1.25 }}>
+                <span>{item.label}</span>
+                <span style={{
+                  fontSize: 10, fontWeight: 400,
+                  color: isActive ? 'var(--on-primary, #181a20)' : 'var(--text-muted, #707a8a)',
+                }}>{item.sub}</span>
+              </span>
+            )}
           </Link>
         );
       })}
