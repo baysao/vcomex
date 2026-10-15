@@ -1072,6 +1072,19 @@ func main() {
 	deliveryhttp.NewBotHandler(copyPlaceUC, orderRepo, copyKill, copyOwnership, authIssuer).Register(mux)
 	deliveryhttp.NewCopyHandler(copySvc, copyOwnership, authIssuer).Register(mux)
 
+	// Trading-bots paper (16-21): instances + fills. PG khi dbPool có, RAM khi không
+	// (cùng chính sách copy trong file — lệch PLAN fail-fast, giữ nhất quán runtime).
+	var tbRepo port.TradingBotRepository = inmemory.NewInMemoryTradingBotRepository()
+	if dbPool != nil {
+		tbRepo = postgres.NewPgTradingBotRepository(dbPool)
+		log.Printf("trading-bots: PostgreSQL enabled; trading_bot_instances/fills persistent")
+	} else {
+		log.Printf("trading-bots: DB_HOST unset — running IN-MEMORY (data not persisted)")
+	}
+	tbSvc := bot.NewTradingBotService(tbRepo, copyPlaceUC, orderRepo, copyKill)
+	deliveryhttp.NewTradingBotHandler(tbSvc, copyOwnership, authIssuer).Register(mux)
+	log.Printf("trading-bots: dang ky /api/v1/trading/trading-bots/* — paper-only")
+
 	// Spread (EPC-11, 15-04): pair config maker-checker + dat cap paper + offset.
 	var spreadPairs port.SpreadPairRepository = inmemory.NewInMemorySpreadPairRepository()
 	var spreadAppr port.SpreadPairApprovalRepository = inmemory.NewInMemorySpreadPairApprovalRepository()

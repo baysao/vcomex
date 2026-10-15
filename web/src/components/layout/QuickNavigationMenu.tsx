@@ -3,7 +3,7 @@
 import React from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { TrendingUp, Users, DollarSign, UserCheck, Wrench, HelpCircle, Settings, ShieldCheck } from 'lucide-react';
+import { TrendingUp, Users, Bot, DollarSign, UserCheck, Wrench, HelpCircle, Settings, ShieldCheck } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 
 export default function QuickNavigationMenu() {
@@ -27,6 +27,7 @@ export default function QuickNavigationMenu() {
   const navItems: { label: string; sub?: string; path: string; icon: typeof TrendingUp }[] = [
       { label: 'Giao Dịch', path: '/', icon: TrendingUp },
       { label: 'Sao chép giao dịch', sub: 'Theo dõi các nhà giao dịch nổi tiếng nhất', path: '/copy-trading', icon: Users },
+      { label: 'Trading Bots', sub: 'Bot giao dịch tự động', path: '/trading-bots', icon: Bot },
       { label: 'Nộp/Rút Tiền', path: '/fund', icon: DollarSign },
       { label: 'Tài Sản & Báo Cáo', path: '/account', icon: UserCheck },
       { label: 'Tiện Ích', path: '/utilities', icon: Wrench },

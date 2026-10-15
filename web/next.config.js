@@ -131,6 +131,11 @@ destination: `${apiOrigin}/api/v1/backoffice/security/:path*`,
             source: '/api/v1/trading/sact/:path*',
             destination: `${apiOrigin}/api/v1/trading/sact/:path*`,
           },
+          // 16-21: trading-bots paper — cùng lý do CORS như trên.
+          {
+            source: '/api/v1/trading/trading-bots/:path*',
+            destination: `${apiOrigin}/api/v1/trading/trading-bots/:path*`,
+          },
     ];
   },
 };
