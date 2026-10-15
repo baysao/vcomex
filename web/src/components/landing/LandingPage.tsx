@@ -29,7 +29,7 @@ export default function LandingPage() {
             SACT
           </span>
           <nav style={{ display: 'flex', gap: 24, fontSize: 14 }}>
-            <Link href="/trading/depth" style={{ color: 'var(--text-muted-strong, #929aa5)', textDecoration: 'none' }}>Thị trường</Link>
+            <Link href="/" style={{ color: 'var(--text-muted-strong, #929aa5)', textDecoration: 'none' }}>Thị trường</Link>
             <Link href="/login" style={{ color: 'var(--text-muted-strong, #929aa5)', textDecoration: 'none' }}>Giao dịch</Link>
             <Link href="/support" style={{ color: 'var(--text-muted-strong, #929aa5)', textDecoration: 'none' }}>Hỗ trợ</Link>
           </nav>

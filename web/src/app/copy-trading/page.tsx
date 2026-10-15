@@ -55,6 +55,15 @@ const FAQS: { q: string; a: string }[] = [
   { q: 'Master Riêng tư là gì?', a: 'Giấu khỏi discovery; follower bám trực tiếp bằng mã master (mã chính là lời mời).' },
 ];
 
+type TabId = 'points' | 'winrate' | 'followers' | 'aum';
+
+const TABS: { id: TabId; title: string }[] = [
+  { id: 'points', title: 'Điểm realized cao' },
+  { id: 'winrate', title: 'Win-rate cao' },
+  { id: 'followers', title: 'Sao chép nhiều nhất' },
+  { id: 'aum', title: 'AUM lớn nhất' },
+];
+
 export default function CopyTradingPage() {
   const { account, wsLatencyMs, wsConnected } = useTradingState();
   const { activeSubAccount } = useAuth();
@@ -66,6 +75,7 @@ export default function CopyTradingPage() {
   const [modalOpen, setModalOpen] = useState<boolean>(false);
   const [toast, setToast] = useState<string>('');
   const [faqOpen, setFaqOpen] = useState<number | null>(null);
+  const [activeTab, setActiveTab] = useState<TabId>('points');
 
   const load = useCallback(async () => {
     setStatus('loading');
@@ -254,12 +264,31 @@ export default function CopyTradingPage() {
             Chưa có master nào được duyệt — danh sách chỉ hiện master APPROVED.
           </p>
         )}
-        {status === 'idle' && pool.length > 0 && (
+        {status === 'idle' && (
           <>
-            {section('Điểm realized cao', top.points, 'Chưa có master nào.')}
-            {section('Win-rate cao', top.winrate, 'Chưa đủ dữ liệu khớp lệnh.')}
-            {section('Sao chép nhiều nhất', top.followers, 'Chưa có lượt sao chép.')}
-            {section('AUM lớn nhất', top.aum, 'Chưa có equity cam kết.')}
+            <div role="tablist" aria-label="Xếp hạng copy trade" style={{ display: 'flex', gap: 16, borderBottom: '1px solid var(--hairline-on-dark, #2b3139)' }}>
+              {TABS.map((t) => (
+                <button
+                  key={t.id}
+                  role="tab"
+                  aria-selected={activeTab === t.id}
+                  onClick={() => setActiveTab(t.id)}
+                  style={{
+                    background: 'transparent', border: 'none', cursor: 'pointer',
+                    padding: '8px 4px', fontSize: 13, fontWeight: activeTab === t.id ? 700 : 400,
+                    color: activeTab === t.id ? 'var(--primary, #fcd535)' : 'inherit',
+                    borderBottom: activeTab === t.id ? '2px solid var(--primary, #fcd535)' : '2px solid transparent',
+                    marginBottom: -1,
+                  }}
+                >
+                  {t.title}
+                </button>
+              ))}
+            </div>
+            {activeTab === 'points' && section(TABS[0].title, top.points, 'Chưa có master nào.')}
+            {activeTab === 'winrate' && section(TABS[1].title, top.winrate, 'Chưa đủ dữ liệu khớp lệnh.')}
+            {activeTab === 'followers' && section(TABS[2].title, top.followers, 'Chưa có lượt sao chép.')}
+            {activeTab === 'aum' && section(TABS[3].title, top.aum, 'Chưa có equity cam kết.')}
           </>
         )}
 
