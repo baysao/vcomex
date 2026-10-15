@@ -13,6 +13,8 @@ import {
 } from 'lucide-react';
 import type { BotCategory } from '@/lib/tradingBots';
 import { botDetailHref, type BotDetailSlug } from '@/lib/tradingBots';
+import { AccountHeader } from '@/components/layout/AccountHeader';
+import { useTradingState } from '@/hooks/useTradingState';
 
 const OPTIONS: { title: string; href?: string; drawer?: boolean; icon: typeof Store; active?: boolean }[] = [
   { title: 'Thị trường giao dịch', href: '/trading-bots/marketplace', icon: Store },
@@ -30,8 +32,16 @@ const BOT_LIST: { id: BotCategory; slug: BotDetailSlug; title: string; desc: str
 
 export default function TradingBotsLayout({ children }: { children: React.ReactNode }) {
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const { account, wsLatencyMs, wsConnected } = useTradingState();
   return (
-    <div style={{ display: 'flex', minHeight: '100vh', background: 'var(--bg, #0b0e11)', color: 'var(--text-body, #eaecef)' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', minHeight: '100vh', background: 'var(--bg, #0b0e11)', color: 'var(--text-body, #eaecef)' }}>
+      <AccountHeader
+        account={account}
+        wsLatencyMs={wsLatencyMs}
+        wsConnected={wsConnected}
+        onOpenHotkeysModal={() => {}}
+      />
+      <div style={{ display: 'flex', flex: 1, minHeight: 0 }}>
       <BotOptionsDrawer open={drawerOpen} onClose={() => setDrawerOpen(false)} />
       <aside
         aria-label="Bot Giao Dịch"
@@ -89,6 +99,7 @@ export default function TradingBotsLayout({ children }: { children: React.ReactN
         </nav>
       </aside>
       <main style={{ flex: 1, minWidth: 0, padding: 16 }}>{children}</main>
+      </div>
     </div>
   );
 }
