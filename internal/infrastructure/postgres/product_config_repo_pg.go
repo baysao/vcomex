@@ -604,6 +604,25 @@ RETURNING version_id`
 	return nil
 }
 
+// DeleteCommodity xoá vật lý dòng hàng hóa (09-38) — mirror DeleteFXRate.
+func (r *PgProductConfigRepository) DeleteCommodity(ctx context.Context, code string, versionID int64) error {
+	tag, err := r.pool.Exec(ctx,
+		`DELETE FROM commodities WHERE commodity_code = $1 AND version_id = $2`, code, versionID)
+	if err != nil {
+		if isForeignKeyViolation(err) {
+			return persistence.ErrReferenced
+		}
+		return err
+	}
+	if tag.RowsAffected() > 0 {
+		return nil
+	}
+	if _, err := r.GetCommodity(ctx, code); err != nil {
+		return err
+	}
+	return persistence.ErrOptimisticLocking
+}
+
 // ── 5. Contracts (3) ──────────────────────────────────────────────────────────
 //
 // Cùng hai bộ cột như `commodities`: adapter đọc bộ `09_09`
@@ -703,6 +722,25 @@ RETURNING version_id`
 	}
 	contract.VersionID = next
 	return nil
+}
+
+// DeleteContract xoá vật lý dòng hợp đồng (09-39) — mirror DeleteCommodity.
+func (r *PgProductConfigRepository) DeleteContract(ctx context.Context, code string, versionID int64) error {
+	tag, err := r.pool.Exec(ctx,
+		`DELETE FROM contracts WHERE contract_code = $1 AND version_id = $2`, code, versionID)
+	if err != nil {
+		if isForeignKeyViolation(err) {
+			return persistence.ErrReferenced
+		}
+		return err
+	}
+	if tag.RowsAffected() > 0 {
+		return nil
+	}
+	if _, err := r.GetContract(ctx, code); err != nil {
+		return err
+	}
+	return persistence.ErrOptimisticLocking
 }
 
 // ── 9. AccountTypes (3) ───────────────────────────────────────────────────────
@@ -1308,4 +1346,12 @@ func nullTime2(t *time.Time) *time.Time {
 		return nil
 	}
 	return t
+}
+
+// isForeignKeyViolation - lỗi FK (SQLSTATE 23503): dòng đang được
+// tham chiếu (`contracts.commodity_code` → `commodities`, `positions.contract_code`
+// → `contracts`) ⇒ map sang `persistence.ErrReferenced` » handler trả 409 thay vì 500.
+func isForeignKeyViolation(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "23503"
 }

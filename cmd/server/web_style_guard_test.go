@@ -20,13 +20,17 @@ import (
 // `TestXoaDungLieuDevLaDauLieuChung` (quét source, không cần DB ⇒ fail cả khi
 // `DB_HOST` unset — đúng lúc reviewer cần nhất).
 //
-// Ranh giới: chỉ 3 màn đã chuyển. 6 màn còn lại trong cùng thư mục còn hex
-// (`account-types`, `commodities`, `fees`, `limit-baskets`, `margin-baskets`,
-// `loan-products`) ⇒ TODO: mở rộng danh sách khi từng màn được chuẩn hoá.
+// Ranh giới: 4 màn đã chuyển. 5 màn còn lại trong cùng thư mục còn hex
+// (`account-types`, `fees`, `limit-baskets`, `margin-baskets`, `loan-products`)
+// ⇒ TODO: mở rộng danh sách khi từng màn được chuẩn hoá.
 var fdsStyleScreens = []string{
-	"system",
-	"currency",
-	"members",
+	"system/page.tsx",
+	"currency/page.tsx",
+	"members/page.tsx",
+	// 09-38: màn hàng hóa dựng lại bằng class house (`.bo-*` + `var(--…)`).
+	"commodities/page.tsx",
+	// 09-39: tab thứ 2 "Hợp đồng" (file riêng, cùng thư mục).
+	"commodities/contracts-tab.tsx",
 }
 
 // Mẫu cấm: màu/size viết cứng thay vì lấy từ class house / token.
@@ -46,7 +50,7 @@ func TestWebStyleDungDesignSystem(t *testing.T) {
 	}
 
 	for _, screen := range fdsStyleScreens {
-		path := filepath.Join(webRoot, screen, "page.tsx")
+		path := filepath.Join(webRoot, filepath.FromSlash(screen))
 		body, err := os.ReadFile(path)
 		if err != nil {
 			t.Errorf("đọc %s: %v", path, err)

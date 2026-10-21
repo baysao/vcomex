@@ -360,6 +360,95 @@ export async function exportFXRatesCsv(userId?: string): Promise<Blob> {
   return res.blob();
 }
 
+// ── Commodities (hàng hóa) ───────────────────────────────────────────────────
+
+/**
+ * Xoá hàng hóa (09-38) — xoá thật, có khoá lạc quan: server trả 400 nếu thiếu
+ * `version_id`, 409 nếu lệch, 404 nếu mã không có, 409 nếu là mã dev seed.
+ */
+export async function deleteCommodity(
+  code: string,
+  versionId: CommodityConfig['version_id'],
+  userId?: string,
+): Promise<CommodityConfig> {
+  const { data } = await usersFetch<CommodityConfig>(`/commodities/${encodeURIComponent(code)}`, {
+    method: 'DELETE',
+    body: { version_id: versionId },
+    userId,
+    base: PARAMS_API,
+  });
+  return data;
+}
+
+/**
+ * Tải CSV hàng hóa **từ server** (09-38). KHÔNG dùng `usersFetch`: nơi này luôn
+ * `response.json()` nên sẽ hỏng body — ở đây tự `fetch` + `Bearer` và chỉ parse
+ * JSON khi lỗi để lấy message envelope.
+ */
+export async function exportCommoditiesCsv(userId?: string): Promise<Blob> {
+  const headers: Record<string, string> = {};
+  if (userId) headers['X-User-ID'] = userId;
+  const token = getStoredToken();
+  if (token) headers['Authorization'] = `Bearer ${token}`;
+  const res = await fetch(`${PARAMS_API}/commodities/export`, { headers, cache: 'no-store' });
+  if (!res.ok) {
+    let msg = 'Không kết xuất được';
+    try {
+      const e = (await res.json()) as { message?: string };
+      msg = e.message || msg;
+    } catch {
+      // body không phải JSON (vd 502 từ proxy) - giữ message mặc định
+    }
+    throw new UsersApiError(String(res.status), msg, res.status, '');
+  }
+  return res.blob();
+}
+
+// ── Hợp đồng (contracts) ────────────────────────────────────────────────────
+
+/**
+ * Xoá hợp đồng (09-39) — xoá thật, có khoá lạc quan: server trả 400 nếu thiếu
+ * `version_id`, 409 nếu lệch (hoặc còn vị thế tham chiếu), 404 nếu mã không có,
+ * 409 nếu là mã dev seed `ZLEK25`.
+ */
+export async function deleteContract(
+  code: string,
+  versionId: ContractConfig['version_id'],
+  userId?: string,
+): Promise<ContractConfig> {
+  const { data } = await usersFetch<ContractConfig>(`/contracts/${encodeURIComponent(code)}`, {
+    method: 'DELETE',
+    body: { version_id: versionId },
+    userId,
+    base: PARAMS_API,
+  });
+  return data;
+}
+
+/**
+ * Tải CSV hợp đồng **từ server** (09-39). KHÔNG dùng `usersFetch`: nơi này luôn
+ * `response.json()` nên sẽ hỏng body — ở đây tự `fetch` + `Bearer` và chỉ parse
+ * JSON khi lỗi để lấy message envelope.
+ */
+export async function exportContractsCsv(userId?: string): Promise<Blob> {
+  const headers: Record<string, string> = {};
+  if (userId) headers['X-User-ID'] = userId;
+  const token = getStoredToken();
+  if (token) headers['Authorization'] = `Bearer ${token}`;
+  const res = await fetch(`${PARAMS_API}/contracts/export`, { headers, cache: 'no-store' });
+  if (!res.ok) {
+    let msg = 'Không kết xuất được';
+    try {
+      const e = (await res.json()) as { message?: string };
+      msg = e.message || msg;
+    } catch {
+      // body không phải JSON (vd 502 từ proxy) - giữ message mặc định
+    }
+    throw new UsersApiError(String(res.status), msg, res.status, '');
+  }
+  return res.blob();
+}
+
 // ── Trading members ──────────────────────────────────────────────────────────
 
 export async function listTradingMembers(userId?: string): Promise<TradingMember[]> {
@@ -750,7 +839,6 @@ export interface SaveContractInput {
   reference_price?: string;
   settlement_price?: string;
   status?: string;
-  maker_id?: string;
   version_id?: string;
 }
 

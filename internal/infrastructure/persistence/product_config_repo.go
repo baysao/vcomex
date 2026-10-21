@@ -13,6 +13,8 @@ var (
 	ErrProductConfigNotFound = errors.New("không tìm thấy cấu hình tham số/sản phẩm")
 	ErrOptimisticLocking     = errors.New("dữ liệu đã bị thay đổi bởi giao dịch khác (optimistic locking error)")
 	ErrDuplicateKey          = errors.New("mã tham số/sản phẩm đã tồn tại")
+	// ErrReferenced - dòng đang được tham chiếu (FK 23503) ⇒ 409, không phải 500.
+	ErrReferenced = errors.New("dữ liệu đang được tham chiếu bởi dữ liệu khác — không xoá được")
 )
 
 // ProductConfigRepository định nghĩa interface cho repository quản lý tham số & gói sản phẩm
@@ -51,10 +53,18 @@ type ProductConfigRepository interface {
 	GetCommodity(ctx context.Context, code string) (*entity.CommodityConfig, error)
 	ListCommodities(ctx context.Context) ([]entity.CommodityConfig, error)
 	SaveCommodity(ctx context.Context, comm *entity.CommodityConfig) error
+	// DeleteCommodity xoá vật lý dòng hàng hóa (09-38). versionID là khoá lạc
+	// quan: sai version ⇒ ErrOptimisticLocking; khoá không còn ⇒
+	// ErrProductConfigNotFound.
+	DeleteCommodity(ctx context.Context, code string, versionID int64) error
 
 	GetContract(ctx context.Context, code string) (*entity.ContractConfig, error)
 	ListContracts(ctx context.Context, commodityCode string) ([]entity.ContractConfig, error)
 	SaveContract(ctx context.Context, contract *entity.ContractConfig) error
+	// DeleteContract xoá vật lý dòng hợp đồng (09-39). versionID là khoá lạc
+	// quan: sai version ⇒ ErrOptimisticLocking; khoá không còn ⇒
+	// ErrProductConfigNotFound.
+	DeleteContract(ctx context.Context, code string, versionID int64) error
 
 	// Baskets & Fee Schedules & Account Types
 	SaveMarginBasket(ctx context.Context, basket *entity.MarginRatioBasket) error
@@ -304,6 +314,21 @@ func (r *InMemoryProductConfigRepository) SaveCommodity(ctx context.Context, com
 	return nil
 }
 
+// DeleteCommodity xoá vật lý dòng hàng hóa (09-38) — mirror DeleteFXRate.
+func (r *InMemoryProductConfigRepository) DeleteCommodity(ctx context.Context, code string, versionID int64) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	existing, ok := r.commodities[code]
+	if !ok {
+		return ErrProductConfigNotFound
+	}
+	if existing.VersionID != versionID {
+		return ErrOptimisticLocking
+	}
+	delete(r.commodities, code)
+	return nil
+}
+
 func (r *InMemoryProductConfigRepository) GetContract(ctx context.Context, code string) (*entity.ContractConfig, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
@@ -340,6 +365,21 @@ func (r *InMemoryProductConfigRepository) SaveContract(ctx context.Context, cont
 	}
 	cp := *contract
 	r.contracts[contract.ContractCode] = &cp
+	return nil
+}
+
+// DeleteContract xoá vật lý dòng hợp đồng (09-39) — mirror DeleteCommodity.
+func (r *InMemoryProductConfigRepository) DeleteContract(ctx context.Context, code string, versionID int64) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	existing, ok := r.contracts[code]
+	if !ok {
+		return ErrProductConfigNotFound
+	}
+	if existing.VersionID != versionID {
+		return ErrOptimisticLocking
+	}
+	delete(r.contracts, code)
 	return nil
 }
 

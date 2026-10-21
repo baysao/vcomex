@@ -1,369 +1,1038 @@
 'use client';
 
-/**
- * 09-27 Task 5 — `params/commodities` đọc API thật.
- *
- * Trước đây màn giữ mảng `INITIAL_COMMODITIES` và luồng "trình duyệt" giả
- * (setState, không ghi gì — kể cả `margin_vnd` được bịa bằng
- * `marginOrig * 25450`). Nay gọi `/params/commodities` thật.
- *
- * Mọi số là **chuỗi decimal** (Rule #1) vì server dùng `decimal.Decimal`. Ô nhập
- * là `type="text"`: `type="number"` + `parseFloat` sẽ ép float. Biểu phí và ký
- * quỹ hiển thị qua `fmtMoney` + `tabular-nums`.
- */
-
 import React, { useCallback, useEffect, useState } from 'react';
-import { useBackoffice } from '../../context';
 import {
   listCommodities,
+  getCommodity,
   saveCommodity,
+  deleteCommodity,
+  exportCommoditiesCsv,
   errText,
   fmtMoney,
-  TABULAR,
+  UsersApiError,
   type CommodityConfig,
 } from '@/lib/paramsApi';
+import ContractsTab from './contracts-tab';
+
+/**
+ * 09-38 — màn "Hàng hóa" (`/backoffice/params/commodities`).
+ *
+ * Dựng lại theo **FDS v2.0** (`docs/fcom-design-system-guidelines.md`) + bộ khung
+ * house 09-37: `.bo-page` · `.bo-header-row.bordered` · `.bo-table-wrap` + `.bo-table`
+ * (ô lọc dưới mỗi header) · nút `.bo-btn` (+ `.is-primary` = **vàng `--primary`**,
+ * `.is-ghost`) · input `.bo-field` (+ `.is-search` cho ô lọc) · modal `.modal-overlay`
+ * + `.modal-card` (không band, không hex) · banner `.bo-banner` (409 ⇒ `is-warn`).
+ *
+ * Form **22 field** theo đặc tả nghiệp vụ, xếp lưới **4 cột** (`.bo-grid4`).
+ * Mọi field số giữ **chuỗi** (Rule #1 — không `Number()`/`parseFloat`); validate
+ * client chỉ để báo sớm, **server mới là nguồn sự thật** (validate đủ 22 field).
+ *
+ * Mã hàng hóa là khoá tự nhiên (`commodity_code` UNIQUE) ⇒ khoá khi sửa.
+ * `margin_vnd` **read-only**: server tính = ký quỹ gốc × tỷ giá `currency_code`.
+ */
+
+/** 4 nhóm hàng hóa (đặc tả nghiệp vụ). */
+const COMMODITY_GROUPS = [
+  { value: 'AGRICULTURE', label: 'Nông sản' },
+  { value: 'METALS', label: 'Kim loại' },
+  // Giá trị theo quy ước DB (`09_09`: "AGRICULTURE, METALS, INDUSTRIAL_RAW, ENERGY").
+  { value: 'INDUSTRIAL_RAW', label: 'Nguyên liệu công nghiệp' },
+  { value: 'ENERGY', label: 'Năng lượng' },
+] as const;
+
+/** 10 sở giao dịch (đặc tả nghiệp vụ). */
+const COMMODITY_EXCHANGES = [
+  'CBOT', 'ICE EU', 'ICE SGX', 'NYMEX', 'COMEX', 'SGX', 'LME', 'ICE US', 'TOCOM', 'BMDX',
+] as const;
+
+/** 4 loại tiền gốc (đặc tả nghiệp vụ). */
+const COMMODITY_CURRENCIES = [
+  { value: 'USD', label: 'USD - US Dollar' },
+  { value: 'JPY', label: 'JPY - Japanese Yen' },
+  { value: 'MYR', label: 'MYR - Malaysian Ringgit' },
+  // Đặc tả ghi "CYN" nhưng bảng tỷ giá dùng "CNY" (ISO 4217) ⇒ nhận cả hai,
+  // server fallback CYN → CNY khi tra tỷ giá.
+  { value: 'CNY', label: 'CNY - Chinese Yuan' },
+  { value: 'CYN', label: 'CYN - Chinese Yuan' },
+] as const;
+
+/** Trạng thái hàng hóa. */
+const COMMODITY_STATUSES = [
+  { value: 'ACTIVE', label: 'Hoạt động' },
+  { value: 'INACTIVE', label: 'Không hoạt động' },
+] as const;
+
+/** Loại biên độ. */
+const PRICE_LIMIT_TYPES = [
+  { value: 'ABSOLUTE', label: 'Tuyệt đối' },
+  { value: 'RELATIVE', label: 'Tương đối' },
+] as const;
+
+/** Mã hàng hóa: chữ/số/gạch dưới/gạch ngang, tối đa 20 ký tự (cột DB VARCHAR(20)). */
+const COMMODITY_CODE_RE = /^[A-Za-z0-9_-]{1,20}$/;
+
+/** Số thập phân dạng chuỗi (không dấu phẩy, không dấu mũ). */
+const DECIMAL_RE = /^\d+(\.\d+)?$/;
+
+/** Khung giờ giao dịch: "HH:MM-HH:MM" ngăn cách bằng ";". */
+const TRADING_HOURS_RE = /^\d{1,2}:\d{2}\s*[-–]\s*\d{1,2}:\d{2}(\s*;\s*\d{1,2}:\d{2}\s*[-–]\s*\d{1,2}:\d{2})*$/;
+
+/** "3,6,9,12" — danh sách tháng 1..12. */
+const EXPIRY_MONTHS_RE = /^\s*\d{1,2}(\s*,\s*\d{1,2})*\s*$/;
+
+/**
+ * Số > 0 — kiểm bằng **chuỗi** (không ép float: Rule #1, và số tiền vượt 2^53
+ * sẽ sai khi dùng `Number()`).
+ */
+function isPositiveNum(v: string): boolean {
+  const t = v.trim();
+  if (!DECIMAL_RE.test(t)) return false;
+  const [int, frac = ''] = t.split('.');
+  return int.replace(/^0+/, '') !== '' || frac.replace(/0/g, '') !== '';
+}
+
+/** Số nguyên dương (không có phần thập phân). */
+function isPositiveInt(v: string): boolean {
+  return isPositiveNum(v) && !v.trim().includes('.');
+}
+
+function groupLabel(v: string): string {
+  return COMMODITY_GROUPS.find((g) => g.value === v)?.label ?? v;
+}
+
+function statusLabel(v: string): string {
+  return COMMODITY_STATUSES.find((s) => s.value === v)?.label ?? v;
+}
+
+type Message = { text: string; type: 'success' | 'error' | 'warn' };
+
+type Form = {
+  mode: 'create' | 'edit';
+  code: string;
+  name: string;
+  group: string;
+  exchange: string;
+  countryCode: string;
+  minTickStep: string;
+  contractSize: string;
+  contractUnit: string;
+  lot: string;
+  minQty: string;
+  priceQuoteDesc: string;
+  priceQuoteUnit: string;
+  expirationMonths: string;
+  marginOrig: string;
+  marginVnd: string;
+  currencyCode: string;
+  commodityFee: string;
+  status: string;
+  priceLimitType: string;
+  priceLimitValue: string;
+  tradingHours: string;
+  notes: string;
+  versionId?: string;
+};
+
+function emptyForm(): Form {
+  return {
+    mode: 'create',
+    code: '',
+    name: '',
+    group: COMMODITY_GROUPS[0].value,
+    exchange: COMMODITY_EXCHANGES[0],
+    countryCode: '',
+    minTickStep: '0.0001',
+    contractSize: '',
+    contractUnit: '',
+    lot: '1',
+    minQty: '1',
+    priceQuoteDesc: '',
+    priceQuoteUnit: '1.0000',
+    expirationMonths: '3,6,9,12',
+    marginOrig: '',
+    marginVnd: '',
+    currencyCode: COMMODITY_CURRENCIES[0].value,
+    commodityFee: '0.0000',
+    status: COMMODITY_STATUSES[0].value,
+    priceLimitType: PRICE_LIMIT_TYPES[0].value,
+    priceLimitValue: '',
+    tradingHours: '',
+    notes: '',
+  };
+}
 
 export default function CommoditiesPage() {
-  const { currentUserId } = useBackoffice();
   const [rows, setRows] = useState<CommodityConfig[]>([]);
   const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
+  const [message, setMessage] = useState<Message | null>(null);
+  const [filters, setFilters] = useState({
+    code: '',
+    name: '',
+    group: '',
+    exchange: '',
+    country: '',
+    tick: '',
+    size: '',
+    unit: '',
+    lot: '',
+    minQty: '',
+    quoteDesc: '',
+    quoteUnit: '',
+    months: '',
+    margin: '',
+    marginVnd: '',
+    currency: '',
+    fee: '',
+    status: '',
+  });
 
-  const [showAddModal, setShowAddModal] = useState(false);
-  const [code, setCode] = useState('');
-  const [name, setName] = useState('');
-  const [group, setGroup] = useState('AGRICULTURE');
-  const [exchange, setExchange] = useState('CBOT');
-  const [countryCode, setCountryCode] = useState('US');
-  const [minTick, setMinTick] = useState('0.00001');
-  const [contractSize, setContractSize] = useState('');
-  const [contractUnit, setContractUnit] = useState('');
-  const [lot, setLot] = useState(1);
-  const [minQty, setMinQty] = useState(1);
-  const [priceUnitDesc, setPriceUnitDesc] = useState('');
-  const [priceUnit, setPriceUnit] = useState('1.0000');
-  const [expiryMonths, setExpiryMonths] = useState('3,6,9,12');
-  // Ký quỹ gốc là số tiền USD — giữ CHUỖI (Rule #1).
-  const [marginOrig, setMarginOrig] = useState('3000.0000');
-  const [marginVnd, setMarginVnd] = useState('');
-  const [currency, setCurrency] = useState('USD');
-  const [commodityFee, setCommodityFee] = useState('0.0000');
-  const [commStatus, setCommStatus] = useState('ACTIVE');
-  const [bandType, setBandType] = useState('ABSOLUTE');
-  const [bandValue, setBandValue] = useState('0.0000');
-  const [tradingHours, setTradingHours] = useState('');
-  const [notes, setNotes] = useState('');
+  const [form, setForm] = useState<Form | null>(null);
+  // `initial` = giá trị lúc mở modal. Khi SỬA, chỉ validate field **đã đổi**
+  // ⇒ dòng legacy (dev seed `ZLE`: `exchange=''`, `lot=0`, `min_qty=0`) vẫn sửa
+  // được khi chỉ đổi một field khác.
+  const [initial, setInitial] = useState<Form | null>(null);
+  const [formErr, setFormErr] = useState<{ text: string; kind: 'error' | 'warn' } | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [deletingCode, setDeletingCode] = useState<string | null>(null);
+  const [exporting, setExporting] = useState(false);
+  // 09-39: 1 trang = 2 tab ("Hàng hóa" | "Hợp đồng") — nav vẫn 1 mục.
+  const [tab, setTab] = useState<'commodities' | 'contracts'>('commodities');
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      setRows(await listCommodities(currentUserId || undefined));
-      setMessage(null);
+      // KHÔNG setMessage(null) (09-32): load chạy sau MỌI thao tác ⇒ tự xoá
+      // message sẽ làm banner thành công biến mất ngay.
+      setRows(await listCommodities(undefined));
     } catch (err) {
-      setMessage({ text: errText(err), error: true });
+      setMessage({ text: errText(err), type: 'error' });
     } finally {
       setLoading(false);
     }
-  }, [currentUserId]);
+  }, []);
 
   useEffect(() => {
     void load();
   }, [load]);
 
-  /** Kiểm chuỗi decimal không dấu phân cách nhóm; trả '' nếu hợp lệ. */
-  const decimalError = (label: string, v: string, required: boolean): string | null => {
-    const s = v.trim();
-    if (s === '') return required ? `${label} là bắt buộc.` : null;
-    if (!/^\d{1,18}(\.\d{1,5})?$/.test(s)) {
-      return `${label} phải là số thập phân dạng chuỗi (ví dụ 2200.0000).`;
+  /**
+   * FDS §10.3 — 409 (optimistic lock) KHÔNG phải lỗi người dùng ⇒ màu cảnh báo
+   * (vàng), không đỏ; tự ẩn sau 3s. Copy lấy từ message của server.
+   */
+  useEffect(() => {
+    if (message?.type !== 'warn') return;
+    const t = setTimeout(() => setMessage(null), 3000);
+    return () => clearTimeout(t);
+  }, [message]);
+
+  const reportError = useCallback(
+    (err: unknown) => {
+      if (err instanceof UsersApiError && err.httpStatus === 409) {
+        setMessage({ text: err.message || 'Dữ liệu đã thay đổi, đang tải lại...', type: 'warn' });
+        void load();
+        return;
+      }
+      setMessage({ text: errText(err), type: 'error' });
+    },
+    [load],
+  );
+
+  const openCreate = () => {
+    setFormErr(null);
+    setForm(emptyForm());
+    setInitial(null);
+  };
+
+  const openEdit = (c: CommodityConfig) => {
+    setFormErr(null);
+    const next: Form = {
+      mode: 'edit',
+      code: c.commodity_code,
+      name: c.commodity_name ?? '',
+      group: c.commodity_group ?? '',
+      exchange: c.exchange ?? '',
+      countryCode: c.country_code ?? '',
+      minTickStep: c.min_tick_step ?? '',
+      contractSize: c.contract_size ?? '',
+      contractUnit: c.contract_unit ?? '',
+      lot: String(c.lot ?? 0),
+      minQty: String(c.min_qty ?? 0),
+      priceQuoteDesc: c.price_quote_desc ?? '',
+      priceQuoteUnit: c.price_quote_unit ?? '',
+      expirationMonths: c.expiration_months ?? '',
+      marginOrig: c.margin_original_currency ?? '',
+      marginVnd: c.margin_vnd ?? '',
+      currencyCode: c.currency_code ?? '',
+      commodityFee: c.commodity_fee ?? '',
+      status: c.status ?? 'ACTIVE',
+      priceLimitType: c.price_limit_type ?? 'ABSOLUTE',
+      priceLimitValue: c.price_limit_value ?? '',
+      tradingHours: c.trading_hours ?? '',
+      notes: c.notes ?? '',
+      versionId: c.version_id,
+    };
+    setForm(next);
+    setInitial(next);
+  };
+
+  /**
+   * Validate client — báo sớm, chặn trước khi gửi (server vẫn validate lại).
+   *
+   * Khi SỬA: chỉ validate field **đã đổi** so với lúc mở modal ⇒ dòng legacy
+   * (`ZLE`: `exchange=''`, `lot=0`) không bị chặn oan khi sửa field khác.
+   */
+  const validateForm = (f: Form): string | null => {
+    const changed = (k: keyof Form): boolean =>
+      !initial || initial[k] !== f[k];
+    if (!COMMODITY_CODE_RE.test(f.code.trim())) {
+      return 'Mã hàng hóa: chữ/số/gạch dưới/gạch ngang, tối đa 20 ký tự.';
+    }
+    if (!f.name.trim()) return 'Tên hàng hóa là bắt buộc.';
+    if (f.name.trim().length > 255) return 'Tên hàng hóa tối đa 255 ký tự.';
+    if (changed('minTickStep') && !isPositiveNum(f.minTickStep)) {
+      return 'Bước giá tối thiểu phải là số lớn hơn 0.';
+    }
+    if (changed('priceQuoteUnit') && !isPositiveNum(f.priceQuoteUnit)) {
+      return 'Đơn vị yết giá phải là số lớn hơn 0.';
+    }
+    if (changed('marginOrig') && !isPositiveNum(f.marginOrig)) {
+      return 'Ký quỹ (nguyên tệ) phải là số lớn hơn 0.';
+    }
+    if (changed('lot') && !isPositiveInt(f.lot)) return 'Lô phải là số nguyên dương.';
+    if (changed('minQty') && !isPositiveInt(f.minQty)) return 'KL tối thiểu phải là số nguyên dương.';
+    if (changed('commodityFee') && f.commodityFee.trim() && !isPositiveNum(f.commodityFee)) {
+      return 'Phí hàng hóa phải là số lớn hơn 0.';
+    }
+    if (changed('priceLimitType') || changed('priceLimitValue')) {
+      if (f.priceLimitType === 'ABSOLUTE') {
+        if (!isPositiveInt(f.priceLimitValue)) {
+          return 'Giá trị biên độ tuyệt đối phải là số nguyên dương.';
+        }
+      } else if (!isPositiveNum(f.priceLimitValue) || f.priceLimitValue.split('.')[1]?.length > 1) {
+        return 'Giá trị biên độ tương đối phải lớn hơn 0 và tối đa 1 chữ số thập phân (ví dụ 0.05).';
+      }
+    }
+    if (changed('expirationMonths') && f.expirationMonths.trim() && !EXPIRY_MONTHS_RE.test(f.expirationMonths)) {
+      return 'Các tháng đến hạn phải là danh sách số 1..12 ngăn cách bằng dấu "," (ví dụ 3,6,9,12).';
+    }
+    if (changed('tradingHours') && f.tradingHours.trim() && !TRADING_HOURS_RE.test(f.tradingHours)) {
+      return 'Giờ giao dịch sai định dạng HH:MM-HH:MM;HH:MM-HH:MM.';
+    }
+    if (changed('notes') && f.notes.length > 4000) return 'Ghi chú tối đa 4000 ký tự.';
+    if (changed('countryCode') && f.countryCode.trim().length > 10) {
+      return 'Mã quốc gia tối đa 10 ký tự (ví dụ VN-HN).';
     }
     return null;
   };
 
-  const handleSubmitAdd = async (e: React.FormEvent) => {
+  /**
+   * Sau 409 (chế độ SỬA): nạp lại `version_id` của dòng để lần bấm "Chấp nhận" sau
+   * dùng version MỚI — nếu không, modal kẹt 409 mãi (lesson 09-37).
+   */
+  const refreshVersion = async (code: string) => {
+    try {
+      const fresh = await getCommodity(code, undefined);
+      setForm((f) => (f && f.mode === 'edit' && f.code === code ? { ...f, versionId: fresh.version_id } : f));
+    } catch {
+      /* dòng đã bị xoá ⇒ để người dùng tự xử lý */
+    }
+    void load();
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const trimmedCode = code.trim();
-    if (!/^[A-Za-z0-9_-]{1,20}$/.test(trimmedCode)) {
-      setMessage({ text: 'Mã hàng hóa phải là 1–20 ký tự chữ/số/gạch.', error: true });
+    if (!form) return;
+
+    const err = validateForm(form);
+    if (err) {
+      setFormErr({ text: err, kind: 'error' });
       return;
     }
-
-    // Biểu phí/ký quỹ phải là chuỗi decimal hợp lệ trước khi gửi (Rule #1).
-    for (const [label, v, req] of [
-      ['Bước giá tối thiểu', minTick, true],
-      ['Đơn vị báo giá', priceUnit, true],
-      ['Ký quỹ gốc', marginOrig, true],
-      ['Biểu phí hàng hóa', commodityFee, true],
-      ['Giá trị giới hạn', bandValue, false],
-      ['Ký quỹ VND', marginVnd, false],
-    ] as const) {
-      const err = decimalError(label, v, req);
-      if (err) {
-        setMessage({ text: err, error: true });
+    setSubmitting(true);
+    setFormErr(null);
+    try {
+      const payload = {
+        commodity_name: form.name.trim(),
+        commodity_group: form.group,
+        exchange: form.exchange,
+        country_code: form.countryCode.trim(),
+        min_tick_step: form.minTickStep.trim(),
+        contract_size: form.contractSize.trim(),
+        contract_unit: form.contractUnit.trim(),
+        lot: Number(form.lot),
+        min_qty: Number(form.minQty),
+        price_quote_desc: form.priceQuoteDesc.trim(),
+        price_quote_unit: form.priceQuoteUnit.trim(),
+        expiration_months: form.expirationMonths.trim(),
+        margin_original_currency: form.marginOrig.trim(),
+        currency_code: form.currencyCode,
+        commodity_fee: form.commodityFee.trim(),
+        status: form.status,
+        price_limit_type: form.priceLimitType,
+        price_limit_value: form.priceLimitValue.trim(),
+        trading_hours: form.tradingHours.trim(),
+        notes: form.notes.trim(),
+      };
+      const code = form.code.trim();
+      if (form.mode === 'create') {
+        // KHÔNG gửi version_id ⇒ server tạo dòng mới ⇒ 201.
+        await saveCommodity(code, payload, undefined);
+        setForm(null);
+        setMessage({ text: `Đã tạo hàng hóa ${code}.`, type: 'success' });
+      } else {
+        await saveCommodity(code, { ...payload, version_id: form.versionId! }, undefined);
+        setForm(null);
+        setMessage({ text: `Đã cập nhật hàng hóa ${code}.`, type: 'success' });
+      }
+      await load();
+    } catch (err2) {
+      if (err2 instanceof UsersApiError && err2.httpStatus === 409) {
+        // FDS §10.3: 409 ở modal là trạng thái CHẶN (không phải lỗi người dùng)
+        // ⇒ banner vàng, không đỏ; modal giữ mở để user thấy lý do.
+        setFormErr({
+          text: err2.message || 'Dữ liệu đã thay đổi, đang tải lại...',
+          kind: 'warn',
+        });
+        if (form.mode === 'edit') void refreshVersion(form.code.trim());
         return;
       }
-    }
-
-    setSaving(true);
-    try {
-      await saveCommodity(
-        trimmedCode,
-        {
-          commodity_name: name.trim(),
-          commodity_group: group,
-          exchange: exchange.trim(),
-          country_code: countryCode.trim(),
-          min_tick_step: minTick.trim(),
-          contract_size: contractSize.trim(),
-          contract_unit: contractUnit.trim(),
-          lot,
-          min_qty: minQty,
-          price_quote_desc: priceUnitDesc.trim(),
-          price_quote_unit: priceUnit.trim(),
-          expiration_months: expiryMonths.trim(),
-          margin_original_currency: marginOrig.trim(),
-          margin_vnd: marginVnd.trim(),
-          currency_code: currency.trim(),
-          commodity_fee: commodityFee.trim(),
-          status: commStatus,
-          price_limit_type: bandType,
-          price_limit_value: bandValue.trim(),
-          trading_hours: tradingHours.trim(),
-          notes: notes.trim(),
-          maker_id: currentUserId || undefined,
-        },
-        currentUserId || undefined,
-      );
-      await load();
-      setShowAddModal(false);
-      setCode('');
-      setName('');
-      setMessage({
-        text: `Đã lưu hàng hóa ${trimmedCode} (version 1). Hồ sơ GD 9999 cần Checker duyệt ở màn Hàng chờ.`,
-        error: false,
-      });
-    } catch (err) {
-      setMessage({ text: errText(err), error: true });
+      setFormErr({ text: errText(err2), kind: 'error' });
     } finally {
-      setSaving(false);
+      setSubmitting(false);
     }
   };
 
-  const inputStyle: React.CSSProperties = {
-    width: '100%', padding: '8px 12px', background: '#0b0e11',
-    border: '1px solid #2b3139', color: '#eaecef', borderRadius: 4,
+  const handleDelete = async (c: CommodityConfig) => {
+    if (!window.confirm(`Xoá hàng hóa "${c.commodity_code}"?`)) return;
+    setDeletingCode(c.commodity_code);
+    setMessage(null);
+    try {
+      await deleteCommodity(c.commodity_code, c.version_id, undefined);
+      setMessage({ text: `Đã xoá hàng hóa ${c.commodity_code}.`, type: 'success' });
+      await load();
+    } catch (err) {
+      reportError(err);
+    } finally {
+      setDeletingCode(null);
+    }
   };
-  const labelStyle: React.CSSProperties = {
-    display: 'block', fontSize: 12, color: '#848e9c', marginBottom: 4,
+
+  const handleExport = async () => {
+    setExporting(true);
+    setMessage(null);
+    try {
+      const blob = await exportCommoditiesCsv();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'hang-hoa.csv';
+      a.click();
+      URL.revokeObjectURL(url);
+      setMessage({ text: 'Đã kết xuất danh sách hàng hóa.', type: 'success' });
+    } catch (err) {
+      reportError(err);
+    } finally {
+      setExporting(false);
+    }
   };
+
+  const needle = (s: string) => (s ?? '').trim().toLowerCase();
+  const filtered = rows.filter(
+    (c) =>
+      needle(c.commodity_code).includes(needle(filters.code)) &&
+      needle(c.commodity_name).includes(needle(filters.name)) &&
+      groupLabel(c.commodity_group).toLowerCase().includes(needle(filters.group)) &&
+      needle(c.exchange).includes(needle(filters.exchange)) &&
+      needle(c.country_code).includes(needle(filters.country)) &&
+      needle(c.min_tick_step).includes(needle(filters.tick)) &&
+      needle(c.contract_size).includes(needle(filters.size)) &&
+      needle(c.contract_unit).includes(needle(filters.unit)) &&
+      needle(String(c.lot)).includes(needle(filters.lot)) &&
+      needle(String(c.min_qty)).includes(needle(filters.minQty)) &&
+      needle(c.price_quote_desc).includes(needle(filters.quoteDesc)) &&
+      needle(c.price_quote_unit).includes(needle(filters.quoteUnit)) &&
+      needle(c.expiration_months).includes(needle(filters.months)) &&
+      needle(c.margin_original_currency).includes(needle(filters.margin)) &&
+      needle(c.margin_vnd).includes(needle(filters.marginVnd)) &&
+      needle(c.currency_code).includes(needle(filters.currency)) &&
+      needle(c.commodity_fee).includes(needle(filters.fee)) &&
+      statusLabel(c.status).toLowerCase().includes(needle(filters.status)),
+  );
+
+  const filterCell = (
+    field: keyof typeof filters,
+    label: string,
+  ) => (
+    <th style={{ padding: '0 16px 8px' }}>
+      <input
+        className="bo-field is-search"
+        value={filters[field]}
+        onChange={(e) => setFilters((s) => ({ ...s, [field]: e.target.value }))}
+        placeholder="Tìm…"
+        aria-label={`Tìm theo ${label}`}
+        style={{ textTransform: 'none' }}
+      />
+    </th>
+  );
+
+  const bannerClass = message
+    ? message.type === 'error'
+      ? 'bo-banner is-err'
+      : message.type === 'warn'
+        ? 'bo-banner is-warn'
+        : 'bo-banner is-ok'
+    : '';
 
   return (
-    <div style={{ padding: 24, background: '#0b0e11', color: '#eaecef', minHeight: '100vh', fontFamily: "'Inter', sans-serif" }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
+    <div className="bo-page">
+      <div className="bo-header-row bordered">
         <div>
           <div className="bo-crumb">
             <span>Tham số hệ thống</span>
             <span>/</span>
-            <span className="bo-sub-sm">Quản Lý Danh Mục Hàng Hóa</span>
+            <span className="bo-sub-sm">Thông Tin Hàng Hóa - Hợp Đồng</span>
           </div>
-          <h1 style={{ fontSize: 20, fontWeight: 700, color: 'var(--text-on-dark, #ffffff)', margin: 0 }}>📦 HDSD 2.2.7 - Danh Mục Hàng Hóa Phái Sinh</h1>
-          <p style={{ fontSize: 13, color: '#848e9c', margin: '4px 0 0' }}>Khai báo hàng hóa, ký quỹ gốc quy đổi và biểu phí giao dịch</p>
-        </div>
-        <div style={{ display: 'flex', gap: 10 }}>
-          <button onClick={() => void load()} disabled={loading} style={{
-            background: '#2b3139', color: '#eaecef', border: '1px solid #2b3139', padding: '8px 14px', borderRadius: 4, cursor: loading ? 'wait' : 'pointer', opacity: loading ? 0.6 : 1,
-          }}>
-            {loading ? 'Đang tải…' : 'Tải lại'}
-          </button>
-          <button onClick={() => setShowAddModal(true)} style={{
-            background: '#fcd535', color: '#0b0e11', border: 'none', padding: '8px 16px', borderRadius: 4, fontWeight: 600, cursor: 'pointer'
-          }}>+ Thêm Hàng Hóa (GD 9999)</button>
+          <h1 className="bo-title">HÀNG HÓA (HDSD 2.2.8)</h1>
+          <p className="bo-sub-sm">
+            Danh mục hàng hóa niêm yết.{' '}
+            <span className="bo-cur">Ký quỹ VND do hệ thống tính</span> theo tỷ giá quy đổi, có khóa lạc quan khi lưu.
+          </p>
         </div>
       </div>
 
+      <div className="bo-tabs">
+        <button
+          type="button"
+          onClick={() => setTab('commodities')}
+          className={tab === 'commodities' ? 'bo-tab active' : 'bo-tab'}
+        >
+          Hàng hóa
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab('contracts')}
+          className={tab === 'contracts' ? 'bo-tab active' : 'bo-tab'}
+        >
+          Hợp đồng
+        </button>
+      </div>
+
+      {tab === 'contracts' ? (
+        <ContractsTab commodities={rows} />
+      ) : (
+        <>
       {message && (
-        <div style={{
-          padding: 12, borderRadius: 6, marginBottom: 16, fontSize: 13, fontWeight: 500,
-          background: message.error ? 'rgba(246,70,93,0.15)' : 'rgba(14,203,129,0.15)',
-          color: message.error ? '#f6465d' : '#0ecb81',
-          border: `1px solid ${message.error ? '#f6465d' : '#0ecb81'}`,
-        }}>
+        <div role="alert" className={bannerClass}>
           {message.text}
         </div>
       )}
 
-      <div style={{ background: '#1e2329', borderRadius: 8, border: '1px solid #2b3139', overflow: 'auto' }}>
-        {/* `TABULAR` là CSSProperties (fontVariantNumeric) nên gộp vào `style`,
-            không đặt làm className. */}
-        <table style={{ ...TABULAR, width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: 13, fontFamily: "'JetBrains Mono', monospace" }}>
+      <div className="bo-header-row">
+        <div className="bo-h2">BẢNG HÀNG HÓA</div>
+        <div className="bo-row">
+          <button onClick={openCreate} className="bo-btn is-primary is-lg">
+            Thêm mới
+          </button>
+          <button
+            onClick={() => void handleExport()}
+            disabled={exporting || loading}
+            className="bo-btn is-ghost"
+          >
+            {exporting ? 'Đang kết xuất...' : 'Kết xuất'}
+          </button>
+          <button onClick={() => void load()} disabled={loading} className="bo-btn is-ghost">
+            {loading ? 'Đang tải...' : 'Tải lại'}
+          </button>
+        </div>
+      </div>
+
+      <div className="bo-table-wrap">
+        <table className="bo-table">
           <thead>
-            <tr style={{ background: '#181a20', borderBottom: '1px solid #2b3139', color: '#848e9c', fontFamily: "'Inter', sans-serif" }}>
-              <th style={{ padding: 12 }}>Mã HH</th>
-              <th style={{ padding: 12 }}>Tên Hàng Hóa</th>
-              <th style={{ padding: 12 }}>Nhóm</th>
-              <th style={{ padding: 12 }}>Sàn</th>
-              <th style={{ padding: 12, textAlign: 'right' }}>Bước Giá</th>
-              <th style={{ padding: 12, textAlign: 'right' }}>Ký Quỹ Gốc</th>
-              <th style={{ padding: 12 }}>NTG</th>
-              <th style={{ padding: 12, textAlign: 'right' }}>Biểu Phí</th>
-              <th style={{ padding: 12 }}>Version</th>
-              <th style={{ padding: 12 }}>Trạng Thái</th>
+            <tr>
+              <th style={{ width: 120 }}>Thao tác</th>
+              <th>Mã</th>
+              <th>Tên hàng hóa</th>
+              <th>Nhóm</th>
+              <th>Sở GD</th>
+              <th>Mã quốc gia</th>
+              <th>Bước giá</th>
+              <th>Độ lớn HĐ</th>
+              <th>ĐV HĐ</th>
+              <th>Lô</th>
+              <th>KL tối thiểu</th>
+              <th>Diễn giải ĐV giá</th>
+              <th>ĐV yết giá</th>
+              <th>Tháng đến hạn</th>
+              <th>Ký quỹ gốc</th>
+              <th>Ký quỹ VND</th>
+              <th>Tiền tệ</th>
+              <th>Phí</th>
+              <th>Trạng thái</th>
+            </tr>
+            <tr>
+              <th style={{ padding: '0 16px 8px' }} />
+              {filterCell('code', 'mã')}
+              {filterCell('name', 'tên hàng hóa')}
+              {filterCell('group', 'nhóm hàng hóa')}
+              {filterCell('exchange', 'sở giao dịch')}
+              {filterCell('country', 'mã quốc gia')}
+              {filterCell('tick', 'bước giá')}
+              {filterCell('size', 'độ lớn hợp đồng')}
+              {filterCell('unit', 'đơn vị hợp đồng')}
+              {filterCell('lot', 'lô')}
+              {filterCell('minQty', 'KL tối thiểu')}
+              {filterCell('quoteDesc', 'diễn giải đơn vị yết giá')}
+              {filterCell('quoteUnit', 'đơn vị yết giá')}
+              {filterCell('months', 'các tháng đến hạn')}
+              {filterCell('margin', 'ký quỹ nguyên tệ')}
+              {filterCell('marginVnd', 'ký quỹ VND')}
+              {filterCell('currency', 'tiền tệ')}
+              {filterCell('fee', 'phí hàng hóa')}
+              {filterCell('status', 'trạng thái')}
             </tr>
           </thead>
           <tbody>
-            {loading && rows.length === 0 && (
-              <tr><td colSpan={10} style={{ padding: 24, textAlign: 'center', color: '#848e9c', fontFamily: "'Inter', sans-serif" }}>Đang tải dữ liệu từ máy chủ…</td></tr>
+            {loading && (
+              <tr>
+                <td colSpan={19} className="bo-empty">
+                  Đang tải dữ liệu từ máy chủ...
+                </td>
+              </tr>
             )}
             {!loading && rows.length === 0 && (
-              <tr><td colSpan={10} style={{ padding: 24, textAlign: 'center', color: '#848e9c', fontFamily: "'Inter', sans-serif" }}>Chưa khai báo hàng hóa nào.</td></tr>
-            )}
-            {!loading && rows.map((c) => (
-              <tr key={c.commodity_code} style={{ borderBottom: '1px solid #2b3139' }}>
-                <td style={{ padding: 12, fontWeight: 700, color: '#fcd535' }}>{c.commodity_code}</td>
-                <td style={{ padding: 12, fontFamily: "'Inter', sans-serif", fontWeight: 500 }}>{c.commodity_name || <span style={{ color: '#848e9c' }}>—</span>}</td>
-                <td style={{ padding: 12, fontFamily: "'Inter', sans-serif" }}>{c.commodity_group}</td>
-                <td style={{ padding: 12, fontFamily: "'Inter', sans-serif" }}>{c.exchange}</td>
-                {/* Số: giữ nguyên chuỗi từ server, chèn dấu phân cách trên CHUỖI. */}
-                <td style={{ padding: 12, textAlign: 'right' }}>{c.min_tick_step}</td>
-                <td style={{ padding: 12, textAlign: 'right', color: '#fcd535', fontWeight: 600 }}>{fmtMoney(c.margin_original_currency)}</td>
-                <td style={{ padding: 12, fontFamily: "'Inter', sans-serif" }}>{c.currency_code}</td>
-                <td style={{ padding: 12, textAlign: 'right', color: '#0ecb81' }}>{fmtMoney(c.commodity_fee)}</td>
-                <td style={{ padding: 12, color: '#848e9c' }}>{c.version_id}</td>
-                <td style={{ padding: 12, fontFamily: "'Inter', sans-serif" }}>{c.status && (
-                  <span style={{ background: 'rgba(14,203,129,0.15)', color: '#0ecb81', padding: '2px 8px', borderRadius: 4, fontSize: 11, fontWeight: 600 }}>{c.status}</span>
-                )}</td>
+              <tr>
+                <td colSpan={19} className="bo-empty">
+                  Chưa khai báo hàng hóa nào.
+                </td>
               </tr>
-            ))}
+            )}
+            {!loading && rows.length > 0 && filtered.length === 0 && (
+              <tr>
+                <td colSpan={19} className="bo-empty">
+                  Không có dòng nào khớp bộ lọc.
+                </td>
+              </tr>
+            )}
+            {!loading &&
+              filtered.map((c) => (
+                <tr key={c.commodity_code}>
+                  <td>
+                    <div className="bo-row">
+                      <button
+                        onClick={() => openEdit(c)}
+                        aria-label={`Sửa ${c.commodity_code}`}
+                        title="Sửa"
+                        className="bo-btn is-sm"
+                        style={{ minHeight: 28 }}
+                      >
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                          <path d="M12 20h9" />
+                          <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
+                        </svg>
+                      </button>
+                      <button
+                        onClick={() => void handleDelete(c)}
+                        disabled={deletingCode === c.commodity_code}
+                        aria-label={`Xoá ${c.commodity_code}`}
+                        title="Xoá"
+                        className="bo-btn is-sm down"
+                        style={{ minHeight: 28 }}
+                      >
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                          <path d="M3 6h18" />
+                          <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+                          <path d="M10 11v6" />
+                          <path d="M14 11v6" />
+                        </svg>
+                      </button>
+                    </div>
+                  </td>
+                  <td className="bo-code-primary">{c.commodity_code}</td>
+                  <td className="strong">{c.commodity_name || '—'}</td>
+                  <td className="muted">{groupLabel(c.commodity_group)}</td>
+                  <td className="muted">{c.exchange || '—'}</td>
+                  <td className="muted">{c.country_code || '—'}</td>
+                  <td className="num">{c.min_tick_step}</td>
+                  <td className="muted">{c.contract_size || '—'}</td>
+                  <td className="muted">{c.contract_unit || '—'}</td>
+                  <td className="num">{c.lot}</td>
+                  <td className="num">{c.min_qty}</td>
+                  <td className="muted">{c.price_quote_desc || '—'}</td>
+                  <td className="num">{c.price_quote_unit}</td>
+                  <td className="muted">{c.expiration_months || '—'}</td>
+                  <td className="num">{fmtMoney(c.margin_original_currency)}</td>
+                  <td className="num">{fmtMoney(c.margin_vnd)}</td>
+                  <td className="muted">{c.currency_code || '—'}</td>
+                  <td className="num">{fmtMoney(c.commodity_fee)}</td>
+                  <td className="muted">{statusLabel(c.status)}</td>
+                </tr>
+              ))}
           </tbody>
         </table>
       </div>
 
-      {showAddModal && (
-        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.7)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 100 }}>
-          <form onSubmit={handleSubmitAdd} style={{ background: '#1e2329', padding: 24, borderRadius: 8, width: 520, border: '1px solid #2b3139', maxHeight: '90vh', overflowY: 'auto' }}>
-            <h3 style={{ margin: '0 0 16px', color: '#fcd535' }}>GD 9999 - Khai Báo Hàng Hóa</h3>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 12 }}>
-              <div>
-                <label style={labelStyle}>Mã Hàng Hóa *</label>
-                <input type="text" value={code} onChange={(e) => setCode(e.target.value)} required placeholder="ZLE" style={inputStyle} />
+      {!loading && rows.length > 0 && (
+        <div className="bo-right bo-sub-sm">Tổng: {filtered.length} hàng hóa</div>
+      )}
+
+      {form && (
+        <div className="modal-overlay">
+          {/* 22 field lưới 4 cột: `.modal-card` mặc định 28rem ⇒ chỉ 2 cột ⇒
+              mở rộng (layout, không phải màu) + cuộn nội bộ cho form cao. */}
+          <div className="modal-card" style={{ maxWidth: '960px', maxHeight: '88vh', overflowY: 'auto' }}>
+            <h3 className="bo-h4">
+              {form.mode === 'create' ? 'Thêm mới thông tin hàng hóa' : 'Sửa thông tin hàng hóa'}
+            </h3>
+
+            <form onSubmit={handleSubmit} className="bo-stack-sm">
+              <div className="bo-grid4">
+                <div>
+                  <label htmlFor="cg-code" className="bo-label">
+                    Mã hàng hóa (*)
+                  </label>
+                  <input
+                    id="cg-code"
+                    className="bo-field"
+                    value={form.code}
+                    onChange={(e) => setForm({ ...form, code: e.target.value })}
+                    disabled={form.mode === 'edit'}
+                    autoFocus={form.mode === 'create'}
+                    required
+                    placeholder="VD: ZLE"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="cg-name" className="bo-label">
+                    Tên hàng hóa (*)
+                  </label>
+                  <input
+                    id="cg-name"
+                    className="bo-field"
+                    value={form.name}
+                    onChange={(e) => setForm({ ...form, name: e.target.value })}
+                    required
+                    maxLength={255}
+                    placeholder="VD: Dầu đậu tương"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="cg-group" className="bo-label">
+                    Nhóm hàng hóá (*)
+                  </label>
+                  <select
+                    id="cg-group"
+                    className="bo-field"
+                    value={form.group}
+                    onChange={(e) => setForm({ ...form, group: e.target.value })}
+                    required
+                  >
+                    {COMMODITY_GROUPS.map((g) => (
+                      <option key={g.value} value={g.value}>
+                        {g.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="cg-exchange" className="bo-label">
+                    Sở giao dịch (*)
+                  </label>
+                  <select
+                    id="cg-exchange"
+                    className="bo-field"
+                    value={form.exchange}
+                    onChange={(e) => setForm({ ...form, exchange: e.target.value })}
+                    required
+                  >
+                    {COMMODITY_EXCHANGES.map((x) => (
+                      <option key={x} value={x}>
+                        {x}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label htmlFor="cg-country" className="bo-label">
+                    Mã quốc gia
+                  </label>
+                  <input
+                    id="cg-country"
+                    className="bo-field"
+                    value={form.countryCode}
+                    onChange={(e) => setForm({ ...form, countryCode: e.target.value })}
+                    maxLength={10}
+                    placeholder="VD: VN-HN"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="cg-tick" className="bo-label">
+                    Bước giá tối thiểu (*)
+                  </label>
+                  <input
+                    id="cg-tick"
+                    className="bo-field tabular-nums"
+                    value={form.minTickStep}
+                    onChange={(e) => setForm({ ...form, minTickStep: e.target.value })}
+                    required
+                    placeholder="0.0001"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="cg-size" className="bo-label">
+                    Độ lớn hợp đồng
+                  </label>
+                  <input
+                    id="cg-size"
+                    className="bo-field"
+                    value={form.contractSize}
+                    onChange={(e) => setForm({ ...form, contractSize: e.target.value })}
+                    maxLength={100}
+                    placeholder="VD: 5000 giạ/Lot"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="cg-unit" className="bo-label">
+                    Đơn vị hợp đồng
+                  </label>
+                  <input
+                    id="cg-unit"
+                    className="bo-field"
+                    value={form.contractUnit}
+                    onChange={(e) => setForm({ ...form, contractUnit: e.target.value })}
+                    maxLength={50}
+                    placeholder="VD: Ton"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="cg-lot" className="bo-label">
+                    Lô (*)
+                  </label>
+                  <input
+                    id="cg-lot"
+                    className="bo-field tabular-nums"
+                    value={form.lot}
+                    onChange={(e) => setForm({ ...form, lot: e.target.value })}
+                    required
+                    inputMode="numeric"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="cg-minqty" className="bo-label">
+                    KL tối thiểu (*)
+                  </label>
+                  <input
+                    id="cg-minqty"
+                    className="bo-field tabular-nums"
+                    value={form.minQty}
+                    onChange={(e) => setForm({ ...form, minQty: e.target.value })}
+                    required
+                    inputMode="numeric"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="cg-qdesc" className="bo-label">
+                    Diễn giải đơn vị yết giá
+                  </label>
+                  <input
+                    id="cg-qdesc"
+                    className="bo-field"
+                    value={form.priceQuoteDesc}
+                    onChange={(e) => setForm({ ...form, priceQuoteDesc: e.target.value })}
+                    placeholder="VD: Cent/giạ"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="cg-qunit" className="bo-label">
+                    Đơn vị yết giá (*)
+                  </label>
+                  <input
+                    id="cg-qunit"
+                    className="bo-field tabular-nums"
+                    value={form.priceQuoteUnit}
+                    onChange={(e) => setForm({ ...form, priceQuoteUnit: e.target.value })}
+                    required
+                    placeholder="1.0000"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="cg-months" className="bo-label">
+                    Các tháng đến hạn
+                  </label>
+                  <input
+                    id="cg-months"
+                    className="bo-field"
+                    value={form.expirationMonths}
+                    onChange={(e) => setForm({ ...form, expirationMonths: e.target.value })}
+                    placeholder="3,6,9,12"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="cg-margin" className="bo-label">
+                    Ký quỹ (nguyên tệ) (*)
+                  </label>
+                  <input
+                    id="cg-margin"
+                    className="bo-field tabular-nums"
+                    value={form.marginOrig}
+                    onChange={(e) => setForm({ ...form, marginOrig: e.target.value })}
+                    required
+                    placeholder="100.0000"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="cg-marginvnd" className="bo-label">
+                    Ký quỹ (VND)
+                  </label>
+                  <input
+                    id="cg-marginvnd"
+                    className="bo-field tabular-nums"
+                    value={form.marginVnd}
+                    onChange={() => undefined}
+                    readOnly
+                    disabled
+                    title="Hệ thống tính = ký quỹ nguyên tệ × tỷ giá quy đổi"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="cg-currency" className="bo-label">
+                    Tiền tệ (*)
+                  </label>
+                  <select
+                    id="cg-currency"
+                    className="bo-field"
+                    value={form.currencyCode}
+                    onChange={(e) => setForm({ ...form, currencyCode: e.target.value })}
+                    required
+                  >
+                    {COMMODITY_CURRENCIES.map((c) => (
+                      <option key={c.value} value={c.value}>
+                        {c.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label htmlFor="cg-fee" className="bo-label">
+                    Phí hàng hóa
+                  </label>
+                  <input
+                    id="cg-fee"
+                    className="bo-field tabular-nums"
+                    value={form.commodityFee}
+                    onChange={(e) => setForm({ ...form, commodityFee: e.target.value })}
+                    placeholder="0.0000"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="cg-status" className="bo-label">
+                    Trạng thái hàng hóa (*)
+                  </label>
+                  <select
+                    id="cg-status"
+                    className="bo-field"
+                    value={form.status}
+                    onChange={(e) => setForm({ ...form, status: e.target.value })}
+                    required
+                  >
+                    {COMMODITY_STATUSES.map((s) => (
+                      <option key={s.value} value={s.value}>
+                        {s.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="cg-limittype" className="bo-label">
+                    Loại biên độ (*)
+                  </label>
+                  <select
+                    id="cg-limittype"
+                    className="bo-field"
+                    value={form.priceLimitType}
+                    onChange={(e) => setForm({ ...form, priceLimitType: e.target.value })}
+                    required
+                  >
+                    {PRICE_LIMIT_TYPES.map((t) => (
+                      <option key={t.value} value={t.value}>
+                        {t.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="cg-limitvalue" className="bo-label">
+                    Giá trị biên độ (*)
+                  </label>
+                  <input
+                    id="cg-limitvalue"
+                    className="bo-field tabular-nums"
+                    value={form.priceLimitValue}
+                    onChange={(e) => setForm({ ...form, priceLimitValue: e.target.value })}
+                    required
+                    placeholder="500 (tuyệt đối) hoặc 0.05 (tương đối)"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="cg-hours" className="bo-label">
+                    Giờ giao dịch
+                  </label>
+                  <input
+                    id="cg-hours"
+                    className="bo-field"
+                    value={form.tradingHours}
+                    onChange={(e) => setForm({ ...form, tradingHours: e.target.value })}
+                    placeholder="08:30-15:00;16:00-17:00"
+                  />
+                </div>
+                <div className="span-all">
+                  <label htmlFor="cg-notes" className="bo-label">
+                    Ghi chú
+                  </label>
+                  <textarea
+                    id="cg-notes"
+                    className="bo-field"
+                    value={form.notes}
+                    onChange={(e) => setForm({ ...form, notes: e.target.value })}
+                    rows={3}
+                    maxLength={4000}
+                    style={{ resize: 'vertical' }}
+                  />
+                </div>
               </div>
-              <div>
-                <label style={labelStyle}>Tên Hàng Hóa *</label>
-                <input type="text" value={name} onChange={(e) => setName(e.target.value)} required placeholder="Dầu Đậu Tương" style={inputStyle} />
+
+              {formErr && (
+                <div
+                  role="alert"
+                  className={formErr.kind === 'warn' ? 'bo-banner is-warn' : 'bo-banner is-err'}
+                >
+                  {formErr.text}
+                </div>
+              )}
+
+              <div className="bo-row" style={{ justifyContent: 'flex-end' }}>
+                <button
+                  type="button"
+                  onClick={() => setForm(null)}
+                  disabled={submitting}
+                  className="bo-btn is-ghost"
+                >
+                  Đóng
+                </button>
+                <button type="submit" disabled={submitting} className="bo-btn is-primary is-lg">
+                  {submitting ? 'Đang lưu...' : 'Chấp nhận'}
+                </button>
               </div>
-            </div>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 10, marginBottom: 12 }}>
-              <div>
-                <label style={labelStyle}>Nhóm *</label>
-                <select value={group} onChange={(e) => setGroup(e.target.value)} style={inputStyle}>
-                  <option value="AGRICULTURE">Nông nghiệp</option>
-                  <option value="METALS">Kim loại</option>
-                  <option value="ENERGY">Năng lượng</option>
-                  <option value="INDUSTRIAL">Công nghiệp</option>
-                </select>
-              </div>
-              <div>
-                <label style={labelStyle}>Sàn *</label>
-                <input type="text" value={exchange} onChange={(e) => setExchange(e.target.value)} required placeholder="CBOT" style={inputStyle} />
-              </div>
-              <div>
-                <label style={labelStyle}>Quốc gia</label>
-                <input type="text" value={countryCode} onChange={(e) => setCountryCode(e.target.value)} placeholder="US" style={inputStyle} />
-              </div>
-            </div>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 12 }}>
-              <div>
-                <label style={labelStyle}>Bước giá tối thiểu *</label>
-                <input type="text" inputMode="decimal" value={minTick} onChange={(e) => setMinTick(e.target.value)} required placeholder="0.00001" className="tabular-nums" style={inputStyle} />
-              </div>
-              <div>
-                <label style={labelStyle}>Ký quỹ gốc (NTG) *</label>
-                <input type="text" inputMode="decimal" value={marginOrig} onChange={(e) => setMarginOrig(e.target.value)} required placeholder="3000.0000" className="tabular-nums" style={inputStyle} />
-              </div>
-            </div>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 12 }}>
-              <div>
-                <label style={labelStyle}>Ký quỹ quy đổi (VND)</label>
-                <input type="text" inputMode="decimal" value={marginVnd} onChange={(e) => setMarginVnd(e.target.value)} placeholder="để trống nếu chưa quy đổi" className="tabular-nums" style={inputStyle} />
-              </div>
-              <div>
-                <label style={labelStyle}>Biểu phí hàng hóa *</label>
-                <input type="text" inputMode="decimal" value={commodityFee} onChange={(e) => setCommodityFee(e.target.value)} required placeholder="2.5000" className="tabular-nums" style={inputStyle} />
-              </div>
-            </div>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 12 }}>
-              <div>
-                <label style={labelStyle}>Nhóm Hợp Đồng</label>
-                <input type="text" value={contractSize} onChange={(e) => setContractSize(e.target.value)} placeholder="60000 lbs/Lot" style={inputStyle} />
-              </div>
-              <div>
-                <label style={labelStyle}>Đơn Vị HĐ</label>
-                <input type="text" value={contractUnit} onChange={(e) => setContractUnit(e.target.value)} placeholder="Pound" style={inputStyle} />
-              </div>
-            </div>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 12 }}>
-              <div>
-                <label style={labelStyle}>Mô Tả Đơn Vị Báo Giá</label>
-                <input type="text" value={priceUnitDesc} onChange={(e) => setPriceUnitDesc(e.target.value)} placeholder="Cent/pound" style={inputStyle} />
-              </div>
-              <div>
-                <label style={labelStyle}>Đơn Vị Báo Giá *</label>
-                <input type="text" inputMode="decimal" value={priceUnit} onChange={(e) => setPriceUnit(e.target.value)} required placeholder="1.0000" className="tabular-nums" style={inputStyle} />
-              </div>
-            </div>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 12 }}>
-              <div>
-                <label style={labelStyle}>Tháng Đáo Hạn</label>
-                <input type="text" value={expiryMonths} onChange={(e) => setExpiryMonths(e.target.value)} placeholder="3,6,9,12" style={inputStyle} />
-              </div>
-              <div>
-                <label style={labelStyle}>Tiền tệ *</label>
-                <input type="text" value={currency} onChange={(e) => setCurrency(e.target.value)} required placeholder="USD" style={inputStyle} />
-              </div>
-            </div>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 12 }}>
-              <div>
-                <label style={labelStyle}>Kiểu Giới Hạn Giá</label>
-                <select value={bandType} onChange={(e) => setBandType(e.target.value)} style={inputStyle}>
-                  <option value="ABSOLUTE">Tuyệt đối</option>
-                  <option value="RELATIVE">Tương đối</option>
-                </select>
-              </div>
-              <div>
-                <label style={labelStyle}>Giá Trị Giới Hạn</label>
-                <input type="text" inputMode="decimal" value={bandValue} onChange={(e) => setBandValue(e.target.value)} placeholder="0.0000" className="tabular-nums" style={inputStyle} />
-              </div>
-            </div>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 12 }}>
-              <div>
-                <label style={labelStyle}>Giờ Giao Dịch</label>
-                <input type="text" value={tradingHours} onChange={(e) => setTradingHours(e.target.value)} placeholder="08:30-13:15;13:30-19:20" style={inputStyle} />
-              </div>
-              <div>
-                <label style={labelStyle}>Trạng Thái *</label>
-                <select value={commStatus} onChange={(e) => setCommStatus(e.target.value)} style={inputStyle}>
-                  <option value="ACTIVE">Hoạt động</option>
-                  <option value="INACTIVE">Ngừng</option>
-                </select>
-              </div>
-            </div>
-            <div style={{ marginBottom: 12 }}>
-              <label style={labelStyle}>Ghi Chú</label>
-              <input type="text" value={notes} onChange={(e) => setNotes(e.target.value)} style={inputStyle} />
-            </div>
-            <div style={{ fontSize: 12, color: '#848e9c', marginBottom: 12 }}>
-              Số tiền và tỷ lệ nhập dưới dạng <b>chuỗi</b> — không làm tròn qua float.
-              {lot > 0 && minQty > 0 ? '' : ' Lot và khối lượng tối thiểu phải ≥ 1.'}
-            </div>
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
-              <button type="button" onClick={() => setShowAddModal(false)} style={{ background: '#2b3139', color: '#eaecef', border: 'none', padding: '8px 16px', borderRadius: 4, cursor: 'pointer' }}>Hủy</button>
-              <button type="submit" disabled={saving} style={{ background: '#fcd535', color: '#0b0e11', border: 'none', padding: '8px 16px', borderRadius: 4, fontWeight: 600, cursor: saving ? 'wait' : 'pointer', opacity: saving ? 0.6 : 1 }}>
-                {saving ? 'Đang lưu…' : 'Lưu Hàng Hóa'}
-              </button>
-            </div>
-          </form>
+            </form>
+          </div>
         </div>
+      )}
+        </>
       )}
     </div>
   );

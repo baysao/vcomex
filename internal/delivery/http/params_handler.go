@@ -103,12 +103,19 @@ func (h *ParamsHandler) Register(mux *http.ServeMux) {
 	// `09_09`). Đường ghi dùng **PUT** theo khoá nghiệp vụ, giống 7 aggregate
 	// sạch phía trên: `PUT /commodities/{code}` vừa tạo mới (201) vừa sửa (200).
 	mux.HandleFunc("GET /api/v1/backoffice/params/commodities", h.ListCommodities)
+	// 09-38: literal `/commodities/export` đứng TRƯỚC wildcard `/commodities/{code}`
+	// (ServeMux 1.22+ tự ưu tiên literal; thứ tự ở đây chỉ để đọc rõ ý).
+	mux.HandleFunc("GET /api/v1/backoffice/params/commodities/export", h.ExportCommoditiesCSV)
 	mux.HandleFunc("GET /api/v1/backoffice/params/commodities/{code}", h.GetCommodity)
 	mux.HandleFunc("PUT /api/v1/backoffice/params/commodities/{code}", h.SaveCommodity)
+	mux.HandleFunc("DELETE /api/v1/backoffice/params/commodities/{code}", h.DeleteCommodity)
 
 	mux.HandleFunc("GET /api/v1/backoffice/params/contracts", h.ListContracts)
+	// 09-39: literal `/contracts/export` đứng TRƯỚC wildcard `/contracts/{code}`.
+	mux.HandleFunc("GET /api/v1/backoffice/params/contracts/export", h.ExportContractsCSV)
 	mux.HandleFunc("GET /api/v1/backoffice/params/contracts/{code}", h.GetContract)
 	mux.HandleFunc("PUT /api/v1/backoffice/params/contracts/{code}", h.SaveContract)
+	mux.HandleFunc("DELETE /api/v1/backoffice/params/contracts/{code}", h.DeleteContract)
 
 	mux.HandleFunc("GET /api/v1/backoffice/params/account-types", h.ListAccountTypes)
 	mux.HandleFunc("GET /api/v1/backoffice/params/account-types/{code}", h.GetAccountType)
@@ -139,6 +146,117 @@ func (h *ParamsHandler) GetCommodity(w http.ResponseWriter, r *http.Request) {
 	WriteSuccess(w, c)
 }
 
+// ── 09-38: Hàng hóa (commodities) ────────────────────────────────────────────
+//
+// Đặc tả nghiệp vụ 20 field — validate ở handler (nguồn sự thật server), KHÔNG
+// chỉ ở client. Quy tắc: field **có gửi** (khác rỗng) thì phải hợp lệ; khi
+// **TẠO** thì các field bắt buộc phải có. Nhờ vậy dòng cũ (dev seed `ZLE` có
+// `exchange=”`, `price_limit_type=”`, `lot=0`) vẫn sửa được mà không vi phạm.
+const (
+	// maxCommodityNameLen - cột `commodity_name` VARCHAR(255).
+	maxCommodityNameLen = 255
+	// maxCommodityNotesLen - "Ghi chú" tối đa 4000 ký tự (yêu cầu nghiệp vụ; cột là TEXT).
+	maxCommodityNotesLen = 4000
+	// maxCommodityCountryLen - cột `country_code` VARCHAR(10) (ISO 3166-2: "VN-HN", "GB-ENG").
+	maxCommodityCountryLen = 10
+	// maxCommodityMonthsLen - "Các tháng đến hạn" CSV ("3,6,9,12"); cột là TEXT.
+	maxCommodityMonthsLen = 50
+	// devSeedCommodityCode - dòng dev seed (market watch + WS giá đọc) ⇒ KHÔNG xoá.
+	devSeedCommodityCode = "ZLE"
+)
+
+// 4 nhóm hàng hóa · 10 sở giao dịch · 4 loại tiền gốc (đặc tả nghiệp vụ).
+var (
+	commodityGroups = map[string]bool{
+		// Giá trị theo quy ước DB (`09_09`: "AGRICULTURE, METALS, INDUSTRIAL_RAW, ENERGY").
+		"AGRICULTURE": true, "METALS": true, "INDUSTRIAL_RAW": true, "ENERGY": true,
+	}
+	commodityExchanges = map[string]bool{
+		"CBOT": true, "ICE EU": true, "ICE SGX": true, "NYMEX": true, "COMEX": true,
+		"SGX": true, "LME": true, "ICE US": true, "TOCOM": true, "BMDX": true,
+	}
+	// Tiền tệ: đặc tả ghi "CYN (Chinese Yuan)" nhưng DB/ISO dùng **CNY**
+	// (`currency_exchange_rates` có CNY, không có CYN) ⇒ nhận cả hai, `fxRateFor`
+	// fallback CYN → CNY để ký quỹ VND vẫn tính được.
+	commodityCurrencies = map[string]bool{"USD": true, "JPY": true, "MYR": true, "CYN": true, "CNY": true}
+	// Trạng thái hàng hóa + loại biên độ (2 giá trị mỗi loại).
+	commodityStatuses        = map[string]bool{"ACTIVE": true, "INACTIVE": true}
+	commodityPriceLimitTypes = map[string]bool{"ABSOLUTE": true, "RELATIVE": true}
+)
+
+// tradingHoursRE - khung giờ giao dịch: "HH:MM-HH:MM" ngăn cách bằng ";"
+// chấp nhận cả dấu gạch nối và en-dash (đặc tả ghi "HH:MM – HH:MM").
+var tradingHoursRE = regexp.MustCompile(`^\d{1,2}:\d{2}\s*[-–]\s*\d{1,2}:\d{2}(\s*;\s*\d{1,2}:\d{2}\s*[-–]\s*\d{1,2}:\d{2})*$`)
+
+// commodityExpirationMonthsRE - "Các tháng đến hạn": CSV, mỗi phần tử số 1..12.
+var commodityExpirationMonthsRE = regexp.MustCompile(`^\s*\d{1,2}(\s*,\s*\d{1,2})*\s*$`)
+
+// validateCommodityTradingHours kiểm tra từng khung giờ (dùng chung cho cả
+// create và update): "HH:MM-HH:MM;HH:MM-HH:MM".
+func validateCommodityTradingHours(v string) bool {
+	if v == "" {
+		return true
+	}
+	if !tradingHoursRE.MatchString(v) {
+		return false
+	}
+	for _, part := range strings.Split(v, ";") {
+		ends := strings.FieldsFunc(part, func(r rune) bool { return r == '-' || r == '–' })
+		if len(ends) != 2 {
+			return false
+		}
+		for _, e := range ends {
+			hh, mm, ok := strings.Cut(strings.TrimSpace(e), ":")
+			if !ok {
+				return false
+			}
+			h, err := strconv.Atoi(hh)
+			if err != nil || h < 0 || h > 24 {
+				return false
+			}
+			m, err := strconv.Atoi(mm)
+			if err != nil || m < 0 || m > 59 {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// validateCommodityExpirationMonths kiểm tra "3,6,9,12" (mỗi tháng 1..12).
+func validateCommodityExpirationMonths(v string) bool {
+	if v == "" {
+		return true
+	}
+	if !commodityExpirationMonthsRE.MatchString(v) {
+		return false
+	}
+	for _, part := range strings.Split(v, ",") {
+		n, err := strconv.Atoi(strings.TrimSpace(part))
+		if err != nil || n < 1 || n > 12 {
+			return false
+		}
+	}
+	return true
+}
+
+// validateCommodityPriceLimit kiểm tra cặp (loại biên độ, giá trị biên độ):
+// Tuyệt đối ⇒ số nguyên dương; Tương đối ⇒ > 0 với tối đa 1 chữ số thập phân.
+func validateCommodityPriceLimit(limitType string, value decimal.Decimal) bool {
+	switch limitType {
+	case "ABSOLUTE":
+		// số nguyên dương: không có phần thập phân và > 0
+		return value.IsPositive() && value.Equal(value.Truncate(0))
+	case "RELATIVE":
+		if !value.IsPositive() {
+			return false
+		}
+		// tối đa 1 chữ số thập phân: value*10 phải là số nguyên
+		return value.Mul(decimal.NewFromInt(10)).Equal(value.Mul(decimal.NewFromInt(10)).Truncate(0))
+	}
+	return false
+}
+
 type saveCommodityRequest struct {
 	CommodityName          string `json:"commodity_name"`
 	CommodityGroup         string `json:"commodity_group"`
@@ -153,7 +271,6 @@ type saveCommodityRequest struct {
 	PriceQuoteUnit         string `json:"price_quote_unit"`
 	ExpirationMonths       string `json:"expiration_months"`
 	MarginOriginalCurrency string `json:"margin_original_currency"`
-	MarginVND              string `json:"margin_vnd"`
 	CurrencyCode           string `json:"currency_code"`
 	CommodityFee           string `json:"commodity_fee"`
 	Status                 string `json:"status"`
@@ -161,7 +278,6 @@ type saveCommodityRequest struct {
 	PriceLimitValue        string `json:"price_limit_value"`
 	TradingHours           string `json:"trading_hours"`
 	Notes                  string `json:"notes"`
-	MakerID                string `json:"maker_id"`
 	VersionID              int64  `json:"version_id"`
 }
 
@@ -197,6 +313,34 @@ func (h *ParamsHandler) SaveCommodity(w http.ResponseWriter, r *http.Request) {
 	if !requireVersion(w, isNew, req.VersionID) {
 		return
 	}
+	// 09-38: field BẮT BUỘC khi TẠO — kiểm trên REQUEST (default trong
+	// `loadOrNew` có sẵn giá trị ⇒ kiểm trên entity sẽ không bắt được "thiếu").
+	if isNew {
+		switch {
+		case strings.TrimSpace(req.CommodityName) == "":
+			paramsBadRequest(w, "Tên hàng hóa là bắt buộc")
+			return
+		case strings.TrimSpace(req.CommodityGroup) == "":
+			paramsBadRequest(w, "Nhóm hàng hóa là bắt buộc")
+			return
+		case strings.TrimSpace(req.Exchange) == "":
+			paramsBadRequest(w, "Sở giao dịch là bắt buộc")
+			return
+		case strings.TrimSpace(req.CurrencyCode) == "":
+			paramsBadRequest(w, "Tiền tệ là bắt buộc")
+			return
+		case strings.TrimSpace(req.PriceLimitType) == "":
+			paramsBadRequest(w, "Loại biên độ là bắt buộc")
+			return
+		case req.Lot <= 0:
+			paramsBadRequest(w, "Lô phải là số nguyên dương")
+			return
+		case req.MinQty <= 0:
+			paramsBadRequest(w, "KL tối thiểu phải là số nguyên dương")
+			return
+		}
+	}
+	// ── 09-38: ghi đè CHỈ khi client gửi giá trị khác rỗng (giữ pattern cũ) ──
 	if req.CommodityName != "" {
 		comm.CommodityName = strings.TrimSpace(req.CommodityName)
 	}
@@ -242,33 +386,61 @@ func (h *ParamsHandler) SaveCommodity(w http.ResponseWriter, r *http.Request) {
 	if req.Notes != "" {
 		comm.Notes = strings.TrimSpace(req.Notes)
 	}
-	if req.MakerID != "" {
-		comm.MakerID = strings.TrimSpace(req.MakerID)
+	// 09-38: `maker_id` = NGƯỜI VỪA GHI (từ token/header), không lấy từ body
+	// (client kiểm soát được ⇒ mất vết người sửa). Không có maker-checker cho
+	// nhóm tham số (đồng bộ 09-33/09-34/09-36).
+	comm.CheckerID = ""
+	if actor := actorFrom(r).UserID; actor != "" {
+		comm.MakerID = actor
 	}
 
 	// Số: parse từ CHUỖI, bỏ qua nếu client không gửi (giữ giá trị cũ).
+	//
+	// `scale` = số chữ số thập phân của CỘT DB: NUMERIC(18,4) cho margin/fee/biên
+	// độ ⇒ gửi nhiều hơn 4 dp sẽ bị Postgres **làm tròn âm thầm** (mất dữ liệu,
+	// vi phạm Rule #1) ⇒ chặn ở biên; `min_tick_step` là NUMERIC(18,5) (spec:
+	// "sau dấu phẩy 5 số thập phân") ⇒ cho phép 5.
 	for _, f := range []struct {
 		label string
 		raw   string
+		scale int32
 		dst   *decimal.Decimal
 	}{
-		{"min_tick_step", req.MinTickStep, &comm.MinTickStep},
-		{"price_quote_unit", req.PriceQuoteUnit, &comm.PriceQuoteUnit},
-		{"margin_original_currency", req.MarginOriginalCurrency, &comm.MarginOriginalCurrency},
-		{"margin_vnd", req.MarginVND, &comm.MarginVND},
-		{"commodity_fee", req.CommodityFee, &comm.CommodityFee},
-		{"price_limit_value", req.PriceLimitValue, &comm.PriceLimitValue},
+		{"min_tick_step", req.MinTickStep, 5, &comm.MinTickStep},
+		{"price_quote_unit", req.PriceQuoteUnit, 4, &comm.PriceQuoteUnit},
+		{"margin_original_currency", req.MarginOriginalCurrency, 4, &comm.MarginOriginalCurrency},
+		{"commodity_fee", req.CommodityFee, 4, &comm.CommodityFee},
+		{"price_limit_value", req.PriceLimitValue, 4, &comm.PriceLimitValue},
 	} {
 		if f.raw == "" {
 			continue
 		}
-		d, perr := decimal.NewFromString(f.raw)
+		d, perr := decimal.NewFromString(strings.TrimSpace(f.raw))
 		if perr != nil {
 			paramsBadRequest(w, f.label+" phải là số thập phân dạng chuỗi, ví dụ \"1.5000\"")
 			return
 		}
+		if -d.Exponent() > f.scale {
+			paramsBadRequest(w, f.label+" tối đa "+itoa(int(f.scale))+" chữ số thập phân (cột DB là NUMERIC(18,"+itoa(int(f.scale))+")")
+			return
+		}
 		*f.dst = d
 	}
+
+	// ── 09-38: validate nghiệp vụ (sau khi merge ⇒ dùng giá trị HIỆN TẠI) ──
+	if err := validateCommodityFields(comm); err != "" {
+		paramsBadRequest(w, err)
+		return
+	}
+
+	// 09-38: `margin_vnd` do SERVER tính = ký quỹ gốc × tỷ giá quy đổi của
+	// `currency_code` (bỏ qua giá trị client gửi ⇒ không giả lập được ký quỹ VND).
+	fx, fxErr := h.fxRateFor(r.Context(), comm.CurrencyCode)
+	if fxErr != "" {
+		paramsBadRequest(w, fxErr)
+		return
+	}
+	comm.MarginVND = comm.MarginOriginalCurrency.Mul(fx)
 
 	comm.VersionID = req.VersionID
 	if err := h.repo.SaveCommodity(r.Context(), comm); err != nil {
@@ -280,6 +452,214 @@ func (h *ParamsHandler) SaveCommodity(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	WriteSuccess(w, comm)
+}
+
+// validateCommodityFields kiểm tra 20 field của hàng hóa (09-38).
+//
+// Quy tắc: field **được gửi** (khác rỗng) phải hợp lệ; khi TẠO dòng mới thì các
+// field bắt buộc phải có. Trả về chuỗi lỗi (rỗng = hợp lệ).
+func validateCommodityFields(c *entity.CommodityConfig) string {
+	if c.CommodityName != "" && len([]rune(c.CommodityName)) > maxCommodityNameLen {
+		return "Tên hàng hóa tối đa 255 ký tự"
+	}
+	if c.CommodityGroup != "" && !commodityGroups[c.CommodityGroup] {
+		return "Nhóm hàng hóa không hợp lệ (AGRICULTURE | METALS | INDUSTRIAL_RAW | ENERGY)"
+	}
+	if c.Exchange != "" && !commodityExchanges[c.Exchange] {
+		return "Sở giao dịch không hợp lệ (CBOT | ICE EU | ICE SGX | NYMEX | COMEX | SGX | LME | ICE US | TOCOM | BMDX)"
+	}
+	if c.CountryCode != "" && len([]rune(c.CountryCode)) > maxCommodityCountryLen {
+		return "Mã quốc gia tối đa 10 ký tự (ví dụ VN-HN, GB-ENG)"
+	}
+	if c.CurrencyCode != "" && !commodityCurrencies[c.CurrencyCode] {
+		return "Tiền tệ không hợp lệ (USD | JPY | MYR | CNY)"
+	}
+	if c.Status != "" && !commodityStatuses[c.Status] {
+		return "Trạng thái hàng hóa không hợp lệ (ACTIVE | INACTIVE)"
+	}
+	if c.MinTickStep.Sign() <= 0 {
+		return "Bước giá tối thiểu phải lớn hơn 0"
+	}
+	if c.PriceQuoteUnit.Sign() <= 0 {
+		return "Đơn vị yết giá phải lớn hơn 0"
+	}
+	if c.MarginOriginalCurrency.Sign() <= 0 {
+		return "Ký quỹ (nguyên tệ) phải lớn hơn 0"
+	}
+	if c.CommodityFee.Sign() < 0 {
+		return "Phí hàng hóa không được âm"
+	}
+	if c.PriceLimitType != "" {
+		if !commodityPriceLimitTypes[c.PriceLimitType] {
+			return "Loại biên độ không hợp lệ (ABSOLUTE | RELATIVE)"
+		}
+		if !validateCommodityPriceLimit(c.PriceLimitType, c.PriceLimitValue) {
+			if c.PriceLimitType == "ABSOLUTE" {
+				return "Giá trị biên độ tuyệt đối phải là số nguyên dương"
+			}
+			return "Giá trị biên độ tương đối phải lớn hơn 0 và tối đa 1 chữ số thập phân (ví dụ 0.05)"
+		}
+	}
+	if !validateCommodityExpirationMonths(c.ExpirationMonths) {
+		return "Các tháng đến hạn phải là danh sách số 1..12 ngăn cách bằng dấu \",\" (ví dụ 3,6,9,12)"
+	}
+	if len([]rune(c.ExpirationMonths)) > maxCommodityMonthsLen {
+		return "Các tháng đến hạn tối đa 50 ký tự"
+	}
+	if !validateCommodityTradingHours(c.TradingHours) {
+		return "Giờ giao dịch sai định dạng HH:MM-HH:MM;HH:MM-HH:MM"
+	}
+	if len([]rune(c.Notes)) > maxCommodityNotesLen {
+		return "Ghi chú tối đa 4000 ký tự"
+	}
+	return ""
+}
+
+// fxRateFor trả tỷ giá quy đổi (VND) của một loại tiền gốc (09-38).
+// Rỗng = không có tỷ giá ⇒ thông báo cho người dùng biết cần khai báo tỷ giá.
+func (h *ParamsHandler) fxRateFor(ctx context.Context, currencyCode string) (decimal.Decimal, string) {
+	if currencyCode == "" {
+		return decimal.Zero, "Tiền tệ là bắt buộc để tính ký quỹ VND"
+	}
+	rates, err := h.repo.ListFXRates(ctx)
+	if err != nil {
+		return decimal.Zero, "Không đọc được tỷ giá quy đổi: " + err.Error()
+	}
+	for _, r := range rates {
+		if r.CurrencyCode == currencyCode {
+			return r.ExchangeRate, ""
+		}
+	}
+	// Đặc tả ghi "CYN" nhưng bảng tỷ giá dùng "CNY" (ISO 4217) ⇒ fallback.
+	if currencyCode == "CYN" {
+		for _, r := range rates {
+			if r.CurrencyCode == "CNY" {
+				return r.ExchangeRate, ""
+			}
+		}
+	}
+	return decimal.Zero, "Chưa có tỷ giá quy đổi cho " + currencyCode + " — hãy khai báo ở Tỷ giá nguyên tệ trước"
+}
+
+// DeleteCommodity xoá vật lý dòng hàng hóa (09-38) — version-guard.
+//
+// Mã dev seed (`ZLE`) bị CHẶN: market watch + WebSocket giá đọc dòng đó (dữ liệu
+// chung với dev-server) — xoá ⇒ các màn khác mất dữ liệu.
+func (h *ParamsHandler) DeleteCommodity(w http.ResponseWriter, r *http.Request) {
+	code := strings.TrimSpace(r.PathValue("code"))
+	if err := appsec.ValidateID(code); err != nil {
+		paramsBadRequest(w, "Mã hàng hóa không hợp lệ: "+err.Error())
+		return
+	}
+	if code == devSeedCommodityCode {
+		WriteError(w, http.StatusConflict, ErrCodeParamsConflict,
+			"Mã hàng hóa "+devSeedCommodityCode+" là dữ liệu dev seed (market watch và WebSocket giá dùng chung) — không xoá được")
+		return
+	}
+	// 09-39: hàng hóa còn hợp đồng tham chiếu (FK `contracts_commodity_code`)
+	// ⇒ chặn xoá 409 (thay vì 500 từ DB).
+	contracts, err := h.repo.ListContracts(r.Context(), code)
+	if err != nil {
+		writeParamsDomainError(w, err)
+		return
+	}
+	if len(contracts) > 0 {
+		WriteError(w, http.StatusConflict, ErrCodeParamsConflict,
+			"Mã hàng hóa "+code+" còn "+itoa(len(contracts))+" hợp đồng tham chiếu — không xoá được")
+		return
+	}
+	var req deleteMemberRequest
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	if !requireVersion(w, false, req.VersionID) {
+		return
+	}
+	comm, err := h.repo.GetCommodity(r.Context(), code)
+	if err != nil {
+		writeParamsDomainError(w, err)
+		return
+	}
+	if err := h.repo.DeleteCommodity(r.Context(), code, req.VersionID); err != nil {
+		writeParamsDomainError(w, err)
+		return
+	}
+	WriteSuccess(w, comm)
+}
+
+// ExportCommoditiesCSV kết xuất toàn bộ hàng hóa ra CSV (09-38).
+//
+// BOM UTF-8 đầu file để Excel nhận đúng tiếng Việt; KHÔNG bọc envelope §1.3:
+// đây là file tải về, client đọc thẳng blob.
+func (h *ParamsHandler) ExportCommoditiesCSV(w http.ResponseWriter, r *http.Request) {
+	list, err := h.repo.ListCommodities(r.Context())
+	if err != nil {
+		writeParamsDomainError(w, err)
+		return
+	}
+	var buf bytes.Buffer
+	buf.Write([]byte{0xEF, 0xBB, 0xBF}) // BOM UTF-8 cho Excel
+	cw := csv.NewWriter(&buf)
+	if err := cw.Write([]string{
+		"Mã hàng hóa", "Tên hàng hóa", "Nhóm hàng hóa", "Sở giao dịch", "Mã quốc gia",
+		"Bước giá tối thiểu", "Độ lớn hợp đồng", "Đơn vị hợp đồng", "Lô", "KL tối thiểu",
+		"Diễn giải đơn vị yết giá", "Đơn vị yết giá", "Các tháng đến hạn",
+		"Ký quỹ (nguyên tệ)", "Ký quỹ (VND)", "Tiền tệ", "Phí hàng hóa", "Trạng thái",
+		"Loại biên độ", "Giá trị biên độ", "Giờ giao dịch", "Ghi chú",
+	}); err != nil {
+		writeParamsDomainError(w, err)
+		return
+	}
+	for _, c := range list {
+		if err := cw.Write([]string{
+			c.CommodityCode,
+			c.CommodityName,
+			c.CommodityGroup,
+			c.Exchange,
+			c.CountryCode,
+			c.MinTickStep.StringFixed(4),
+			c.ContractSize,
+			c.ContractUnit,
+			strconv.Itoa(c.Lot),
+			strconv.Itoa(c.MinQty),
+			c.PriceQuoteDesc,
+			c.PriceQuoteUnit.StringFixed(4),
+			c.ExpirationMonths,
+			c.MarginOriginalCurrency.StringFixed(4),
+			c.MarginVND.StringFixed(4),
+			c.CurrencyCode,
+			c.CommodityFee.StringFixed(4),
+			commodityStatusLabel(c.Status),
+			c.PriceLimitType,
+			c.PriceLimitValue.StringFixed(4),
+			c.TradingHours,
+			c.Notes,
+		}); err != nil {
+			writeParamsDomainError(w, err)
+			return
+		}
+	}
+	cw.Flush()
+	if err := cw.Error(); err != nil {
+		writeParamsDomainError(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="hang-hoa.csv"`)
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(buf.Bytes())
+}
+
+// commodityStatusLabel dịch mã trạng thái hàng hóa sang nhãn tiếng Việt.
+func commodityStatusLabel(status string) string {
+	switch status {
+	case "ACTIVE":
+		return "Hoạt động"
+	case "INACTIVE":
+		return "Không hoạt động"
+	default:
+		return status
+	}
 }
 
 func (h *ParamsHandler) ListContracts(w http.ResponseWriter, r *http.Request) {
@@ -300,6 +680,32 @@ func (h *ParamsHandler) GetContract(w http.ResponseWriter, r *http.Request) {
 	WriteSuccess(w, c)
 }
 
+// ── 09-39: Hợp đồng (contracts) ───────────────────────────────────────────────
+//
+// Mã HĐ = **3 ký tự đầu mã hàng hóa** + **1 ký tự tháng** + **2 số cuối năm**
+// (D1/D2) ⇒ 6 ký tự. Tháng/Năm đến hạn **diễn giải từ mã** ⇒ server kiểm
+// khớp (D3) — server là nguồn sự thật, client có thể gõ sai.
+const (
+	// maxContractNameLen - cột `contract_name` VARCHAR(255).
+	maxContractNameLen = 255
+	// contractCodeLen - mã HĐ = 3 (mã HH) + 1 (ký tự tháng) + 2 (năm).
+	contractCodeLen = 6
+	// devSeedContractCode - dòng dev seed (market watch + WS giá đọc) ⇒ KHÔNG xoá.
+	devSeedContractCode = "ZLEK25"
+)
+
+// contractStatuses - 3 trạng thái CK (đặc tả).
+var contractStatuses = map[string]bool{
+	"PENDING_TRADING": true, "TRADING": true, "EXPIRED": true,
+}
+
+// contractMonthCodes - ký tự tháng đáo hạn (D2): F=1, G=2, H=3, J=4, K=5, M=6,
+// N=7, Q=8, U=9, V=10, X=11, Z=12 (bảng mã futures chuẩn).
+var contractMonthCodes = map[byte]int{
+	'F': 1, 'G': 2, 'H': 3, 'J': 4, 'K': 5, 'M': 6,
+	'N': 7, 'Q': 8, 'U': 9, 'V': 10, 'X': 11, 'Z': 12,
+}
+
 type saveContractRequest struct {
 	CommodityCode   string `json:"commodity_code"`
 	ContractName    string `json:"contract_name"`
@@ -312,7 +718,6 @@ type saveContractRequest struct {
 	ReferencePrice  string `json:"reference_price"`
 	SettlementPrice string `json:"settlement_price"`
 	Status          string `json:"status"`
-	MakerID         string `json:"maker_id"`
 	VersionID       int64  `json:"version_id"`
 }
 
@@ -336,6 +741,10 @@ func (h *ParamsHandler) SaveContract(w http.ResponseWriter, r *http.Request) {
 	if !requireVersion(w, isNew, req.VersionID) {
 		return
 	}
+	// 09-39: snapshot dòng ĐANG LƯU để biết field nào client thực sự đổi ⇒
+	// chỉ validate phần đổi (dòng cũ `ZLEK25` có `status='ACTIVE'` ngoài enum
+	// và `expiry_year=2026` lệch mã "25" ⇒ vẫn phải sửa được field khác).
+	before := *contract
 	if req.CommodityCode != "" {
 		contract.CommodityCode = strings.TrimSpace(req.CommodityCode)
 	}
@@ -350,9 +759,6 @@ func (h *ParamsHandler) SaveContract(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Status != "" {
 		contract.Status = strings.TrimSpace(req.Status)
-	}
-	if req.MakerID != "" {
-		contract.MakerID = strings.TrimSpace(req.MakerID)
 	}
 
 	// Ngày: chuỗi ISO `YYYY-MM-DD`. Để trống ⇒ giữ nguyên (NULL hợp lệ cho
@@ -378,6 +784,8 @@ func (h *ParamsHandler) SaveContract(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Giá: parse từ CHUỖI (Rule #1), chặn vượt scale cột NUMERIC(18,4) —
+	// Postgres **làm tròn âm thầm** nếu gửi nhiều hơn 4 chữ số thập phân.
 	for _, f := range []struct {
 		label string
 		raw   string
@@ -391,12 +799,29 @@ func (h *ParamsHandler) SaveContract(w http.ResponseWriter, r *http.Request) {
 		if f.raw == "" {
 			continue
 		}
-		d, perr := decimal.NewFromString(f.raw)
+		d, perr := decimal.NewFromString(strings.TrimSpace(f.raw))
 		if perr != nil {
 			paramsBadRequest(w, f.label+" phải là số thập phân dạng chuỗi, ví dụ \"2500.0000\"")
 			return
 		}
+		if -d.Exponent() > 4 {
+			paramsBadRequest(w, f.label+" tối đa 4 chữ số thập phân (cột DB là NUMERIC(18,4))")
+			return
+		}
 		*f.dst = d
+	}
+
+	// ── 09-39: validate nghiệp vụ hợp đồng (mã HĐ, ngày, giá, bước giá, trạng thái) ──
+	if err := h.validateContract(r.Context(), contract, before, isNew); err != "" {
+		paramsBadRequest(w, err)
+		return
+	}
+
+	// 09-39: `maker_id` = NGƯỜI VỪA GHI (từ token), không lấy từ body
+	// (client kiểm soát được ⇒ mất vết người sửa).
+	contract.CheckerID = ""
+	if actor := actorFrom(r).UserID; actor != "" {
+		contract.MakerID = actor
 	}
 
 	contract.VersionID = req.VersionID
@@ -409,6 +834,273 @@ func (h *ParamsHandler) SaveContract(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	WriteSuccess(w, contract)
+}
+
+// validateContract kiểm tra nghiệp vụ hợp đồng (09-39).
+//
+// Quy tắc: **chỉ kiểm field ĐÃ ĐỔI** so với dòng đang lưu (mã HĐ — vì là
+// khoá — luôn được kiểm). Nhờ vậy dòng cũ (`ZLEK25`: `status='ACTIVE'` ngoài
+// enum 3 giá trị, `expiry_year=2026` lệch 2 số cuối của mã "25") vẫn sửa được
+// field khác mà không vi phạm. Khi TẠO ⇒ mọi field đều "đã đổi" ⇒ kiểm hết.
+//
+// Trả về chuỗi lỗi (rỗng = hợp lệ).
+func (h *ParamsHandler) validateContract(ctx context.Context, c *entity.ContractConfig, before entity.ContractConfig, isNew bool) string {
+	changed := map[string]bool{
+		"commodity_code":   c.CommodityCode != before.CommodityCode,
+		"contract_name":    c.ContractName != before.ContractName,
+		"expiry_month":     c.ExpiryMonth != before.ExpiryMonth,
+		"expiry_year":      c.ExpiryYear != before.ExpiryYear,
+		"status":           c.Status != before.Status,
+		"last_trading_day": !sameContractDate(c.LastTradingDay, before.LastTradingDay),
+		"first_notice_day": !sameContractDate(c.FirstNoticeDay, before.FirstNoticeDay),
+		"floor_price":      !c.FloorPrice.Equal(before.FloorPrice),
+		"ceiling_price":    !c.CeilingPrice.Equal(before.CeilingPrice),
+		"reference_price":  !c.ReferencePrice.Equal(before.ReferencePrice),
+		"settlement_price": !c.SettlementPrice.Equal(before.SettlementPrice),
+	}
+	if isNew {
+		for k := range changed {
+			changed[k] = true
+		}
+	}
+	anyChanged := func(keys ...string) bool {
+		for _, k := range keys {
+			if changed[k] {
+				return true
+			}
+		}
+		return false
+	}
+
+	// ── Mã HĐ (luôn kiểm): 3 ký tự mã HH + ký tự tháng + 2 số năm ──
+	if len(c.ContractCode) != contractCodeLen {
+		return "Mã hợp đồng phải có 6 ký tự: 3 ký tự mã hàng hóa + 1 ký tự tháng (F G H J K M N Q U V X Z) + 2 số cuối năm"
+	}
+	month, ok := contractMonthCodes[c.ContractCode[3]]
+	if !ok {
+		return "Ký tự tháng trong mã hợp đồng phải là F G H J K M N Q U V X Z (tháng 1..12)"
+	}
+	if len(c.CommodityCode) < 3 {
+		return "Mã hàng hóa phải có tối thiểu 3 ký tự để ghép mã hợp đồng"
+	}
+	if !strings.HasPrefix(c.ContractCode, c.CommodityCode[:3]) {
+		return "Mã hợp đồng phải bắt đầu bằng 3 ký tự đầu của mã hàng hóa (" + c.CommodityCode[:3] + ")"
+	}
+	year, _ := strconv.Atoi(c.ContractCode[4:6])
+	year += 2000
+
+	// ── Tháng/Năm đến hạn phải khớp ký tự trong mã (D3) ──
+	if anyChanged("expiry_month", "expiry_year") {
+		if c.ExpiryMonth != month {
+			return "Tháng đến hạn phải khớp ký tự tháng trong mã hợp đồng (" + strconv.Itoa(month) + ")"
+		}
+		if c.ExpiryYear != year {
+			return "Năm đến hạn phải khớp 2 số cuối trong mã hợp đồng (" + strconv.Itoa(year) + ")"
+		}
+	}
+	if anyChanged("expiry_month") && (c.ExpiryMonth < 1 || c.ExpiryMonth > 12) {
+		return "Tháng đến hạn phải từ 1 đến 12"
+	}
+	if anyChanged("expiry_year") && c.ExpiryYear < 2000 {
+		return "Năm đến hạn phải từ 2000 trở lên"
+	}
+
+	// ── Tên hợp đồng ──
+	if anyChanged("contract_name") && c.ContractName == "" {
+		return "Tên hợp đồng là bắt buộc"
+	}
+	if len([]rune(c.ContractName)) > maxContractNameLen {
+		return "Tên hợp đồng tối đa 255 ký tự"
+	}
+
+	// ── Mã hàng hóa: khoá tự nhiên (mã HĐ = tiền tố HH) ──
+	if !isNew && c.CommodityCode != before.CommodityCode {
+		return "Không được đổi mã hàng hóa của hợp đồng đã tạo"
+	}
+
+	// ── Hàng hóa phải tồn tại (đồng thời lấy bước giá để kiểm giá) ──
+	comm, err := h.repo.GetCommodity(ctx, c.CommodityCode)
+	if err != nil {
+		return "Mã hàng hóa không tồn tại: " + c.CommodityCode
+	}
+
+	// ── Ngày: GDCC bắt buộc khi tạo; GDCC > ngày thông báo đầu tiên (D6) ──
+	if isNew && c.LastTradingDay == nil {
+		return "Ngày giao dịch cuối cùng là bắt buộc"
+	}
+	if c.LastTradingDay != nil && c.FirstNoticeDay != nil &&
+		!c.LastTradingDay.After(*c.FirstNoticeDay) {
+		return "Ngày giao dịch cuối cùng phải sau ngày thông báo đầu tiên"
+	}
+
+	// ── Giá: > 0, sàn ≤ trần, tham chiếu trong [sàn, trần] ──
+	if anyChanged("floor_price", "ceiling_price", "reference_price", "settlement_price") {
+		for _, f := range []struct {
+			label string
+			val   decimal.Decimal
+		}{
+			{"Giá sàn", c.FloorPrice},
+			{"Giá trần", c.CeilingPrice},
+			{"Giá thanh toán", c.SettlementPrice},
+		} {
+			if f.val.Sign() <= 0 {
+				return f.label + " phải lớn hơn 0"
+			}
+		}
+		if c.FloorPrice.GreaterThan(c.CeilingPrice) {
+			return "Giá sàn không được lớn hơn giá trần"
+		}
+		if c.ReferencePrice.Sign() > 0 &&
+			(c.ReferencePrice.LessThan(c.FloorPrice) || c.ReferencePrice.GreaterThan(c.CeilingPrice)) {
+			return "Giá tham chiếu phải nằm trong khoảng [giá sàn, giá trần]"
+		}
+		// Bước giá (D5): giá phải là BỘI SỐ của `min_tick_step` của hàng hóa.
+		step := comm.MinTickStep
+		if step.Sign() <= 0 {
+			step = decimal.NewFromInt(1)
+		}
+		for _, f := range []struct {
+			label string
+			val   decimal.Decimal
+		}{
+			{"Giá sàn", c.FloorPrice},
+			{"Giá trần", c.CeilingPrice},
+			{"Giá tham chiếu", c.ReferencePrice},
+		} {
+			if f.val.Sign() <= 0 {
+				continue
+			}
+			if !f.val.Mod(step).IsZero() {
+				return f.label + " phải là bội số của bước giá hàng hóa (" + step.String() + ")"
+			}
+		}
+	}
+
+	// ── Trạng thái CK (3 giá trị) + nếu GDCC = hôm nay thì chỉ EXPIRED (D7) ──
+	if anyChanged("status") && !contractStatuses[c.Status] {
+		return "Trạng thái hợp đồng không hợp lệ (PENDING_TRADING | TRADING | EXPIRED)"
+	}
+	if anyChanged("status", "last_trading_day") && c.LastTradingDay != nil &&
+		c.LastTradingDay.Format("2006-01-02") == time.Now().Format("2006-01-02") &&
+		c.Status != "EXPIRED" {
+		return "Ngày giao dịch cuối cùng là hôm nay nên trạng thái phải là EXPIRED"
+	}
+	return ""
+}
+
+// sameContractDate so 2 ngày (nil-safe) — dùng để biết field ngày có đổi không.
+func sameContractDate(a, b *time.Time) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return a.Format("2006-01-02") == b.Format("2006-01-02")
+}
+
+// DeleteContract xoá vật lý dòng hợp đồng (09-39) — version-guard.
+//
+// Mã dev seed (`ZLEK25`) bị CHẶN: market watch + WebSocket giá đọc dòng đó
+// (dữ liệu chung với dev-server) — xoá ⇒ các màn khác mất dữ liệu.
+func (h *ParamsHandler) DeleteContract(w http.ResponseWriter, r *http.Request) {
+	code := strings.TrimSpace(r.PathValue("code"))
+	if err := appsec.ValidateID(code); err != nil {
+		paramsBadRequest(w, "Mã hợp đồng không hợp lệ: "+err.Error())
+		return
+	}
+	if code == devSeedContractCode {
+		WriteError(w, http.StatusConflict, ErrCodeParamsConflict,
+			"Mã hợp đồng "+devSeedContractCode+" là dữ liệu dev seed (market watch và WebSocket giá dùng chung) — không xoá được")
+		return
+	}
+	var req deleteMemberRequest
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	if !requireVersion(w, false, req.VersionID) {
+		return
+	}
+	contract, err := h.repo.GetContract(r.Context(), code)
+	if err != nil {
+		writeParamsDomainError(w, err)
+		return
+	}
+	if err := h.repo.DeleteContract(r.Context(), code, req.VersionID); err != nil {
+		writeParamsDomainError(w, err)
+		return
+	}
+	WriteSuccess(w, contract)
+}
+
+// ExportContractsCSV kết xuất toàn bộ hợp đồng ra CSV (09-39).
+//
+// BOM UTF-8 đầu file để Excel nhận đúng tiếng Việt; KHÔNG bọc envelope §1.3:
+// đây là file tải về, client đọc thẳng blob.
+func (h *ParamsHandler) ExportContractsCSV(w http.ResponseWriter, r *http.Request) {
+	list, err := h.repo.ListContracts(r.Context(), "")
+	if err != nil {
+		writeParamsDomainError(w, err)
+		return
+	}
+	var buf bytes.Buffer
+	buf.Write([]byte{0xEF, 0xBB, 0xBF}) // BOM UTF-8 cho Excel
+	cw := csv.NewWriter(&buf)
+	if err := cw.Write([]string{
+		"Mã hợp đồng", "Mã hàng hóa", "Tên hợp đồng", "Ngày thông báo đầu tiên",
+		"Ngày giao dịch cuối cùng", "Tháng đến hạn", "Năm đến hạn", "Giá sàn",
+		"Giá trần", "Giá tham chiếu", "Giá thanh toán", "Trạng thái",
+	}); err != nil {
+		writeParamsDomainError(w, err)
+		return
+	}
+	for _, c := range list {
+		if err := cw.Write([]string{
+			c.ContractCode,
+			c.CommodityCode,
+			c.ContractName,
+			formatContractDate(c.FirstNoticeDay),
+			formatContractDate(c.LastTradingDay),
+			strconv.Itoa(c.ExpiryMonth),
+			strconv.Itoa(c.ExpiryYear),
+			c.FloorPrice.StringFixed(4),
+			c.CeilingPrice.StringFixed(4),
+			c.ReferencePrice.StringFixed(4),
+			c.SettlementPrice.StringFixed(4),
+			contractStatusLabel(c.Status),
+		}); err != nil {
+			writeParamsDomainError(w, err)
+			return
+		}
+	}
+	cw.Flush()
+	if err := cw.Error(); err != nil {
+		writeParamsDomainError(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="hop-dong.csv"`)
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(buf.Bytes())
+}
+
+// formatContractDate trả ngày dạng YYYY-MM-DD (rỗng = không có).
+func formatContractDate(t *time.Time) string {
+	if t == nil {
+		return ""
+	}
+	return t.Format("2006-01-02")
+}
+
+// contractStatusLabel dịch mã trạng thái CK sang nhãn hiển thị tiếng Việt.
+func contractStatusLabel(status string) string {
+	switch status {
+	case "PENDING_TRADING":
+		return "Chờ giao dịch"
+	case "TRADING":
+		return "Giao dịch"
+	case "EXPIRED":
+		return "Đáo hạn"
+	default:
+		return status
+	}
 }
 
 func (h *ParamsHandler) ListAccountTypes(w http.ResponseWriter, r *http.Request) {
@@ -1565,6 +2257,9 @@ func writeParamsDomainError(w http.ResponseWriter, err error) {
 		WriteError(w, http.StatusNotFound, ErrCodeParamsNotFound, msg)
 	case errors.Is(err, persistence.ErrOptimisticLocking):
 		// 409: client đang giữ version cũ → cần đọc lại rồi mới sửa được.
+		WriteError(w, http.StatusConflict, ErrCodeParamsConflict, msg)
+	case errors.Is(err, persistence.ErrReferenced):
+		// 409: dòng đang được tham chiếu (FK 23503) — xoá sẽ gây 500.
 		WriteError(w, http.StatusConflict, ErrCodeParamsConflict, msg)
 	case errors.Is(err, persistence.ErrDuplicateKey):
 		// 409: khoá tự nhiên (mã) đã tồn tại — trùng UNIQUE ở DB (23505).

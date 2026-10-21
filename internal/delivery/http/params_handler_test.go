@@ -2,11 +2,14 @@ package http
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/shopspring/decimal"
 
 	"fcom-trading-platform/internal/domain/entity"
 	"fcom-trading-platform/internal/infrastructure/persistence"
@@ -659,6 +662,434 @@ func TestTradingMember_ExportRouteIsNotTreatedAsID(t *testing.T) {
 		"admin-1", entity.UserRoleAdmin)
 	if code != http.StatusOK {
 		t.Fatalf("GET /members/export: status = %d, want 200 (body %v)", code, resp)
+	}
+}
+
+// ── 09-38: Hàng hóa (commodities) ─────────────────────────────────────────────
+
+// newParamsTestMuxWithRepo trả kèm repo RAM để test seed được dữ liệu phụ
+// (ví dụ tỷ giá quy đổi — server cần nó để tính `margin_vnd`).
+func newParamsTestMuxWithRepo() (*http.ServeMux, *persistence.InMemoryProductConfigRepository) {
+	repo := persistence.NewInMemoryProductConfigRepository()
+	mux := http.NewServeMux()
+	NewParamsHandler(repo).Register(mux)
+	return mux, repo
+}
+
+// commodityValidBody là body hợp lệ (20 field theo đặc tả).
+func commodityValidBody() map[string]any {
+	return map[string]any{
+		"commodity_name":           "Dầu đậu tương",
+		"commodity_group":          "AGRICULTURE",
+		"exchange":                 "CBOT",
+		"country_code":             "VN",
+		"min_tick_step":            "0.0001",
+		"contract_size":            "5000 giạ/Lot",
+		"contract_unit":            "Ton",
+		"lot":                      1,
+		"min_qty":                  1,
+		"price_quote_desc":         "Cent/giạ",
+		"price_quote_unit":         "1.0000",
+		"expiration_months":        "3,6,9,12",
+		"margin_original_currency": "100.0000",
+		"margin_vnd":               "1.0000",
+		"currency_code":            "USD",
+		"commodity_fee":            "0.5000",
+		"status":                   "ACTIVE",
+		"price_limit_type":         "ABSOLUTE",
+		"price_limit_value":        "500",
+		"trading_hours":            "08:30-15:00;16:00-17:00",
+		"notes":                    "ghi chú",
+	}
+}
+
+// seedUSDfxRate seed tỷ giá USD (cần cho `margin_vnd` do server tính).
+func seedUSDfxRate(t *testing.T, repo *persistence.InMemoryProductConfigRepository) {
+	t.Helper()
+	rate := &entity.CurrencyExchangeRate{
+		CurrencyCode: "USD",
+		ExchangeRate: decimal.RequireFromString("25450.0000"),
+		BuyRate:      decimal.RequireFromString("25350.0000"),
+		SellRate:     decimal.RequireFromString("25450.0000"),
+		Status:       "ACTIVE",
+	}
+	if err := repo.SaveFXRate(context.Background(), rate); err != nil {
+		t.Fatalf("seed tỷ giá USD: %v", err)
+	}
+}
+
+// AC-2: mọi field sai ⇒ 400 với đúng mã `ERR_PARAMS_001`; body hợp lệ ⇒ 201.
+func TestCommodity_CreateValidatesAllFields(t *testing.T) {
+	cases := []struct {
+		name string
+		mut  func(map[string]any)
+	}{
+		{"thiếu tên", func(b map[string]any) { delete(b, "commodity_name") }},
+		{"thiếu nhóm", func(b map[string]any) { delete(b, "commodity_group") }},
+		{"thiếu sở giao dịch", func(b map[string]any) { delete(b, "exchange") }},
+		{"nhóm sai", func(b map[string]any) { b["commodity_group"] = "XYZ" }},
+		{"sở giao dịch sai", func(b map[string]any) { b["exchange"] = "HOSE" }},
+		{"tiền tệ sai", func(b map[string]any) { b["currency_code"] = "EUR" }},
+		{"trạng thái sai", func(b map[string]any) { b["status"] = "XYZ" }},
+		{"bước giá không phải số", func(b map[string]any) { b["min_tick_step"] = "abc" }},
+		{"bước giá âm", func(b map[string]any) { b["min_tick_step"] = "-1" }},
+		{"đơn vị yết giá không phải số", func(b map[string]any) { b["price_quote_unit"] = "x" }},
+		{"ký quỹ không phải số", func(b map[string]any) { b["margin_original_currency"] = "abc" }},
+		{"lô bằng 0", func(b map[string]any) { b["lot"] = 0 }},
+		{"KL tối thiểu âm", func(b map[string]any) { b["min_qty"] = -1 }},
+		{"biên độ tuyệt đối là số thập phân", func(b map[string]any) { b["price_limit_value"] = "500.5" }},
+		{"biên độ tương đối quá 1 chữ số thập phân", func(b map[string]any) {
+			b["price_limit_type"] = "RELATIVE"
+			b["price_limit_value"] = "0.05"
+		}},
+		{"biên độ tương đối bằng 0", func(b map[string]any) {
+			b["price_limit_type"] = "RELATIVE"
+			b["price_limit_value"] = "0"
+		}},
+		{"tháng đến hạn sai", func(b map[string]any) { b["expiration_months"] = "3,13" }},
+		{"giờ giao dịch sai", func(b map[string]any) { b["trading_hours"] = "8:30" }},
+		{"ghi chú quá 4000", func(b map[string]any) { b["notes"] = strings.Repeat("x", 4001) }},
+		{"mã quốc gia quá 10", func(b map[string]any) { b["country_code"] = "VN-HANOI-XX" }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			mux, repo := newParamsTestMuxWithRepo()
+			seedUSDfxRate(t, repo)
+			body := commodityValidBody()
+			tc.mut(body)
+			code, _, resp := paramsCall(t, mux, "PUT", "/api/v1/backoffice/params/commodities/ZTSTC38", body,
+				"maker-1", entity.UserRoleMaker)
+			if code != http.StatusBadRequest {
+				t.Fatalf("status = %d, want 400 (body %v)", code, resp)
+			}
+			if got, _ := resp["code"].(string); got != ErrCodeParamsValidation {
+				t.Fatalf("error code = %q, want %q", got, ErrCodeParamsValidation)
+			}
+		})
+	}
+
+	// Body hợp lệ ⇒ 201.
+	mux, repo := newParamsTestMuxWithRepo()
+	seedUSDfxRate(t, repo)
+	code, _, resp := paramsCall(t, mux, "PUT", "/api/v1/backoffice/params/commodities/ZTSTOK38", commodityValidBody(),
+		"maker-1", entity.UserRoleMaker)
+	if code != http.StatusCreated {
+		t.Fatalf("tạo hợp lệ: status = %d, want 201 (body %v)", code, resp)
+	}
+}
+
+// AC-3: `margin_vnd` do SERVER tính (giá trị client gửi bị bỏ qua) + maker = actor.
+func TestCommodity_MarginVNDComputedServerSide(t *testing.T) {
+	mux, repo := newParamsTestMuxWithRepo()
+	seedUSDfxRate(t, repo)
+	body := commodityValidBody()
+	body["margin_vnd"] = "1.0000" // client gửi sai ⇒ phải bị bỏ qua
+	code, _, resp := paramsCall(t, mux, "PUT", "/api/v1/backoffice/params/commodities/ZTSTM3838", body,
+		"maker-1", entity.UserRoleMaker)
+	if code != http.StatusCreated {
+		t.Fatalf("status = %d, want 201 (body %v)", code, resp)
+	}
+	data, _ := resp["data"].(map[string]any)
+	// 100.0000 × 25450.0000 = 2545000.0000
+	if got, _ := data["margin_vnd"].(string); got != "2545000" {
+		t.Fatalf("margin_vnd = %q, want 2545000 (server tính 100 × 25450, không lấy giá trị client)", got)
+	}
+	if got, _ := data["maker_id"].(string); got != "maker-1" {
+		t.Fatalf("maker_id = %q, want maker-1 (actor)", got)
+	}
+}
+
+// AC-1: xoá version-guard (400/409/404/200).
+func TestCommodity_DeleteValidation(t *testing.T) {
+	mux, repo := newParamsTestMuxWithRepo()
+	seedUSDfxRate(t, repo)
+	_, _, created := paramsCall(t, mux, "PUT", "/api/v1/backoffice/params/commodities/ZTSTD3838",
+		commodityValidBody(), "maker-1", entity.UserRoleMaker)
+	data, _ := created["data"].(map[string]any)
+	version, _ := data["version_id"].(float64)
+
+	// Thiếu version_id ⇒ 400.
+	code, _, resp := paramsCall(t, mux, "DELETE", "/api/v1/backoffice/params/commodities/ZTSTD3838", nil,
+		"maker-1", entity.UserRoleMaker)
+	if code != http.StatusBadRequest {
+		t.Fatalf("xoá thiếu version: status = %d, want 400 (body %v)", code, resp)
+	}
+	// Sai version ⇒ 409.
+	code, _, resp = paramsCall(t, mux, "DELETE", "/api/v1/backoffice/params/commodities/ZTSTD3838",
+		map[string]any{"version_id": 99}, "maker-1", entity.UserRoleMaker)
+	if code != http.StatusConflict {
+		t.Fatalf("xoá sai version: status = %d, want 409 (body %v)", code, resp)
+	}
+	if got, _ := resp["code"].(string); got != ErrCodeParamsConflict {
+		t.Fatalf("error code = %q, want %q", got, ErrCodeParamsConflict)
+	}
+	// Mã không có ⇒ 404.
+	code, _, resp = paramsCall(t, mux, "DELETE", "/api/v1/backoffice/params/commodities/ZTSTNOPE38",
+		map[string]any{"version_id": 1}, "maker-1", entity.UserRoleMaker)
+	if code != http.StatusNotFound {
+		t.Fatalf("xoá mã lạ: status = %d, want 404 (body %v)", code, resp)
+	}
+	// Đúng version ⇒ 200 + dòng mất.
+	code, _, resp = paramsCall(t, mux, "DELETE", "/api/v1/backoffice/params/commodities/ZTSTD3838",
+		map[string]any{"version_id": version}, "maker-1", entity.UserRoleMaker)
+	if code != http.StatusOK {
+		t.Fatalf("xoá đúng version: status = %d, want 200 (body %v)", code, resp)
+	}
+	_, _, list := paramsCall(t, mux, "GET", "/api/v1/backoffice/params/commodities", nil,
+		"admin-1", entity.UserRoleAdmin)
+	if rows, _ := list["data"].([]any); len(rows) != 0 {
+		t.Fatalf("sau xoá phải còn 0 dòng, thực tế %d", len(rows))
+	}
+}
+
+// AC-1: xoá mã dev seed ⇒ 409 + dòng CÒN nguyên vẹn (market watch + WS giá đọc nó).
+func TestCommodity_DeleteRejectsDevSeed(t *testing.T) {
+	mux, repo := newParamsTestMuxWithRepo()
+	seedUSDfxRate(t, repo)
+	seed := &entity.CommodityConfig{
+		CommodityCode: "ZLE", CommodityName: "Dầu đậu tương", CommodityGroup: "AGRICULTURE",
+		Exchange: "CBOT", MinTickStep: decimal.RequireFromString("0.00001"),
+		PriceQuoteUnit: decimal.RequireFromString("1.0000"), CurrencyCode: "USD",
+		MarginOriginalCurrency: decimal.RequireFromString("12.0000"), Status: "ACTIVE",
+	}
+	if err := repo.SaveCommodity(context.Background(), seed); err != nil {
+		t.Fatalf("seed dòng dev: %v", err)
+	}
+	code, _, resp := paramsCall(t, mux, "DELETE", "/api/v1/backoffice/params/commodities/ZLE",
+		map[string]any{"version_id": 1}, "maker-1", entity.UserRoleMaker)
+	if code != http.StatusConflict {
+		t.Fatalf("xoá mã dev seed: status = %d, want 409 (body %v)", code, resp)
+	}
+	if _, err := repo.GetCommodity(context.Background(), "ZLE"); err != nil {
+		t.Fatalf("dòng dev seed phải còn nguyên: %v", err)
+	}
+}
+
+// AC-1: export CSV — BOM + header 22 cột (20 field + cột trạng thái/giá trị).
+
+// ── 09-39: Hợp đồng (contracts) ──────────────────────────────────────────────
+
+// contractValidBody là body hợp lệ (mã HĐ "ZTSK25" = ZTS + K(5) + 25).
+func contractValidBody() map[string]any {
+	return map[string]any{
+		"commodity_code":   "ZTS",
+		"contract_name":    "Dau dau tuong thang 5/2025",
+		"last_trading_day": "2025-05-20",
+		"first_notice_day": "2025-05-10",
+		"expiry_month":     5,
+		"expiry_year":      2025,
+		"floor_price":      "650.0000",
+		"ceiling_price":    "1450.0000",
+		"reference_price":  "1040.5000",
+		"settlement_price": "1040.5000",
+		"status":           "PENDING_TRADING",
+	}
+}
+
+// seedContractCommodity seed hàng hóa (bước giá 0.5 ⇒ giá HĐ phải là bội số).
+func seedContractCommodity(t *testing.T, repo *persistence.InMemoryProductConfigRepository, code string) {
+	t.Helper()
+	comm := &entity.CommodityConfig{
+		CommodityCode: code, CommodityName: "HH test", CommodityGroup: "AGRICULTURE",
+		Exchange: "CBOT", MinTickStep: decimal.RequireFromString("0.5"),
+		PriceQuoteUnit: decimal.RequireFromString("1.0000"), CurrencyCode: "USD",
+		MarginOriginalCurrency: decimal.RequireFromString("100.0000"), Status: "ACTIVE",
+		Lot: 1, MinQty: 1,
+	}
+	if err := repo.SaveCommodity(context.Background(), comm); err != nil {
+		t.Fatalf("seed hàng hóa %s: %v", code, err)
+	}
+}
+
+// AC-2: mã HĐ / ngày / giá / bước giá / trạng thái sai ⇒ 400 ERR_PARAMS_001.
+func TestContract_ValidatesCodeAndPrices(t *testing.T) {
+	cases := []struct {
+		name string
+		code string
+		mut  func(map[string]any)
+	}{
+		{"mã HĐ thiếu ký tự", "ZTSK2", nil},
+		{"ký tự tháng sai", "ZTSAK25", nil},
+		{"mã HĐ không bắt đầu bằng mã HH", "ZXXK25", nil},
+		{"tháng đến hạn lệch ký tự trong mã", "ZTSK25", func(b map[string]any) { b["expiry_month"] = 6 }},
+		{"năm đến hạn lệch 2 số cuối mã", "ZTSK25", func(b map[string]any) { b["expiry_year"] = 2026 }},
+		{"tháng đến hạn ngoài 1..12", "ZTSK25", func(b map[string]any) { b["expiry_month"] = 13 }},
+		{"năm đến hạn < 2000", "ZTSK25", func(b map[string]any) { b["expiry_year"] = 1999 }},
+		{"hàng hóa không tồn tại", "ZTSK25", func(b map[string]any) { b["commodity_code"] = "ZZZ" }},
+		{"thiếu tên hợp đồng", "ZTSK25", func(b map[string]any) { b["contract_name"] = "" }},
+		{"thiếu ngày giao dịch cuối cùng", "ZTSK25", func(b map[string]any) { b["last_trading_day"] = "" }},
+		{"ngày GDCC <= ngày thông báo", "ZTSK25", func(b map[string]any) { b["first_notice_day"] = "2025-05-25" }},
+		{"giá sàn > giá trần", "ZTSK25", func(b map[string]any) { b["floor_price"] = "1500.0000" }},
+		{"giá tham chiếu ngoài [sàn, trần]", "ZTSK25", func(b map[string]any) { b["reference_price"] = "2000.0000" }},
+		{"giá không là bội số bước giá", "ZTSK25", func(b map[string]any) { b["floor_price"] = "650.2500" }},
+		{"giá sàn bằng 0", "ZTSK25", func(b map[string]any) { b["floor_price"] = "0.0000" }},
+		{"giá trần không phải số", "ZTSK25", func(b map[string]any) { b["ceiling_price"] = "abc" }},
+		{"giá vượt 4 chữ số thập phân", "ZTSK25", func(b map[string]any) { b["settlement_price"] = "1040.50000" }},
+		{"trạng thái sai", "ZTSK25", func(b map[string]any) { b["status"] = "XYZ" }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			mux, repo := newParamsTestMuxWithRepo()
+			seedContractCommodity(t, repo, "ZTS")
+			body := contractValidBody()
+			if tc.mut != nil {
+				tc.mut(body)
+			}
+			code, _, resp := paramsCall(t, mux, "PUT", "/api/v1/backoffice/params/contracts/"+tc.code, body,
+				"maker-1", entity.UserRoleMaker)
+			if code != http.StatusBadRequest {
+				t.Fatalf("status = %d, want 400 (body %v)", code, resp)
+			}
+			if got, _ := resp["code"].(string); got != ErrCodeParamsValidation {
+				t.Fatalf("error code = %q, want %q", got, ErrCodeParamsValidation)
+			}
+		})
+	}
+
+	// Body hợp lệ ⇒ 201 + `maker_id` = actor + `status` mặc định PENDING_TRADING.
+	mux, repo := newParamsTestMuxWithRepo()
+	seedContractCommodity(t, repo, "ZTS")
+	code, _, resp := paramsCall(t, mux, "PUT", "/api/v1/backoffice/params/contracts/ZTSK25",
+		contractValidBody(), "maker-1", entity.UserRoleMaker)
+	if code != http.StatusCreated {
+		t.Fatalf("tạo hợp đồng hợp lệ: status = %d, want 201 (body %v)", code, resp)
+	}
+	data, _ := resp["data"].(map[string]any)
+	if got, _ := data["maker_id"].(string); got != "maker-1" {
+		t.Fatalf("maker_id = %q, want maker-1 (actor)", got)
+	}
+	if got, _ := data["status"].(string); got != "PENDING_TRADING" {
+		t.Fatalf("status = %q, want PENDING_TRADING", got)
+	}
+}
+
+// AC-2: `status` mặc định PENDING_TRADING khi client không gửi (AC-3).
+func TestContract_StatusDefaultPendingTrading(t *testing.T) {
+	mux, repo := newParamsTestMuxWithRepo()
+	seedContractCommodity(t, repo, "ZTS")
+	body := contractValidBody()
+	delete(body, "status")
+	code, _, resp := paramsCall(t, mux, "PUT", "/api/v1/backoffice/params/contracts/ZTSK25", body,
+		"maker-1", entity.UserRoleMaker)
+	if code != http.StatusCreated {
+		t.Fatalf("status = %d, want 201 (body %v)", code, resp)
+	}
+	data, _ := resp["data"].(map[string]any)
+	if got, _ := data["status"].(string); got != "PENDING_TRADING" {
+		t.Fatalf("status = %q, want PENDING_TRADING (mặc định)", got)
+	}
+}
+
+// AC-1: xoá version-guard (400/409/404/200).
+func TestContract_DeleteValidation(t *testing.T) {
+	mux, repo := newParamsTestMuxWithRepo()
+	seedContractCommodity(t, repo, "ZTS")
+	_, _, created := paramsCall(t, mux, "PUT", "/api/v1/backoffice/params/contracts/ZTSK25",
+		contractValidBody(), "maker-1", entity.UserRoleMaker)
+	data, _ := created["data"].(map[string]any)
+	version, _ := data["version_id"].(float64)
+
+	// Thiếu version_id ⇒ 400.
+	code, _, resp := paramsCall(t, mux, "DELETE", "/api/v1/backoffice/params/contracts/ZTSK25", nil,
+		"maker-1", entity.UserRoleMaker)
+	if code != http.StatusBadRequest {
+		t.Fatalf("xoá thiếu version: status = %d, want 400 (body %v)", code, resp)
+	}
+	// Sai version ⇒ 409.
+	code, _, resp = paramsCall(t, mux, "DELETE", "/api/v1/backoffice/params/contracts/ZTSK25",
+		map[string]any{"version_id": 99}, "maker-1", entity.UserRoleMaker)
+	if code != http.StatusConflict {
+		t.Fatalf("xoá sai version: status = %d, want 409 (body %v)", code, resp)
+	}
+	if got, _ := resp["code"].(string); got != ErrCodeParamsConflict {
+		t.Fatalf("error code = %q, want %q", got, ErrCodeParamsConflict)
+	}
+	// Mã không có ⇒ 404.
+	code, _, resp = paramsCall(t, mux, "DELETE", "/api/v1/backoffice/params/contracts/ZTSNOPE",
+		map[string]any{"version_id": 1}, "maker-1", entity.UserRoleMaker)
+	if code != http.StatusNotFound {
+		t.Fatalf("xoá mã lạ: status = %d, want 404 (body %v)", code, resp)
+	}
+	// Đúng version ⇒ 200 + dòng mất.
+	code, _, resp = paramsCall(t, mux, "DELETE", "/api/v1/backoffice/params/contracts/ZTSK25",
+		map[string]any{"version_id": version}, "maker-1", entity.UserRoleMaker)
+	if code != http.StatusOK {
+		t.Fatalf("xoá đúng version: status = %d, want 200 (body %v)", code, resp)
+	}
+}
+
+// AC-1: xoá mã dev seed `ZLEK25` ⇒ 409 + dòng CÒN nguyên vẹn.
+func TestContract_DeleteRejectsDevSeed(t *testing.T) {
+	mux, repo := newParamsTestMuxWithRepo()
+	seed := &entity.ContractConfig{
+		ContractCode: devSeedContractCode, CommodityCode: "ZLE", ContractName: "HD dev",
+		Status: "TRADING", ExpiryMonth: 5, ExpiryYear: 2025,
+		FloorPrice:      decimal.RequireFromString("650.0000"),
+		CeilingPrice:    decimal.RequireFromString("1450.0000"),
+		SettlementPrice: decimal.RequireFromString("1040.5000"),
+		ReferencePrice:  decimal.RequireFromString("1040.5000"),
+	}
+	if err := repo.SaveContract(context.Background(), seed); err != nil {
+		t.Fatalf("seed dòng dev: %v", err)
+	}
+	code, _, resp := paramsCall(t, mux, "DELETE", "/api/v1/backoffice/params/contracts/"+devSeedContractCode,
+		map[string]any{"version_id": 1}, "maker-1", entity.UserRoleMaker)
+	if code != http.StatusConflict {
+		t.Fatalf("xoá mã dev seed: status = %d, want 409 (body %v)", code, resp)
+	}
+	if _, err := repo.GetContract(context.Background(), devSeedContractCode); err != nil {
+		t.Fatalf("dòng dev seed phải còn nguyên: %v", err)
+	}
+}
+
+// AC-1: export CSV — BOM + header 12 cột.
+func TestContract_ExportCSV(t *testing.T) {
+	mux, repo := newParamsTestMuxWithRepo()
+	seedContractCommodity(t, repo, "ZTS")
+	paramsCall(t, mux, "PUT", "/api/v1/backoffice/params/contracts/ZTSK25",
+		contractValidBody(), "maker-1", entity.UserRoleMaker)
+
+	req := httptest.NewRequest("GET", "/api/v1/backoffice/params/contracts/export", nil)
+	rr := httptest.NewRecorder()
+	mux.ServeHTTP(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("export status = %d, want 200", rr.Code)
+	}
+	raw := rr.Body.Bytes()
+	if len(raw) < 3 || raw[0] != 0xEF || raw[1] != 0xBB || raw[2] != 0xBF {
+		t.Fatalf("CSV thiếu BOM UTF-8 (3 byte đầu = % x)", raw[:min(3, len(raw))])
+	}
+	text := string(raw[3:])
+	if !strings.Contains(text, "Mã hợp đồng,Mã hàng hóa,Tên hợp đồng,Ngày thông báo đầu tiên") {
+		t.Fatalf("CSV thiếu tiêu đề: %q", text)
+	}
+	if !strings.Contains(text, "ZTSK25") {
+		t.Fatalf("CSV thiếu dòng dữ liệu: %q", text)
+	}
+}
+
+func TestCommodity_ExportCSV(t *testing.T) {
+	mux, repo := newParamsTestMuxWithRepo()
+	seedUSDfxRate(t, repo)
+	paramsCall(t, mux, "PUT", "/api/v1/backoffice/params/commodities/ZTSTCSV38",
+		commodityValidBody(), "maker-1", entity.UserRoleMaker)
+
+	req := httptest.NewRequest("GET", "/api/v1/backoffice/params/commodities/export", nil)
+	rr := httptest.NewRecorder()
+	mux.ServeHTTP(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("export status = %d, want 200", rr.Code)
+	}
+	raw := rr.Body.Bytes()
+	if len(raw) < 3 || raw[0] != 0xEF || raw[1] != 0xBB || raw[2] != 0xBF {
+		t.Fatalf("CSV thiếu BOM UTF-8 (3 byte đầu = % x)", raw[:min(3, len(raw))])
+	}
+	text := string(raw[3:])
+	if !strings.Contains(text, "Mã hàng hóa,Tên hàng hóa,Nhóm hàng hóa,Sở giao dịch,Mã quốc gia") {
+		t.Fatalf("CSV thiếu tiêu đề: %q", text)
+	}
+	if !strings.Contains(text, "ZTSTCSV38") {
+		t.Fatalf("CSV thiếu dòng dữ liệu: %q", text)
 	}
 }
 

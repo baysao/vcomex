@@ -936,3 +936,121 @@ func TestPgTradingMember_DuplicateKeyReturnsConflict(t *testing.T) {
 		t.Fatalf("trùng PK id phải trả ErrDuplicateKey, got %v", err)
 	}
 }
+
+// TestPgCommodity_DeleteVersionGuard — DELETE hàng hóa trên PostgreSQL thật
+// (09-38): sai version ⇒ ErrOptimisticLocking; đúng version ⇒ dòng mất; dòng dev
+// seed `ZLE` **không** bị đụng (fixture mã riêng theo Shared Dev Seed Rule).
+func TestPgCommodity_DeleteVersionGuard(t *testing.T) {
+	pool := requirePostgres(t)
+	ctx := context.Background()
+	const code = "ZTSTCOM38"
+	t.Cleanup(func() {
+		_, _ = pool.Exec(ctx, `DELETE FROM commodities WHERE commodity_code = '`+code+`'`)
+	})
+
+	pg := NewPgProductConfigRepository(pool)
+	comm := &entity.CommodityConfig{
+		CommodityCode: code, CommodityName: "Cty test", CommodityGroup: "AGRICULTURE",
+		Exchange: "CBOT", MinTickStep: decimal.RequireFromString("0.0001"),
+		PriceQuoteUnit: decimal.RequireFromString("1.0000"), CurrencyCode: "USD",
+		MarginOriginalCurrency: decimal.RequireFromString("100.0000"), Status: "ACTIVE",
+		PriceLimitType: "ABSOLUTE", PriceLimitValue: decimal.RequireFromString("500"),
+		Lot: 1, MinQty: 1,
+	}
+	if err := pg.SaveCommodity(ctx, comm); err != nil {
+		t.Fatalf("save: %v", err)
+	}
+
+	// Sai version ⇒ ErrOptimisticLocking, dòng còn.
+	if err := pg.DeleteCommodity(ctx, code, 99); !errors.Is(err, persistence.ErrOptimisticLocking) {
+		t.Fatalf("sai version: %v, want ErrOptimisticLocking", err)
+	}
+	if _, err := pg.GetCommodity(ctx, code); err != nil {
+		t.Fatalf("dòng phải còn: %v", err)
+	}
+	// Mã không có ⇒ NotFound.
+	if err := pg.DeleteCommodity(ctx, "ZTSTNOPE38", 1); !errors.Is(err, persistence.ErrProductConfigNotFound) {
+		t.Fatalf("mã lạ: %v, want ErrProductConfigNotFound", err)
+	}
+	// Đúng version ⇒ xoá thật.
+	if err := pg.DeleteCommodity(ctx, code, comm.VersionID); err != nil {
+		t.Fatalf("xoá: %v", err)
+	}
+	if _, err := pg.GetCommodity(ctx, code); !errors.Is(err, persistence.ErrProductConfigNotFound) {
+		t.Fatalf("sau xoá: %v, want ErrProductConfigNotFound", err)
+	}
+	// Dòng dev seed `ZLE` còn nguyên.
+	if _, err := pg.GetCommodity(ctx, "ZLE"); err != nil {
+		t.Fatalf("dòng dev seed ZLE phải còn: %v", err)
+	}
+}
+
+// TestPgContract_DeleteVersionGuard — DELETE hợp đồng trên PostgreSQL thật
+// (09-39): sai version ⇒ ErrOptimisticLocking; đúng version ⇒ dòng mất; dòng
+// dev seed `ZLEK25` **không** bị đụng (fixture mã riêng theo Shared Dev Seed Rule).
+func TestPgContract_DeleteVersionGuard(t *testing.T) {
+	pool := requirePostgres(t)
+	ctx := context.Background()
+	const code = "ZTSTHD39"
+	const commCode = "ZTSTHH39"
+
+	pg := NewPgProductConfigRepository(pool)
+
+	// Fixture hàng hóa: FK `contracts_commodity_code_fkey` ⇒ hợp đồng cần HH tồn tại.
+	comm := &entity.CommodityConfig{
+		CommodityCode: commCode, CommodityName: "HH test", CommodityGroup: "AGRICULTURE",
+		Exchange: "CBOT", MinTickStep: decimal.RequireFromString("0.0001"),
+		PriceQuoteUnit: decimal.RequireFromString("1.0000"), CurrencyCode: "USD",
+		MarginOriginalCurrency: decimal.RequireFromString("100.0000"), Status: "ACTIVE",
+		PriceLimitType: "ABSOLUTE", PriceLimitValue: decimal.RequireFromString("500"),
+		Lot: 1, MinQty: 1,
+	}
+	if err := pg.SaveCommodity(ctx, comm); err != nil {
+		t.Fatalf("seed hàng hóa: %v", err)
+	}
+	// Cleanup chạy LIFO ⇒ đăng ký HH TRƯỚC để HĐ bị xoá trước (FK).
+	t.Cleanup(func() {
+		_, _ = pool.Exec(ctx, `DELETE FROM commodities WHERE commodity_code = '`+commCode+`'`)
+	})
+	t.Cleanup(func() {
+		_, _ = pool.Exec(ctx, `DELETE FROM contracts WHERE contract_code = '`+code+`'`)
+	})
+	// `last_trading_day` BẮT BUỘC: cột `000002.last_trading_date` NOT NULL
+	// được ghi kèm từ `last_trading_day` ⇒ nil ⇒ Postgres từ chối.
+	ltd := time.Date(2025, 5, 20, 0, 0, 0, 0, time.UTC)
+	contract := &entity.ContractConfig{
+		ContractCode: code, CommodityCode: commCode, ContractName: "HD test",
+		LastTradingDay: &ltd,
+		Status:         "PENDING_TRADING", ExpiryMonth: 5, ExpiryYear: 2025,
+		FloorPrice:      decimal.RequireFromString("650.0000"),
+		CeilingPrice:    decimal.RequireFromString("1450.0000"),
+		SettlementPrice: decimal.RequireFromString("1040.5000"),
+		ReferencePrice:  decimal.RequireFromString("1040.5000"),
+	}
+	if err := pg.SaveContract(ctx, contract); err != nil {
+		t.Fatalf("save: %v", err)
+	}
+
+	// Sai version ⇒ ErrOptimisticLocking, dòng còn.
+	if err := pg.DeleteContract(ctx, code, 99); !errors.Is(err, persistence.ErrOptimisticLocking) {
+		t.Fatalf("sai version: %v, want ErrOptimisticLocking", err)
+	}
+	if _, err := pg.GetContract(ctx, code); err != nil {
+		t.Fatalf("dòng phải còn: %v", err)
+	}
+	// Mã không có ⇒ NotFound.
+	if err := pg.DeleteContract(ctx, "ZTSTNOPE39", 1); !errors.Is(err, persistence.ErrProductConfigNotFound) {
+		t.Fatalf("mã lạ: %v, want ErrProductConfigNotFound", err)
+	}
+	// Đúng version ⇒ xoá thật.
+	if err := pg.DeleteContract(ctx, code, contract.VersionID); err != nil {
+		t.Fatalf("xoá: %v", err)
+	}
+	if _, err := pg.GetContract(ctx, code); !errors.Is(err, persistence.ErrProductConfigNotFound) {
+		t.Fatalf("sau xoá: %v, want ErrProductConfigNotFound", err)
+	}
+	// Dòng dev seed `ZLEK25` còn nguyên.
+	if _, err := pg.GetContract(ctx, "ZLEK25"); err != nil {
+		t.Fatalf("dòng dev seed ZLEK25 phải còn: %v", err)
+	}
+}
