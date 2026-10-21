@@ -8,35 +8,42 @@ import {
   deleteSystemParam,
   exportSystemParamsCsv,
   errText,
+  UsersApiError,
   type SystemParameter,
 } from '@/lib/paramsApi';
 
-/** Khớp `appsec.ValidateID` phía server: 1..64 ký tự [A-Za-z0-9_-]. */
-const PARAM_KEY_RE = /^[A-Za-z0-9_-]{1,64}$/;
-
-type Form =
-  | { mode: 'create'; key: string; value: string; desc: string }
-  | { mode: 'edit'; key: string; value: string; desc: string; versionId: string };
-
 /**
  * 09-25 Task 4 — màn Tham số hệ thống đọc `system_parameters` trên PostgreSQL.
- * 09-31 — dựng lại theo hình: ô tìm kiếm dưới mỗi header (lọc tại client), sửa qua
- * bút chì, kết xuất CSV.
- * 09-34 — gỡ maker-checker: 4 cột (Thao tác | Tên tham số | Giá trị | Mô tả), không
- * còn cột Trạng thái / nút Duyệt; tạo/sửa hiệu lực ngay, xoá là xoá thật.
+ * 09-31 — dựng lại theo hình: ô tìm kiếm dưới mỗi header (lọc tại client), sửa
+ * qua bút chì, kết xuất CSV. 09-34 — gỡ maker-checker: 4 cột (Thao tác | Tên tham
+ * số | Giá trị | Mô tả), không còn cột Trạng thái / nút Duyệt; tạo/sửa hiệu lực
+ * ngay, xoá là xoá thật.
+ * 09-37 — **chuẩn hoá style theo FDS v2.0**: bỏ hết inline style/hex ⇒ dùng
+ * class house `.bo-*` + token của `web/src/app/globals.css` (spec:
+ * `docs/fcom-design-system-guidelines.md`; xem `LRN-2026-0024`).
  *
  * Ghi tham số dùng optimistic lock: luôn gửi `version_id` của bản ghi **vừa đọc**.
  * Server trả 400 nếu thiếu, 409 nếu lệch ⇒ nếu có người khác sửa giữa lúc, màn báo
  * xung đột thay vì âm thầm ghi đè.
  */
+
+/** Khớp `appsec.ValidateID` phía server: 1..64 ký tự [A-Za-z0-9_-]. */
+const PARAM_KEY_RE = /^[A-Za-z0-9_-]{1,64}$/;
+
+type Message = { text: string; type: 'success' | 'error' | 'warn' };
+
+type Form =
+  | { mode: 'create'; key: string; value: string; desc: string }
+  | { mode: 'edit'; key: string; value: string; desc: string; versionId: string };
+
 export default function SystemParamsPage() {
   const [rows, setRows] = useState<SystemParameter[]>([]);
   const [loading, setLoading] = useState(true);
-  const [message, setMessage] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
+  const [message, setMessage] = useState<Message | null>(null);
   const [filters, setFilters] = useState({ key: '', value: '', desc: '' });
 
   const [form, setForm] = useState<Form | null>(null);
-  const [formErr, setFormErr] = useState<string | null>(null);
+  const [formErr, setFormErr] = useState<{ text: string; kind: 'error' | 'warn' } | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [deletingKey, setDeletingKey] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
@@ -58,6 +65,28 @@ export default function SystemParamsPage() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  /**
+   * FDS §10.3 — 409 (optimistic lock) KHÔNG phải lỗi người dùng ⇒ màu cảnh báo
+   * (không đỏ) + tự ẩn sau 3s. Timer do effect quản lý (cleanup khi message đổi).
+   */
+  useEffect(() => {
+    if (message?.type !== 'warn') return;
+    const t = setTimeout(() => setMessage(null), 3000);
+    return () => clearTimeout(t);
+  }, [message]);
+
+  const reportError = useCallback(
+    (err: unknown) => {
+      if (err instanceof UsersApiError && err.httpStatus === 409) {
+        setMessage({ text: 'Dữ liệu đã thay đổi, đang tải lại...', type: 'warn' });
+        void load();
+        return;
+      }
+      setMessage({ text: errText(err), type: 'error' });
+    },
+    [load],
+  );
 
   const openCreate = () => {
     setFormErr(null);
@@ -82,11 +111,11 @@ export default function SystemParamsPage() {
     if (form.mode === 'create') {
       const key = form.key.trim();
       if (!PARAM_KEY_RE.test(key)) {
-        setFormErr('Mã tham số chỉ gồm chữ, số, gạch dưới/gạch ngang (1–64 ký tự).');
+        setFormErr({ text: 'Mã tham số chỉ gồm chữ, số, gạch dưới/gạch ngang (1-64 ký tự).', kind: 'error' });
         return;
       }
       if (rows.some((r) => r.param_key === key)) {
-        setFormErr('Mã tham số đã tồn tại');
+        setFormErr({ text: 'Mã tham số đã tồn tại', kind: 'error' });
         return;
       }
       setSubmitting(true);
@@ -100,7 +129,7 @@ export default function SystemParamsPage() {
         setMessage({ text: `Đã tạo tham số ${key}`, type: 'success' });
         await load();
       } catch (err) {
-        setFormErr(errText(err));
+        setFormErr({ text: errText(err), kind: 'error' });
       } finally {
         setSubmitting(false);
       }
@@ -109,7 +138,7 @@ export default function SystemParamsPage() {
 
     const raw = form.value.trim();
     if (raw === '') {
-      setFormErr('Giá trị không được để trống.');
+      setFormErr({ text: 'Giá trị không được để trống.', kind: 'error' });
       return;
     }
     const key = form.key;
@@ -125,7 +154,14 @@ export default function SystemParamsPage() {
       setMessage({ text: `Đã cập nhật ${key}`, type: 'success' });
       await load();
     } catch (err) {
-      setFormErr(errText(err));
+      // FDS §10.3: 409 (optimistic lock) không phải lỗi người dùng ⇒ banner CẢNH
+      // BÁO (vàng), không đỏ; modal giữ mở để người dùng thấy lý do.
+      if (err instanceof UsersApiError && err.httpStatus === 409) {
+        setFormErr({ text: 'Dữ liệu đã thay đổi, đang tải lại...', kind: 'warn' });
+        void load();
+        return;
+      }
+      setFormErr({ text: errText(err), kind: 'error' });
     } finally {
       setSubmitting(false);
     }
@@ -140,7 +176,7 @@ export default function SystemParamsPage() {
       setMessage({ text: `Đã xoá tham số ${p.param_key}.`, type: 'success' });
       await load();
     } catch (err) {
-      setMessage({ text: errText(err), type: 'error' });
+      reportError(err);
     } finally {
       setDeletingKey(null);
     }
@@ -159,7 +195,7 @@ export default function SystemParamsPage() {
       URL.revokeObjectURL(url);
       setMessage({ text: 'Đã kết xuất tham số hệ thống.', type: 'success' });
     } catch (err) {
-      setMessage({ text: errText(err), type: 'error' });
+      reportError(err);
     } finally {
       setExporting(false);
     }
@@ -173,145 +209,119 @@ export default function SystemParamsPage() {
       (p.description || '').toLowerCase().includes(needle(filters.desc)),
   );
 
+  const filterCell = (field: 'key' | 'value' | 'desc', label: string) => (
+    <th style={{ padding: '0 16px 8px' }}>
+      <input
+        className="bo-field is-search"
+        value={filters[field]}
+        onChange={(e) => setFilters((s) => ({ ...s, [field]: e.target.value }))}
+        placeholder="Tìm…"
+        aria-label={`Tìm theo ${label}`}
+        style={{ textTransform: 'none' }}
+      />
+    </th>
+  );
+
+  const bannerClass = message
+    ? message.type === 'error'
+      ? 'bo-banner is-err'
+      : message.type === 'warn'
+        ? 'bo-banner is-warn'
+        : 'bo-banner is-ok'
+    : '';
+
   return (
-    <div>
-      <div style={{ marginBottom: 20 }}>
-        <div className="bo-crumb">
-          <span>Tham số hệ thống</span>
-          <span>/</span>
-          <span className="bo-sub-sm">Tham Số Hệ Thống</span>
+    <div className="bo-page">
+      <div className="bo-header-row bordered">
+        <div>
+          <div className="bo-crumb">
+            <span>Tham số hệ thống</span>
+            <span>/</span>
+            <span className="bo-sub-sm">Tham Số Hệ Thống</span>
+          </div>
+          <h1 className="bo-title">THAM SỐ HỆ THỐNG (HDSD 2.2.5)</h1>
+          <p className="bo-sub-sm">
+            Khai báo tham số chung dùng cho toàn hệ thống (thuế, kỳ hạn, mặc định...){' '}
+            <span className="bo-cur">Ghi có khóa lạc quan</span> (gửi kèm version của bản ghi vừa
+            đọc); xoá là xoá thật.
+          </p>
         </div>
-        <h1 style={{ margin: 0, fontSize: 20, fontWeight: 700 }}>
-          THAM SỐ HỆ THỐNG (HDSD 2.2.5)
-        </h1>
-        <p style={{ margin: '4px 0 0', fontSize: 13, color: 'var(--text-secondary, #848e9c)' }}>
-          Khai báo tham số chung dùng cho toàn hệ thống (thuế, kỳ hạn, mặc định…){' '}
-          <b style={{ color: '#fcd535' }}>Ghi có khóa lạc quan</b> (gửi kèm version của
-          bản ghi vừa đọc); xoá là xoá thật.
-        </p>
       </div>
 
       {message && (
-        <div
-          role="alert"
-          style={{
-            marginBottom: 12, padding: '8px 12px', borderRadius: 4, fontSize: 13,
-            background: message.type === 'error' ? 'rgba(246,70,93,0.12)' : 'rgba(14,203,129,0.12)',
-            color: message.type === 'error' ? '#f6465d' : '#0ecb81',
-          }}
-        >
+        <div role="alert" className={bannerClass}>
           {message.text}
         </div>
       )}
 
-      <div
-        style={{
-          background: 'var(--surface-card-dark, #1e2329)',
-          border: '1px solid var(--hairline-on-dark, #2b3139)',
-          borderRadius: 'var(--radius-md, 8px)',
-          padding: 20,
-        }}
-      >
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-          <div style={{ fontSize: 14, fontWeight: 600 }}>DANH SÁCH THAM SỐ</div>
-          <div style={{ display: 'flex', gap: 8 }}>
-            <button
-              onClick={() => void handleExport()}
-              disabled={exporting || loading}
-              style={{
-                padding: '8px 12px', fontSize: 13, borderRadius: 4,
-                cursor: exporting || loading ? 'not-allowed' : 'pointer',
-                background: 'transparent', color: '#0ecb81', border: '1px solid #0ecb81',
-                opacity: exporting || loading ? 0.6 : 1,
-              }}
-            >
-              {exporting ? 'Đang kết xuất…' : 'Kết xuất'}
-            </button>
-            <button
-              onClick={openCreate}
-              style={{
-                padding: '8px 12px', fontSize: 13, borderRadius: 4, cursor: 'pointer',
-                background: '#fcd535', color: '#000000', fontWeight: 600, border: 'none',
-              }}
-            >
-              Tạo tham số
-            </button>
-            <button
-              onClick={() => void load()}
-              disabled={loading}
-              style={{
-                padding: '8px 12px', fontSize: 13, borderRadius: 4, cursor: 'pointer',
-                background: 'transparent', color: '#eaecef', border: '1px solid #2b3139',
-              }}
-            >
-              {loading ? 'Đang tải…' : 'Tải lại'}
-            </button>
-          </div>
+      <div className="bo-header-row">
+        <div className="bo-h2">DANH SÁCH THAM SỐ</div>
+        <div className="bo-row">
+          <button onClick={openCreate} className="bo-btn is-primary is-lg">
+            Tạo tham số
+          </button>
+          <button
+            onClick={() => void handleExport()}
+            disabled={exporting || loading}
+            className="bo-btn is-ghost"
+          >
+            {exporting ? 'Đang kết xuất...' : 'Kết xuất'}
+          </button>
+          <button onClick={() => void load()} disabled={loading} className="bo-btn is-ghost">
+            {loading ? 'Đang tải...' : 'Tải lại'}
+          </button>
         </div>
+      </div>
 
-        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13, textAlign: 'left' }}>
+      <div className="bo-table-wrap">
+        <table className="bo-table">
           <thead>
-            <tr style={{ borderBottom: '1px solid #2b3139', color: '#848e9c', fontSize: 11 }}>
-              <th style={{ padding: 12, width: 140 }}>Thao tác</th>
-              <th style={{ padding: 12 }}>Tên tham số</th>
-              <th style={{ padding: 12 }}>Giá trị</th>
-              <th style={{ padding: 12 }}>Mô tả</th>
+            <tr>
+              <th style={{ width: 140 }}>Thao tác</th>
+              <th>Tên tham số</th>
+              <th>Giá trị</th>
+              <th>Mô tả</th>
             </tr>
-            <tr style={{ borderBottom: '1px solid #2b3139' }}>
-              <th style={{ padding: '0 12px 8px' }} />
-              {(['key', 'value', 'desc'] as const).map((f) => (
-                <th key={f} style={{ padding: '0 12px 8px' }}>
-                  <input
-                    value={filters[f]}
-                    onChange={(e) => setFilters((s) => ({ ...s, [f]: e.target.value }))}
-                    placeholder="Tìm…"
-                    aria-label={`Tìm theo ${f}`}
-                    style={{
-                      width: '100%', padding: '4px 8px', fontSize: 12,
-                      background: '#0b0e11', color: '#eaecef',
-                      border: '1px solid #2b3139', borderRadius: 4,
-                    }}
-                  />
-                </th>
-              ))}
+            <tr>
+              <th style={{ padding: '0 16px 8px' }} />
+              {filterCell('key', 'tên tham số')}
+              {filterCell('value', 'giá trị')}
+              {filterCell('desc', 'mô tả')}
             </tr>
           </thead>
           <tbody>
             {loading && (
               <tr>
-                <td colSpan={4} style={{ padding: 24, textAlign: 'center', color: '#848e9c' }}>
-                  Đang tải dữ liệu từ máy chủ…
+                <td colSpan={4} className="bo-empty">
+                  Đang tải dữ liệu từ máy chủ...
                 </td>
               </tr>
             )}
             {!loading && rows.length === 0 && (
               <tr>
-                <td colSpan={4} style={{ padding: 24, textAlign: 'center', color: '#848e9c' }}>
+                <td colSpan={4} className="bo-empty">
                   Chưa có tham số nào trong hệ thống.
                 </td>
               </tr>
             )}
             {!loading && rows.length > 0 && filtered.length === 0 && (
               <tr>
-                <td colSpan={4} style={{ padding: 24, textAlign: 'center', color: '#848e9c' }}>
+                <td colSpan={4} className="bo-empty">
                   Không có dòng nào khớp bộ lọc.
                 </td>
               </tr>
             )}
             {!loading &&
               filtered.map((p) => (
-                <tr key={p.param_key} style={{ borderBottom: '1px solid #2b3139' }}>
-                  <td style={{ padding: 12 }}>
-                    <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                <tr key={p.param_key}>
+                  <td>
+                    <div className="bo-row">
                       <button
                         onClick={() => openEdit(p)}
                         aria-label={`Sửa ${p.param_key}`}
                         title="Sửa"
-                        style={{
-                          padding: '4px 6px', borderRadius: 4, cursor: 'pointer',
-                          background: 'transparent', border: '1px solid #2b3139',
-                          color: '#eaecef', lineHeight: 0,
-                        }}
+                        className="bo-btn is-sm"
+                        style={{ minHeight: 28 }}
                       >
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                           <path d="M12 20h9" />
@@ -323,12 +333,8 @@ export default function SystemParamsPage() {
                         disabled={deletingKey === p.param_key}
                         aria-label={`Xoá ${p.param_key}`}
                         title="Xoá"
-                        style={{
-                          padding: '4px 6px', borderRadius: 4, cursor: 'pointer',
-                          background: 'transparent', border: '1px solid #2b3139',
-                          color: '#f6465d', lineHeight: 0,
-                          opacity: deletingKey === p.param_key ? 0.6 : 1,
-                        }}
+                        className="bo-btn is-sm down"
+                        style={{ minHeight: 28 }}
                       >
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                           <path d="M3 6h18" />
@@ -339,139 +345,94 @@ export default function SystemParamsPage() {
                       </button>
                     </div>
                   </td>
-                  <td style={{ padding: 12, fontFamily: 'monospace', fontWeight: 700, color: '#fcd535' }}>
-                    {p.param_key}
-                  </td>
-                  <td style={{ padding: 12, fontFamily: 'monospace' }}>
-                    {p.param_value || '—'}
-                  </td>
-                  <td style={{ padding: 12, fontSize: 12, color: '#848e9c' }}>
-                    {p.description || '—'}
-                  </td>
+                  <td className="bo-code-primary">{p.param_key}</td>
+                  <td className="tabular-nums">{p.param_value || '—'}</td>
+                  <td className="muted">{p.description || '—'}</td>
                 </tr>
               ))}
           </tbody>
         </table>
       </div>
 
-      {form && (
-        <div
-          style={{
-            position: 'fixed', inset: 0, zIndex: 50,
-            display: 'flex', alignItems: 'center', justifyContent: 'center',
-            backgroundColor: 'rgba(0,0,0,0.7)', padding: 16, overflowY: 'auto',
-          }}
-        >
-          <div
-            style={{
-              width: '100%', maxWidth: 512, borderRadius: 'var(--radius-xl, 12px)',
-              border: '1px solid var(--hairline-on-dark, #2b3139)',
-              background: 'var(--surface-card-dark, #1e2329)', padding: 24,
-            }}
-          >
-            <div
-              style={{
-                display: 'flex', alignItems: 'center', gap: 12,
-                color: '#fcd535', marginBottom: 16,
-                borderBottom: '1px solid var(--hairline-on-dark, #2b3139)', paddingBottom: 12,
-              }}
-            >
-              <h3 style={{ fontSize: 18, fontWeight: 700, color: 'var(--text-on-dark, #ffffff)' }}>
-                {form.mode === 'create' ? 'Tạo tham số hệ thống' : 'Sửa tham số hệ thống'}
-              </h3>
-            </div>
+      {!loading && rows.length > 0 && (
+        <div className="bo-right bo-sub-sm">Tổng: {filtered.length} tham số</div>
+      )}
 
-            <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      {form && (
+        <div className="modal-overlay">
+          <div className="modal-card">
+            <h3 className="bo-h4">
+              {form.mode === 'create' ? 'Tạo tham số hệ thống' : 'Sửa tham số hệ thống'}
+            </h3>
+
+            <form onSubmit={handleSubmit} className="bo-stack-sm">
               <div>
-                <label htmlFor="param-key" style={{ display: 'block', fontSize: 12, color: 'var(--text-muted, #707a8a)', marginBottom: 4 }}>
-                  Mã tham số {form.mode === 'create' && <span style={{ color: '#f6465d' }}>*</span>}
+                <label htmlFor="param-key" className="bo-label">
+                  Mã tham số {form.mode === 'create' ? '(*)' : ''}
                 </label>
                 <input
                   id="param-key"
+                  className="bo-field"
                   value={form.key}
                   onChange={(e) => setForm({ ...form, key: e.target.value })}
                   disabled={form.mode === 'edit'}
                   autoFocus={form.mode === 'create'}
                   required={form.mode === 'create'}
                   placeholder="VD: TAX_VAT_DEFAULT"
-                  style={{
-                    ...modalInputStyle,
-                    ...(form.mode === 'edit'
-                      ? { background: '#181a20', color: '#848e9c', cursor: 'not-allowed' }
-                      : {}),
-                  }}
                 />
               </div>
 
               <div>
-                <label htmlFor="param-value" style={{ display: 'block', fontSize: 12, color: 'var(--text-muted, #707a8a)', marginBottom: 4 }}>
+                <label htmlFor="param-value" className="bo-label">
                   Giá trị tham số
                 </label>
                 <input
                   id="param-value"
+                  className="bo-field tabular-nums"
                   value={form.value}
                   onChange={(e) => setForm({ ...form, value: e.target.value })}
                   autoFocus={form.mode === 'edit'}
-                  style={modalInputStyle}
                 />
               </div>
 
               <div>
-                <label htmlFor="param-desc" style={{ display: 'block', fontSize: 12, color: 'var(--text-muted, #707a8a)', marginBottom: 4 }}>
+                <label htmlFor="param-desc" className="bo-label">
                   Mô tả
                 </label>
                 <textarea
                   id="param-desc"
+                  className="bo-field"
                   value={form.desc}
                   onChange={(e) => setForm({ ...form, desc: e.target.value })}
                   rows={3}
-                  style={{ ...modalInputStyle, resize: 'vertical' }}
+                  style={{ resize: 'vertical' }}
                 />
               </div>
 
               {form.mode === 'edit' && (
-                <div style={{ fontSize: 11, color: '#5e6673' }}>
-                  Lưu thay đổi sẽ áp dụng ngay giá trị mới.
-                </div>
+                <div className="bo-micro">Lưu thay đổi sẽ áp dụng ngay giá trị mới.</div>
               )}
 
               {formErr && (
                 <div
                   role="alert"
-                  style={{
-                    padding: 12, fontSize: 13, borderRadius: 'var(--radius-lg, 8px)',
-                    background: 'rgba(246,70,93,0.12)', color: '#f6465d',
-                    border: '1px solid rgba(246,70,93,0.4)',
-                  }}
+                  className={formErr.kind === 'warn' ? 'bo-banner is-warn' : 'bo-banner is-err'}
                 >
-                  {formErr}
+                  {formErr.text}
                 </div>
               )}
 
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 12, paddingTop: 8 }}>
+              <div className="bo-row" style={{ justifyContent: 'flex-end' }}>
                 <button
                   type="button"
                   onClick={() => setForm(null)}
                   disabled={submitting}
-                  style={{
-                    padding: '8px 16px', background: 'var(--surface-elevated-dark, #2b3139)',
-                    color: 'var(--text-muted-strong, #929aa5)', fontWeight: 500,
-                    borderRadius: 'var(--radius-lg, 8px)', fontSize: 14,
-                    opacity: submitting ? 0.6 : 1, cursor: submitting ? 'not-allowed' : 'pointer',
-                  }}
+                  className="bo-btn is-ghost"
                 >
                   Đóng
                 </button>
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  style={{
-                    padding: '8px 20px', background: '#fcd535', color: '#000000',
-                    fontWeight: 700, borderRadius: 'var(--radius-lg, 8px)', fontSize: 14,
-                    opacity: submitting ? 0.7 : 1, cursor: submitting ? 'wait' : 'pointer',
-                  }}
-                >
-                  {submitting ? 'Đang lưu…' : 'Chấp nhận'}
+                <button type="submit" disabled={submitting} className="bo-btn is-primary is-lg">
+                  {submitting ? 'Đang lưu...' : 'Chấp nhận'}
                 </button>
               </div>
             </form>
@@ -481,10 +442,3 @@ export default function SystemParamsPage() {
     </div>
   );
 }
-
-const modalInputStyle: React.CSSProperties = {
-  width: '100%', padding: '10px 12px', fontSize: 14,
-  color: 'var(--text-body, #eaecef)', background: '#0b0e11',
-  border: '1px solid var(--hairline-on-dark, #2b3139)',
-  borderRadius: 'var(--radius-lg, 8px)', fontFamily: 'inherit',
-};

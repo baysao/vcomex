@@ -7,23 +7,25 @@ import {
   deleteTradingMember,
   exportTradingMembersCsv,
   errText,
+  UsersApiError,
   type TradingMember as MemberDto,
 } from '@/lib/paramsApi';
 
 /**
  * 09-36 — màn Thành viên kinh doanh – môi giới đọc `trading_members` trên
- * PostgreSQL.
+ * PostgreSQL. 09-37 — **chuẩn hoá style theo FDS v2.0**: bỏ hết inline
+ * style/hex ⇒ dùng class house `.bo-*` + token của `web/src/app/globals.css`
+ * (spec: `docs/fcom-design-system-guidelines.md`; xem `LRN-2026-0024`).
  *
- * Dựng lại theo hình: **7 cột** (`Thao tác | Mã | Thành viên | Tên công ty |
- * Địa chỉ | Số điện thoại | Website`), ô tìm kiếm dưới mỗi header (lọc client),
- * nút **Thêm mới** + **Kết xuất**, sửa qua modal 7 trường, xoá qua icon thùng
- * rác. Ô liệt kê READ-ONLY — mọi ghi đi qua modal (mẫu của `params/currency`).
+ * Bố cục: 7 cột theo hình (`Thao tác | Mã | Thành viên | Tên công ty | Địa chỉ |
+ * Số điện thoại | Website`), ô tìm kiếm dưới mỗi header (lọc client), nút
+ * **Thêm mới** + **Kết xuất**, sửa qua modal 7 trường, xoá qua icon thùng rác.
  *
  * Mã thành viên là **chuỗi số** (`member_code`, UNIQUE) ⇒ giữ nguyên chuỗi để
  * không mất số 0 đứng đầu; KHÔNG `Number()`.
  *
- * Màn này KHÔNG có trường tiền ⇒ không dùng `fmtMoney`/`toMoney4`/`TABULAR`
- * (Rule #1 chỉ áp cho tiền).
+ * Màn này KHÔNG có trường tiền ⇒ không dùng `fmtMoney`/`toMoney4` (Rule #1 chỉ áp
+ * cho tiền). Mọi ô trong bảng là **mã/địa chỉ** (chuỗi) ⇒ không cần `.num`.
  */
 
 /** Mã thành viên: chỉ chữ số, tối đa 20 ký tự (cột `member_code VARCHAR(20)`). */
@@ -50,9 +52,7 @@ function memberTypeLabel(v: string): string {
   return MEMBER_TYPES.find((t) => t.value === v)?.label ?? v;
 }
 
-function memberStatusLabel(v: string): string {
-  return MEMBER_STATUSES.find((s) => s.value === v)?.label ?? v ?? '—';
-}
+type Message = { text: string; type: 'success' | 'error' | 'warn' };
 
 type Form = {
   mode: 'create' | 'edit';
@@ -69,7 +69,7 @@ type Form = {
 export default function MembersPage() {
   const [rows, setRows] = useState<MemberDto[]>([]);
   const [loading, setLoading] = useState(true);
-  const [message, setMessage] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
+  const [message, setMessage] = useState<Message | null>(null);
   const [filters, setFilters] = useState({
     code: '',
     memberType: '',
@@ -80,7 +80,7 @@ export default function MembersPage() {
   });
 
   const [form, setForm] = useState<Form | null>(null);
-  const [formErr, setFormErr] = useState<string | null>(null);
+  const [formErr, setFormErr] = useState<{ text: string; kind: 'error' | 'warn' } | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [deletingCode, setDeletingCode] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
@@ -101,6 +101,29 @@ export default function MembersPage() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  /**
+   * FDS §10.3 — 409 (optimistic lock) KHÔNG phải lỗi người dùng ⇒ màu cảnh báo
+   * (không đỏ) + tự ẩn sau 3s. Timer do effect quản lý (cleanup khi message đổi)
+   * để không giết banner mới hơn.
+   */
+  useEffect(() => {
+    if (message?.type !== 'warn') return;
+    const t = setTimeout(() => setMessage(null), 3000);
+    return () => clearTimeout(t);
+  }, [message]);
+
+  const reportError = useCallback(
+    (err: unknown) => {
+      if (err instanceof UsersApiError && err.httpStatus === 409) {
+        setMessage({ text: 'Dữ liệu đã thay đổi, đang tải lại...', type: 'warn' });
+        void load();
+        return;
+      }
+      setMessage({ text: errText(err), type: 'error' });
+    },
+    [load],
+  );
 
   const openCreate = () => {
     setFormErr(null);
@@ -137,21 +160,21 @@ export default function MembersPage() {
 
     const code = form.code.trim();
     if (!MEMBER_CODE_RE.test(code)) {
-      setFormErr('Mã thành viên phải là số, tối đa 20 ký tự.');
+      setFormErr({ text: 'Mã thành viên phải là số, tối đa 20 ký tự.', kind: 'error' });
       return;
     }
     if (form.mode === 'create' && rows.some((r) => r.member_code === code)) {
-      setFormErr('Mã thành viên đã tồn tại');
+      setFormErr({ text: 'Mã thành viên đã tồn tại', kind: 'error' });
       return;
     }
     const companyName = form.companyName.trim();
     if (!companyName) {
-      setFormErr('Tên công ty là bắt buộc.');
+      setFormErr({ text: 'Tên công ty là bắt buộc.', kind: 'error' });
       return;
     }
     const phone = form.phone.trim();
     if (phone && !MEMBER_PHONE_RE.test(phone)) {
-      setFormErr('Số điện thoại phải là số, tối đa 50 ký tự.');
+      setFormErr({ text: 'Số điện thoại phải là số, tối đa 50 ký tự.', kind: 'error' });
       return;
     }
 
@@ -179,7 +202,14 @@ export default function MembersPage() {
       }
       await load();
     } catch (err) {
-      setFormErr(errText(err));
+      // FDS §10.3: 409 (optimistic lock) không phải lỗi người dùng ⇒ banner CẢNH
+      // BÁO (vàng), không đỏ; modal giữ mở để người dùng thấy lý do.
+      if (err instanceof UsersApiError && err.httpStatus === 409) {
+        setFormErr({ text: 'Dữ liệu đã thay đổi, đang tải lại...', kind: 'warn' });
+        void load();
+        return;
+      }
+      setFormErr({ text: errText(err), kind: 'error' });
     } finally {
       setSubmitting(false);
     }
@@ -194,7 +224,7 @@ export default function MembersPage() {
       setMessage({ text: `Đã xoá thành viên ${r.member_code}.`, type: 'success' });
       await load();
     } catch (err) {
-      setMessage({ text: errText(err), type: 'error' });
+      reportError(err);
     } finally {
       setDeletingCode(null);
     }
@@ -213,7 +243,7 @@ export default function MembersPage() {
       URL.revokeObjectURL(url);
       setMessage({ text: 'Đã kết xuất danh sách thành viên.', type: 'success' });
     } catch (err) {
-      setMessage({ text: errText(err), type: 'error' });
+      reportError(err);
     } finally {
       setExporting(false);
     }
@@ -234,109 +264,82 @@ export default function MembersPage() {
     field: 'code' | 'memberType' | 'company' | 'address' | 'phone' | 'website',
     label: string,
   ) => (
-    <th style={{ padding: '0 12px 8px' }}>
+    <th style={{ padding: '0 16px 8px' }}>
       <input
+        className="bo-field is-search"
         value={filters[field]}
         onChange={(e) => setFilters((s) => ({ ...s, [field]: e.target.value }))}
         placeholder="Tìm…"
         aria-label={`Tìm theo ${label}`}
-        style={{
-          width: '100%', padding: '4px 8px', fontSize: 12,
-          background: '#0b0e11', color: '#eaecef',
-          border: '1px solid #2b3139', borderRadius: 4,
-        }}
+        style={{ textTransform: 'none' }}
       />
     </th>
   );
 
+  const bannerClass = message
+    ? message.type === 'error'
+      ? 'bo-banner is-err'
+      : message.type === 'warn'
+        ? 'bo-banner is-warn'
+        : 'bo-banner is-ok'
+    : '';
+
   return (
-    <div>
-      <div style={{ marginBottom: 20 }}>
-        <div className="bo-crumb">
-          <span>Tham số hệ thống</span>
-          <span>/</span>
-          <span className="bo-sub-sm">TV Kinh Doanh - Môi Giới</span>
+    <div className="bo-page">
+      <div className="bo-header-row bordered">
+        <div>
+          <div className="bo-crumb">
+            <span>Tham số hệ thống</span>
+            <span>/</span>
+            <span className="bo-sub-sm">TV Kinh Doanh - Môi Giới</span>
+          </div>
+          <h1 className="bo-title">THÀNH VIÊN KINH DOANH - MÔI GIỚI (HDSD 2.2.7)</h1>
+          <p className="bo-sub-sm">
+            Danh sách thành viên kinh doanh và công ty môi giới được phép tham gia thị trường.{' '}
+            <span className="bo-cur">Mã thành viên là số</span>, có khóa lạc quan khi lưu.
+          </p>
         </div>
-        <h1 style={{ margin: 0, fontSize: 20, fontWeight: 700 }}>
-          THÀNH VIÊN KINH DOANH – MÔI GIỚI (HDSD 2.2.7)
-        </h1>
-        <p style={{ margin: '4px 0 0', fontSize: 13, color: 'var(--text-secondary, #848e9c)' }}>
-          Danh sách thành viên kinh doanh và công ty môi giới được phép tham gia thị trường.{' '}
-          <b style={{ color: '#fcd535' }}>Mã thành viên là số</b>, có khóa lạc quan khi lưu.
-        </p>
       </div>
 
       {message && (
-        <div
-          role="alert"
-          style={{
-            marginBottom: 12, padding: '8px 12px', borderRadius: 4, fontSize: 13,
-            background: message.type === 'error' ? 'rgba(246,70,93,0.12)' : 'rgba(14,203,129,0.12)',
-            color: message.type === 'error' ? '#f6465d' : '#0ecb81',
-          }}
-        >
+        <div role="alert" className={bannerClass}>
           {message.text}
         </div>
       )}
 
-      <div
-        style={{
-          background: 'var(--surface-card-dark, #1e2329)',
-          border: '1px solid var(--hairline-on-dark, #2b3139)',
-          borderRadius: 'var(--radius-md, 8px)',
-          padding: 20,
-        }}
-      >
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-          <div style={{ fontSize: 14, fontWeight: 600 }}>DANH SÁCH THÀNH VIÊN</div>
-          <div style={{ display: 'flex', gap: 8 }}>
-            <button
-              onClick={openCreate}
-              style={{
-                padding: '8px 12px', fontSize: 13, borderRadius: 4, cursor: 'pointer',
-                background: '#0ecb81', color: '#000000', fontWeight: 600, border: 'none',
-              }}
-            >
-              Thêm mới
-            </button>
-            <button
-              onClick={() => void handleExport()}
-              disabled={exporting || loading}
-              style={{
-                padding: '8px 12px', fontSize: 13, borderRadius: 4,
-                cursor: exporting || loading ? 'not-allowed' : 'pointer',
-                background: 'transparent', color: '#0ecb81', border: '1px solid #0ecb81',
-                opacity: exporting || loading ? 0.6 : 1,
-              }}
-            >
-              {exporting ? 'Đang kết xuất…' : 'Kết xuất'}
-            </button>
-            <button
-              onClick={() => void load()}
-              disabled={loading}
-              style={{
-                padding: '8px 12px', fontSize: 13, borderRadius: 4, cursor: 'pointer',
-                background: 'transparent', color: '#eaecef', border: '1px solid #2b3139',
-              }}
-            >
-              {loading ? 'Đang tải…' : 'Tải lại'}
-            </button>
-          </div>
+      <div className="bo-header-row">
+        <div className="bo-h2">DANH SÁCH THÀNH VIÊN</div>
+        <div className="bo-row">
+          <button onClick={openCreate} className="bo-btn is-primary is-lg">
+            Thêm mới
+          </button>
+          <button
+            onClick={() => void handleExport()}
+            disabled={exporting || loading}
+            className="bo-btn is-ghost"
+          >
+            {exporting ? 'Đang kết xuất...' : 'Kết xuất'}
+          </button>
+          <button onClick={() => void load()} disabled={loading} className="bo-btn is-ghost">
+            {loading ? 'Đang tải...' : 'Tải lại'}
+          </button>
         </div>
+      </div>
 
-        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13, textAlign: 'left' }}>
+      <div className="bo-table-wrap">
+        <table className="bo-table">
           <thead>
-            <tr style={{ borderBottom: '1px solid #2b3139', color: '#848e9c', fontSize: 11 }}>
-              <th style={{ padding: 12, width: 120 }}>Thao tác</th>
-              <th style={{ padding: 12 }}>Mã</th>
-              <th style={{ padding: 12 }}>Thành viên</th>
-              <th style={{ padding: 12 }}>Tên công ty</th>
-              <th style={{ padding: 12 }}>Địa chỉ</th>
-              <th style={{ padding: 12 }}>Số điện thoại</th>
-              <th style={{ padding: 12 }}>Website</th>
+            <tr>
+              <th style={{ width: 120 }}>Thao tác</th>
+              <th>Mã</th>
+              <th>Thành viên</th>
+              <th>Tên công ty</th>
+              <th>Địa chỉ</th>
+              <th>Số điện thoại</th>
+              <th>Website</th>
             </tr>
-            <tr style={{ borderBottom: '1px solid #2b3139' }}>
-              <th style={{ padding: '0 12px 8px' }} />
+            <tr>
+              <th style={{ padding: '0 16px 8px' }} />
               {filterCell('code', 'mã')}
               {filterCell('memberType', 'thành viên')}
               {filterCell('company', 'tên công ty')}
@@ -348,38 +351,36 @@ export default function MembersPage() {
           <tbody>
             {loading && (
               <tr>
-                <td colSpan={7} style={{ padding: 24, textAlign: 'center', color: '#848e9c' }}>
-                  Đang tải dữ liệu từ máy chủ…
+                <td colSpan={7} className="bo-empty">
+                  Đang tải dữ liệu từ máy chủ...
                 </td>
               </tr>
             )}
             {!loading && rows.length === 0 && (
               <tr>
-                <td colSpan={7} style={{ padding: 24, textAlign: 'center', color: '#848e9c' }}>
+                <td colSpan={7} className="bo-empty">
                   Chưa khai báo thành viên nào.
                 </td>
               </tr>
             )}
             {!loading && rows.length > 0 && filtered.length === 0 && (
               <tr>
-                <td colSpan={7} style={{ padding: 24, textAlign: 'center', color: '#848e9c' }}>
+                <td colSpan={7} className="bo-empty">
                   Không có dòng nào khớp bộ lọc.
                 </td>
               </tr>
             )}
             {!loading &&
               filtered.map((r) => (
-                <tr key={r.member_code} style={{ borderBottom: '1px solid #2b3139' }}>
-                  <td style={{ padding: 12 }}>
-                    <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                <tr key={r.member_code}>
+                  <td>
+                    <div className="bo-row">
                       <button
                         onClick={() => openEdit(r)}
                         aria-label={`Sửa ${r.member_code}`}
                         title="Sửa"
-                        style={{
-                          padding: '4px 6px', borderRadius: 4, cursor: 'pointer',
-                          background: '#0ecb81', border: 'none', color: '#000000', lineHeight: 0,
-                        }}
+                        className="bo-btn is-sm"
+                        style={{ minHeight: 28 }}
                       >
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                           <path d="M12 20h9" />
@@ -391,12 +392,8 @@ export default function MembersPage() {
                         disabled={deletingCode === r.member_code}
                         aria-label={`Xoá ${r.member_code}`}
                         title="Xoá"
-                        style={{
-                          padding: '4px 6px', borderRadius: 4, cursor: 'pointer',
-                          background: 'transparent', border: '1px solid #2b3139',
-                          color: '#f6465d', lineHeight: 0,
-                          opacity: deletingCode === r.member_code ? 0.6 : 1,
-                        }}
+                        className="bo-btn is-sm down"
+                        style={{ minHeight: 28 }}
                       >
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                           <path d="M3 6h18" />
@@ -407,18 +404,14 @@ export default function MembersPage() {
                       </button>
                     </div>
                   </td>
-                  <td style={{ padding: 12, fontFamily: 'monospace', fontWeight: 700, color: '#fcd535' }}>
-                    {r.member_code}
-                  </td>
-                  <td style={{ padding: 12, fontSize: 12, color: '#848e9c' }}>
-                    {memberTypeLabel(r.member_type)}
-                  </td>
-                  <td style={{ padding: 12, fontWeight: 600 }}>{r.company_name}</td>
-                  <td style={{ padding: 12, fontSize: 12 }}>{r.address || '—'}</td>
-                  <td style={{ padding: 12, fontSize: 12 }}>{r.phone || '—'}</td>
-                  <td style={{ padding: 12, fontSize: 12 }}>
+                  <td className="bo-code-primary">{r.member_code}</td>
+                  <td className="muted">{memberTypeLabel(r.member_type)}</td>
+                  <td className="strong">{r.company_name}</td>
+                  <td>{r.address || '—'}</td>
+                  <td>{r.phone || '—'}</td>
+                  <td>
                     {r.website ? (
-                      <a href={r.website} target="_blank" rel="noreferrer" style={{ color: '#0ecb81' }}>
+                      <a href={r.website} target="_blank" rel="noreferrer" className="up">
                         {r.website}
                       </a>
                     ) : (
@@ -429,48 +422,27 @@ export default function MembersPage() {
               ))}
           </tbody>
         </table>
-
-        {!loading && rows.length > 0 && (
-          <div style={{ marginTop: 12, textAlign: 'right', fontSize: 12, color: '#848e9c' }}>
-            Tổng: {filtered.length} thành viên
-          </div>
-        )}
       </div>
 
-      {form && (
-        <div
-          style={{
-            position: 'fixed', inset: 0, zIndex: 50,
-            display: 'flex', alignItems: 'center', justifyContent: 'center',
-            backgroundColor: 'rgba(0,0,0,0.7)', padding: 16, overflowY: 'auto',
-          }}
-        >
-          <div
-            style={{
-              width: '100%', maxWidth: 512, borderRadius: 'var(--radius-xl, 12px)',
-              border: '1px solid var(--hairline-on-dark, #2b3139)',
-              background: 'var(--surface-card-dark, #1e2329)', padding: 24,
-            }}
-          >
-            <div
-              style={{
-                display: 'flex', alignItems: 'center', gap: 12,
-                background: '#0ecb81', color: '#000000', marginBottom: 16,
-                borderRadius: 'var(--radius-lg, 8px)', padding: '12px 16px',
-              }}
-            >
-              <h3 style={{ fontSize: 18, fontWeight: 700, margin: 0, color: '#000000' }}>
-                {form.mode === 'create' ? 'Thêm thành viên' : 'Sửa thành viên'}
-              </h3>
-            </div>
+      {!loading && rows.length > 0 && (
+        <div className="bo-right bo-sub-sm">Tổng: {filtered.length} thành viên</div>
+      )}
 
-            <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      {form && (
+        <div className="modal-overlay">
+          <div className="modal-card">
+            <h3 className="bo-h4">
+              {form.mode === 'create' ? 'Thêm thành viên' : 'Sửa thành viên'}
+            </h3>
+
+            <form onSubmit={handleSubmit} className="bo-stack-sm">
               <div>
-                <label htmlFor="tm-code" style={{ display: 'block', fontSize: 12, color: 'var(--text-muted, #707a8a)', marginBottom: 4 }}>
-                  Mã thành viên <span style={{ color: '#f6465d' }}>*</span>
+                <label htmlFor="tm-code" className="bo-label">
+                  Mã thành viên (*)
                 </label>
                 <input
                   id="tm-code"
+                  className="bo-field"
                   value={form.code}
                   onChange={(e) => setForm({ ...form, code: e.target.value })}
                   disabled={form.mode === 'edit'}
@@ -478,25 +450,19 @@ export default function MembersPage() {
                   autoFocus={form.mode === 'create'}
                   required
                   placeholder="VD: 0001"
-                  style={{
-                    ...modalInputStyle,
-                    ...(form.mode === 'edit'
-                      ? { background: '#181a20', color: '#848e9c', cursor: 'not-allowed' }
-                      : {}),
-                  }}
                 />
               </div>
 
               <div>
-                <label htmlFor="tm-type" style={{ display: 'block', fontSize: 12, color: 'var(--text-muted, #707a8a)', marginBottom: 4 }}>
-                  Thành viên kinh doanh/Thành viên môi giới <span style={{ color: '#f6465d' }}>*</span>
+                <label htmlFor="tm-type" className="bo-label">
+                  Thành viên kinh doanh/Thành viên môi giới (*)
                 </label>
                 <select
                   id="tm-type"
+                  className="bo-field"
                   value={form.memberType}
                   onChange={(e) => setForm({ ...form, memberType: e.target.value })}
                   required
-                  style={modalInputStyle}
                 >
                   {MEMBER_TYPES.map((t) => (
                     <option key={t.value} value={t.value}>
@@ -507,74 +473,74 @@ export default function MembersPage() {
               </div>
 
               <div>
-                <label htmlFor="tm-company" style={{ display: 'block', fontSize: 12, color: 'var(--text-muted, #707a8a)', marginBottom: 4 }}>
-                  Tên công ty <span style={{ color: '#f6465d' }}>*</span>
+                <label htmlFor="tm-company" className="bo-label">
+                  Tên công ty (*)
                 </label>
                 <input
                   id="tm-company"
+                  className="bo-field"
                   value={form.companyName}
                   onChange={(e) => setForm({ ...form, companyName: e.target.value })}
                   autoFocus={form.mode === 'edit'}
                   required
                   maxLength={4000}
                   placeholder="Tên công ty (tối đa 4000 ký tự)"
-                  style={modalInputStyle}
                 />
               </div>
 
               <div>
-                <label htmlFor="tm-address" style={{ display: 'block', fontSize: 12, color: 'var(--text-muted, #707a8a)', marginBottom: 4 }}>
+                <label htmlFor="tm-address" className="bo-label">
                   Địa chỉ
                 </label>
                 <input
                   id="tm-address"
+                  className="bo-field"
                   value={form.address}
                   onChange={(e) => setForm({ ...form, address: e.target.value })}
                   maxLength={4000}
                   placeholder="Địa chỉ công ty (tối đa 4000 ký tự)"
-                  style={modalInputStyle}
                 />
               </div>
 
               <div>
-                <label htmlFor="tm-phone" style={{ display: 'block', fontSize: 12, color: 'var(--text-muted, #707a8a)', marginBottom: 4 }}>
+                <label htmlFor="tm-phone" className="bo-label">
                   Số điện thoại
                 </label>
                 <input
                   id="tm-phone"
+                  className="bo-field"
                   value={form.phone}
                   onChange={(e) => setForm({ ...form, phone: e.target.value })}
                   inputMode="numeric"
                   maxLength={50}
                   placeholder="VD: 0901234567"
-                  style={modalInputStyle}
                 />
               </div>
 
               <div>
-                <label htmlFor="tm-website" style={{ display: 'block', fontSize: 12, color: 'var(--text-muted, #707a8a)', marginBottom: 4 }}>
+                <label htmlFor="tm-website" className="bo-label">
                   Website
                 </label>
                 <input
                   id="tm-website"
+                  className="bo-field"
                   value={form.website}
                   onChange={(e) => setForm({ ...form, website: e.target.value })}
                   maxLength={255}
                   placeholder="https://"
-                  style={modalInputStyle}
                 />
               </div>
 
               <div>
-                <label htmlFor="tm-status" style={{ display: 'block', fontSize: 12, color: 'var(--text-muted, #707a8a)', marginBottom: 4 }}>
-                  Trạng thái <span style={{ color: '#f6465d' }}>*</span>
+                <label htmlFor="tm-status" className="bo-label">
+                  Trạng thái (*)
                 </label>
                 <select
                   id="tm-status"
+                  className="bo-field"
                   value={form.status}
                   onChange={(e) => setForm({ ...form, status: e.target.value })}
                   required
-                  style={modalInputStyle}
                 >
                   {MEMBER_STATUSES.map((s) => (
                     <option key={s.value} value={s.value}>
@@ -587,40 +553,23 @@ export default function MembersPage() {
               {formErr && (
                 <div
                   role="alert"
-                  style={{
-                    padding: 12, fontSize: 13, borderRadius: 'var(--radius-lg, 8px)',
-                    background: 'rgba(246,70,93,0.12)', color: '#f6465d',
-                    border: '1px solid rgba(246,70,93,0.4)',
-                  }}
+                  className={formErr.kind === 'warn' ? 'bo-banner is-warn' : 'bo-banner is-err'}
                 >
-                  {formErr}
+                  {formErr.text}
                 </div>
               )}
 
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 12, paddingTop: 8 }}>
+              <div className="bo-row" style={{ justifyContent: 'flex-end' }}>
                 <button
                   type="button"
                   onClick={() => setForm(null)}
                   disabled={submitting}
-                  style={{
-                    padding: '8px 16px', background: 'var(--surface-elevated-dark, #2b3139)',
-                    color: 'var(--text-muted-strong, #929aa5)', fontWeight: 500,
-                    borderRadius: 'var(--radius-lg, 8px)', fontSize: 14,
-                    opacity: submitting ? 0.6 : 1, cursor: submitting ? 'not-allowed' : 'pointer',
-                  }}
+                  className="bo-btn is-ghost"
                 >
                   Đóng
                 </button>
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  style={{
-                    padding: '8px 20px', background: '#0ecb81', color: '#000000',
-                    fontWeight: 700, borderRadius: 'var(--radius-lg, 8px)', fontSize: 14,
-                    opacity: submitting ? 0.7 : 1, cursor: submitting ? 'wait' : 'pointer',
-                  }}
-                >
-                  {submitting ? 'Đang lưu…' : 'Chấp nhận'}
+                <button type="submit" disabled={submitting} className="bo-btn is-primary is-lg">
+                  {submitting ? 'Đang lưu...' : 'Chấp nhận'}
                 </button>
               </div>
             </form>
@@ -630,10 +579,3 @@ export default function MembersPage() {
     </div>
   );
 }
-
-const modalInputStyle: React.CSSProperties = {
-  width: '100%', padding: '10px 12px', fontSize: 14,
-  color: 'var(--text-body, #eaecef)', background: '#0b0e11',
-  border: '1px solid var(--hairline-on-dark, #2b3139)',
-  borderRadius: 'var(--radius-lg, 8px)', fontFamily: 'inherit',
-};

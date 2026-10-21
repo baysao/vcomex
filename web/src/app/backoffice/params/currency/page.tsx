@@ -9,24 +9,24 @@ import {
   errText,
   fmtMoney,
   toMoney4,
-  TABULAR,
+  UsersApiError,
   type CurrencyExchangeRate,
 } from '@/lib/paramsApi';
 
 /**
  * 09-33 — màn Tỷ giá quy đổi đọc `currency_exchange_rates` trên PostgreSQL.
+ * 09-37 — **chuẩn hoá style theo FDS v2.0**: bỏ hết inline style/hex ⇒ dùng
+ * class house `.bo-*` + token của `web/src/app/globals.css` (spec:
+ * `docs/fcom-design-system-guidelines.md`; xem `LRN-2026-0024`).
  *
  * Dựng lại theo hình: 6 cột (`Thao tác | Nguyên tệ | Tỷ giá quy đổi | Tỷ giá
  * mua | Tỷ giá bán | Trạng thái`), ô tìm kiếm dưới mỗi header (lọc client),
- * nút **Tạo mới** + **Kết xuất**, sửa qua modal 4 trường, xoá qua icon thùng
- * rác. Ô liệt kê READ-ONLY — mọi ghi đi qua modal (mẫu của `params/system`).
+ * nút **Tạo mới** + **Kết xuất**, sửa qua modal 4 trường, xoá qua icon thùng rác.
  *
  * Kỷ luật tiền (Rule #1): tỷ giá là **tiền** ⇒ ô nhập giữ **chuỗi**, không ép
- * kiểu số; hiển thị qua `fmtMoney` + `TABULAR`; chuẩn hoá 4 chữ số bằng
- * `toMoney4` trước khi gửi. KHÔNG có `Number(...)`/`parseFloat(...)` ở đây.
- *
- * Ghi dùng optimistic lock — gửi `version_id` của bản ghi vừa đọc (sửa);
- * tạo mới thì KHÔNG gửi ⇒ server coi là dòng mới ⇒ 201.
+ * kiểu số; hiển thị qua `fmtMoney`; chuẩn hoá 4 chữ số bằng `toMoney4` trước khi
+ * gửi. KHÔNG có `Number(...)`/`parseFloat(...)` ở đây. Cột số dùng class `.num`
+ * (font mono + `tabular-nums` theo FDS §4.1/§10.1).
  */
 
 /** Khớp `appsec.ValidateID` + cột `currency_code VARCHAR(10)` phía server. */
@@ -46,6 +46,8 @@ function pillClass(status: string): string {
   return status === 'ACTIVE' ? 'is-ok' : 'is-muted';
 }
 
+type Message = { text: string; type: 'success' | 'error' | 'warn' };
+
 type Form = {
   mode: 'create' | 'edit';
   code: string;
@@ -58,11 +60,11 @@ type Form = {
 export default function CurrencyPage() {
   const [rows, setRows] = useState<CurrencyExchangeRate[]>([]);
   const [loading, setLoading] = useState(true);
-  const [message, setMessage] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
+  const [message, setMessage] = useState<Message | null>(null);
   const [filters, setFilters] = useState({ code: '', exchange: '', buy: '', sell: '', status: '' });
 
   const [form, setForm] = useState<Form | null>(null);
-  const [formErr, setFormErr] = useState<string | null>(null);
+  const [formErr, setFormErr] = useState<{ text: string; kind: 'error' | 'warn' } | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [deletingCode, setDeletingCode] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
@@ -83,6 +85,28 @@ export default function CurrencyPage() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  /**
+   * FDS §10.3 — 409 (optimistic lock) KHÔNG phải lỗi người dùng ⇒ màu cảnh báo
+   * (không đỏ) + tự ẩn sau 3s. Timer do effect quản lý (cleanup khi message đổi).
+   */
+  useEffect(() => {
+    if (message?.type !== 'warn') return;
+    const t = setTimeout(() => setMessage(null), 3000);
+    return () => clearTimeout(t);
+  }, [message]);
+
+  const reportError = useCallback(
+    (err: unknown) => {
+      if (err instanceof UsersApiError && err.httpStatus === 409) {
+        setMessage({ text: 'Dữ liệu đã thay đổi, đang tải lại...', type: 'warn' });
+        void load();
+        return;
+      }
+      setMessage({ text: errText(err), type: 'error' });
+    },
+    [load],
+  );
 
   const openCreate = () => {
     setFormErr(null);
@@ -107,11 +131,11 @@ export default function CurrencyPage() {
 
     const code = form.code.trim().toUpperCase();
     if (!CURRENCY_CODE_RE.test(code)) {
-      setFormErr('Mã nguyên tệ chỉ gồm chữ/số/gạch dưới/gạch ngang, tối đa 10 ký tự.');
+      setFormErr({ text: 'Mã nguyên tệ chỉ gồm chữ/số/gạch dưới/gạch ngang, tối đa 10 ký tự.', kind: 'error' });
       return;
     }
     if (form.mode === 'create' && rows.some((r) => r.currency_code === code)) {
-      setFormErr('Nguyên tệ đã tồn tại');
+      setFormErr({ text: 'Nguyên tệ đã tồn tại', kind: 'error' });
       return;
     }
 
@@ -125,7 +149,7 @@ export default function CurrencyPage() {
       buy = toMoney4(form.buy);
       sell = toMoney4(form.sell);
     } catch (err) {
-      setFormErr(errText(err));
+      setFormErr({ text: errText(err), kind: 'error' });
       return;
     }
     for (const [label, v] of [
@@ -134,7 +158,7 @@ export default function CurrencyPage() {
       ['Tỷ giá bán', sell],
     ] as const) {
       if (ZERO_RE.test(v)) {
-        setFormErr(`${label} phải lớn hơn 0.`);
+        setFormErr({ text: `${label} phải lớn hơn 0.`, kind: 'error' });
         return;
       }
     }
@@ -142,23 +166,27 @@ export default function CurrencyPage() {
     setSubmitting(true);
     setFormErr(null);
     try {
+      const payload = { exchange_rate: exchange, buy_rate: buy, sell_rate: sell };
       if (form.mode === 'create') {
         // KHÔNG gửi version_id ⇒ server tạo dòng mới ⇒ 201.
-        await saveFXRate(code, { exchange_rate: exchange, buy_rate: buy, sell_rate: sell }, undefined);
+        await saveFXRate(code, payload, undefined);
         setForm(null);
         setMessage({ text: `Đã tạo tỷ giá ${code}.`, type: 'success' });
       } else {
-        await saveFXRate(
-          code,
-          { exchange_rate: exchange, buy_rate: buy, sell_rate: sell, version_id: form.versionId },
-          undefined,
-        );
+        await saveFXRate(code, { ...payload, version_id: form.versionId! }, undefined);
         setForm(null);
         setMessage({ text: `Đã cập nhật tỷ giá ${code}.`, type: 'success' });
       }
       await load();
     } catch (err) {
-      setFormErr(errText(err));
+      // FDS §10.3: 409 (optimistic lock) không phải lỗi người dùng ⇒ banner CẢNH
+      // BÁO (vàng), không đỏ; modal giữ mở để người dùng thấy lý do.
+      if (err instanceof UsersApiError && err.httpStatus === 409) {
+        setFormErr({ text: 'Dữ liệu đã thay đổi, đang tải lại...', kind: 'warn' });
+        void load();
+        return;
+      }
+      setFormErr({ text: errText(err), kind: 'error' });
     } finally {
       setSubmitting(false);
     }
@@ -173,7 +201,7 @@ export default function CurrencyPage() {
       setMessage({ text: `Đã xoá tỷ giá ${r.currency_code}.`, type: 'success' });
       await load();
     } catch (err) {
-      setMessage({ text: errText(err), type: 'error' });
+      reportError(err);
     } finally {
       setDeletingCode(null);
     }
@@ -192,7 +220,7 @@ export default function CurrencyPage() {
       URL.revokeObjectURL(url);
       setMessage({ text: 'Đã kết xuất tỷ giá.', type: 'success' });
     } catch (err) {
-      setMessage({ text: errText(err), type: 'error' });
+      reportError(err);
     } finally {
       setExporting(false);
     }
@@ -212,110 +240,86 @@ export default function CurrencyPage() {
       statusLabel(r.status).toLowerCase().includes(needle(filters.status)),
   );
 
-  const filterCell = (field: 'code' | 'exchange' | 'buy' | 'sell' | 'status', label: string) => (
-    <th style={{ padding: '0 12px 8px' }}>
+  const filterCell = (
+    field: 'code' | 'exchange' | 'buy' | 'sell' | 'status',
+    label: string,
+  ) => (
+    <th style={{ padding: '0 16px 8px' }}>
       <input
+        className="bo-field is-search"
         value={filters[field]}
         onChange={(e) => setFilters((s) => ({ ...s, [field]: e.target.value }))}
         placeholder="Tìm…"
         aria-label={`Tìm theo ${label}`}
-        style={{
-          width: '100%', padding: '4px 8px', fontSize: 12,
-          background: '#0b0e11', color: '#eaecef',
-          border: '1px solid #2b3139', borderRadius: 4,
-        }}
+        style={{ textTransform: 'none' }}
       />
     </th>
   );
 
+  const bannerClass = message
+    ? message.type === 'error'
+      ? 'bo-banner is-err'
+      : message.type === 'warn'
+        ? 'bo-banner is-warn'
+        : 'bo-banner is-ok'
+    : '';
+
   return (
-    <div>
-      <div style={{ marginBottom: 20 }}>
-        <div className="bo-crumb">
-          <span>Tham số hệ thống</span>
-          <span>/</span>
-          <span className="bo-sub-sm">Tỷ Giá Quy Đổi</span>
+    <div className="bo-page">
+      <div className="bo-header-row bordered">
+        <div>
+          <div className="bo-crumb">
+            <span>Tham số hệ thống</span>
+            <span>/</span>
+            <span className="bo-sub-sm">Tỷ Giá Quy Đổi</span>
+          </div>
+          <h1 className="bo-title">TỶ GIÁ QUY ĐỔI NGOẠI TỆ (HDSD 2.2.6)</h1>
+          <p className="bo-sub-sm">
+            Tỷ giá quy đổi sang VND dùng cho ký quỹ và báo cáo.{' '}
+            <span className="bo-cur">Tiền: nhập và hiển thị dạng chuỗi 4 chữ số</span>, có khóa lạc quan
+            khi lưu.
+          </p>
         </div>
-        <h1 style={{ margin: 0, fontSize: 20, fontWeight: 700 }}>
-          TỶ GIÁ QUY ĐỔI NGOẠI TỆ (HDSD 2.2.6)
-        </h1>
-        <p style={{ margin: '4px 0 0', fontSize: 13, color: 'var(--text-secondary, #848e9c)' }}>
-          Tỷ giá quy đổi sang VND dùng cho ký quỹ và báo cáo.{' '}
-          <b style={{ color: '#fcd535' }}>Tiền — nhập &amp; hiển thị dạng chuỗi 4 chữ số</b>, có
-          khóa lạc quan khi lưu.
-        </p>
       </div>
 
       {message && (
-        <div
-          role="alert"
-          style={{
-            marginBottom: 12, padding: '8px 12px', borderRadius: 4, fontSize: 13,
-            background: message.type === 'error' ? 'rgba(246,70,93,0.12)' : 'rgba(14,203,129,0.12)',
-            color: message.type === 'error' ? '#f6465d' : '#0ecb81',
-          }}
-        >
+        <div role="alert" className={bannerClass}>
           {message.text}
         </div>
       )}
 
-      <div
-        style={{
-          background: 'var(--surface-card-dark, #1e2329)',
-          border: '1px solid var(--hairline-on-dark, #2b3139)',
-          borderRadius: 'var(--radius-md, 8px)',
-          padding: 20,
-        }}
-      >
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-          <div style={{ fontSize: 14, fontWeight: 600 }}>BẢNG TỶ GIÁ</div>
-          <div style={{ display: 'flex', gap: 8 }}>
-            <button
-              onClick={openCreate}
-              style={{
-                padding: '8px 12px', fontSize: 13, borderRadius: 4, cursor: 'pointer',
-                background: '#0ecb81', color: '#000000', fontWeight: 600, border: 'none',
-              }}
-            >
-              Tạo mới
-            </button>
-            <button
-              onClick={() => void handleExport()}
-              disabled={exporting || loading}
-              style={{
-                padding: '8px 12px', fontSize: 13, borderRadius: 4,
-                cursor: exporting || loading ? 'not-allowed' : 'pointer',
-                background: 'transparent', color: '#0ecb81', border: '1px solid #0ecb81',
-                opacity: exporting || loading ? 0.6 : 1,
-              }}
-            >
-              {exporting ? 'Đang kết xuất…' : 'Kết xuất'}
-            </button>
-            <button
-              onClick={() => void load()}
-              disabled={loading}
-              style={{
-                padding: '8px 12px', fontSize: 13, borderRadius: 4, cursor: 'pointer',
-                background: 'transparent', color: '#eaecef', border: '1px solid #2b3139',
-              }}
-            >
-              {loading ? 'Đang tải…' : 'Tải lại'}
-            </button>
-          </div>
+      <div className="bo-header-row">
+        <div className="bo-h2">BẢNG TỶ GIÁ</div>
+        <div className="bo-row">
+          <button onClick={openCreate} className="bo-btn is-primary is-lg">
+            Tạo mới
+          </button>
+          <button
+            onClick={() => void handleExport()}
+            disabled={exporting || loading}
+            className="bo-btn is-ghost"
+          >
+            {exporting ? 'Đang kết xuất...' : 'Kết xuất'}
+          </button>
+          <button onClick={() => void load()} disabled={loading} className="bo-btn is-ghost">
+            {loading ? 'Đang tải...' : 'Tải lại'}
+          </button>
         </div>
+      </div>
 
-        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13, textAlign: 'left' }}>
+      <div className="bo-table-wrap">
+        <table className="bo-table">
           <thead>
-            <tr style={{ borderBottom: '1px solid #2b3139', color: '#848e9c', fontSize: 11 }}>
-              <th style={{ padding: 12, width: 120 }}>Thao tác</th>
-              <th style={{ padding: 12 }}>Nguyên tệ</th>
-              <th style={{ padding: 12 }}>Tỷ giá quy đổi</th>
-              <th style={{ padding: 12 }}>Tỷ giá mua</th>
-              <th style={{ padding: 12 }}>Tỷ giá bán</th>
-              <th style={{ padding: 12 }}>Trạng thái</th>
+            <tr>
+              <th style={{ width: 120 }}>Thao tác</th>
+              <th>Nguyên tệ</th>
+              <th>Tỷ giá quy đổi</th>
+              <th>Tỷ giá mua</th>
+              <th>Tỷ giá bán</th>
+              <th>Trạng thái</th>
             </tr>
-            <tr style={{ borderBottom: '1px solid #2b3139' }}>
-              <th style={{ padding: '0 12px 8px' }} />
+            <tr>
+              <th style={{ padding: '0 16px 8px' }} />
               {filterCell('code', 'nguyên tệ')}
               {filterCell('exchange', 'tỷ giá quy đổi')}
               {filterCell('buy', 'tỷ giá mua')}
@@ -326,38 +330,36 @@ export default function CurrencyPage() {
           <tbody>
             {loading && (
               <tr>
-                <td colSpan={6} style={{ padding: 24, textAlign: 'center', color: '#848e9c' }}>
-                  Đang tải dữ liệu từ máy chủ…
+                <td colSpan={6} className="bo-empty">
+                  Đang tải dữ liệu từ máy chủ...
                 </td>
               </tr>
             )}
             {!loading && rows.length === 0 && (
               <tr>
-                <td colSpan={6} style={{ padding: 24, textAlign: 'center', color: '#848e9c' }}>
+                <td colSpan={6} className="bo-empty">
                   Chưa khai báo tỷ giá nào.
                 </td>
               </tr>
             )}
             {!loading && rows.length > 0 && filtered.length === 0 && (
               <tr>
-                <td colSpan={6} style={{ padding: 24, textAlign: 'center', color: '#848e9c' }}>
+                <td colSpan={6} className="bo-empty">
                   Không có dòng nào khớp bộ lọc.
                 </td>
               </tr>
             )}
             {!loading &&
               filtered.map((r) => (
-                <tr key={r.currency_code} style={{ borderBottom: '1px solid #2b3139' }}>
-                  <td style={{ padding: 12 }}>
-                    <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                <tr key={r.currency_code}>
+                  <td>
+                    <div className="bo-row">
                       <button
                         onClick={() => openEdit(r)}
                         aria-label={`Sửa ${r.currency_code}`}
                         title="Sửa"
-                        style={{
-                          padding: '4px 6px', borderRadius: 4, cursor: 'pointer',
-                          background: '#0ecb81', border: 'none', color: '#000000', lineHeight: 0,
-                        }}
+                        className="bo-btn is-sm"
+                        style={{ minHeight: 28 }}
                       >
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                           <path d="M12 20h9" />
@@ -369,12 +371,8 @@ export default function CurrencyPage() {
                         disabled={deletingCode === r.currency_code}
                         aria-label={`Xoá ${r.currency_code}`}
                         title="Xoá"
-                        style={{
-                          padding: '4px 6px', borderRadius: 4, cursor: 'pointer',
-                          background: 'transparent', border: '1px solid #2b3139',
-                          color: '#f6465d', lineHeight: 0,
-                          opacity: deletingCode === r.currency_code ? 0.6 : 1,
-                        }}
+                        className="bo-btn is-sm down"
+                        style={{ minHeight: 28 }}
                       >
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                           <path d="M3 6h18" />
@@ -385,156 +383,110 @@ export default function CurrencyPage() {
                       </button>
                     </div>
                   </td>
-                  <td style={{ padding: 12, fontFamily: 'monospace', fontWeight: 700, color: '#fcd535' }}>
-                    {r.currency_code}
-                  </td>
-                  <td style={{ padding: 12, ...TABULAR }}>{fmtMoney(r.exchange_rate)}</td>
-                  <td style={{ padding: 12, ...TABULAR }}>{fmtMoney(r.buy_rate)}</td>
-                  <td style={{ padding: 12, ...TABULAR }}>{fmtMoney(r.sell_rate)}</td>
-                  <td style={{ padding: 12 }}>
+                  <td className="bo-code-primary">{r.currency_code}</td>
+                  <td className="num">{fmtMoney(r.exchange_rate)}</td>
+                  <td className="num">{fmtMoney(r.buy_rate)}</td>
+                  <td className="num">{fmtMoney(r.sell_rate)}</td>
+                  <td>
                     <span className={`bo-pill ${pillClass(r.status)}`}>{statusLabel(r.status)}</span>
                   </td>
                 </tr>
               ))}
           </tbody>
         </table>
-
-        {!loading && rows.length > 0 && (
-          <div style={{ marginTop: 12, textAlign: 'right', fontSize: 12, color: '#848e9c' }}>
-            Tổng: {filtered.length} tỷ giá
-          </div>
-        )}
       </div>
 
-      {form && (
-        <div
-          style={{
-            position: 'fixed', inset: 0, zIndex: 50,
-            display: 'flex', alignItems: 'center', justifyContent: 'center',
-            backgroundColor: 'rgba(0,0,0,0.7)', padding: 16, overflowY: 'auto',
-          }}
-        >
-          <div
-            style={{
-              width: '100%', maxWidth: 512, borderRadius: 'var(--radius-xl, 12px)',
-              border: '1px solid var(--hairline-on-dark, #2b3139)',
-              background: 'var(--surface-card-dark, #1e2329)', padding: 24,
-            }}
-          >
-            <div
-              style={{
-                display: 'flex', alignItems: 'center', gap: 12,
-                background: '#0ecb81', color: '#000000', marginBottom: 16,
-                borderRadius: 'var(--radius-lg, 8px)', padding: '12px 16px',
-              }}
-            >
-              <h3 style={{ fontSize: 18, fontWeight: 700, margin: 0, color: '#000000' }}>
-                {form.mode === 'create' ? 'Tạo tỷ giá nguyên tệ' : 'Sửa tỷ giá nguyên tệ'}
-              </h3>
-            </div>
+      {!loading && rows.length > 0 && (
+        <div className="bo-right bo-sub-sm">Tổng: {filtered.length} tỷ giá</div>
+      )}
 
-            <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      {form && (
+        <div className="modal-overlay">
+          <div className="modal-card">
+            <h3 className="bo-h4">
+              {form.mode === 'create' ? 'Tạo tỷ giá nguyên tệ' : 'Sửa tỷ giá nguyên tệ'}
+            </h3>
+
+            <form onSubmit={handleSubmit} className="bo-stack-sm">
               <div>
-                <label htmlFor="fx-code" style={{ display: 'block', fontSize: 12, color: 'var(--text-muted, #707a8a)', marginBottom: 4 }}>
-                  Nguyên tệ <span style={{ color: '#f6465d' }}>*</span>
+                <label htmlFor="fx-code" className="bo-label">
+                  Nguyên tệ (*)
                 </label>
                 <input
                   id="fx-code"
+                  className="bo-field"
                   value={form.code}
                   onChange={(e) => setForm({ ...form, code: e.target.value })}
                   disabled={form.mode === 'edit'}
                   autoFocus={form.mode === 'create'}
                   required
                   placeholder="VD: USD"
-                  style={{
-                    ...modalInputStyle,
-                    ...(form.mode === 'edit'
-                      ? { background: '#181a20', color: '#848e9c', cursor: 'not-allowed' }
-                      : {}),
-                  }}
                 />
               </div>
 
               <div>
-                <label htmlFor="fx-exchange" style={{ display: 'block', fontSize: 12, color: 'var(--text-muted, #707a8a)', marginBottom: 4 }}>
-                  Tỷ giá quy đổi <span style={{ color: '#f6465d' }}>*</span>
+                <label htmlFor="fx-exchange" className="bo-label">
+                  Tỷ giá quy đổi (*)
                 </label>
                 <input
                   id="fx-exchange"
+                  className="bo-field tabular-nums"
                   value={form.exchange}
                   onChange={(e) => setForm({ ...form, exchange: e.target.value })}
                   autoFocus={form.mode === 'edit'}
                   required
                   placeholder="25400.0000"
-                  style={{ ...modalInputStyle, ...TABULAR }}
                 />
               </div>
 
               <div>
-                <label htmlFor="fx-buy" style={{ display: 'block', fontSize: 12, color: 'var(--text-muted, #707a8a)', marginBottom: 4 }}>
-                  Tỷ giá mua <span style={{ color: '#f6465d' }}>*</span>
+                <label htmlFor="fx-buy" className="bo-label">
+                  Tỷ giá mua (*)
                 </label>
                 <input
                   id="fx-buy"
+                  className="bo-field tabular-nums"
                   value={form.buy}
                   onChange={(e) => setForm({ ...form, buy: e.target.value })}
                   required
                   placeholder="25350.0000"
-                  style={{ ...modalInputStyle, ...TABULAR }}
                 />
               </div>
 
               <div>
-                <label htmlFor="fx-sell" style={{ display: 'block', fontSize: 12, color: 'var(--text-muted, #707a8a)', marginBottom: 4 }}>
-                  Tỷ giá bán <span style={{ color: '#f6465d' }}>*</span>
+                <label htmlFor="fx-sell" className="bo-label">
+                  Tỷ giá bán (*)
                 </label>
                 <input
                   id="fx-sell"
+                  className="bo-field tabular-nums"
                   value={form.sell}
                   onChange={(e) => setForm({ ...form, sell: e.target.value })}
                   required
                   placeholder="25450.0000"
-                  style={{ ...modalInputStyle, ...TABULAR }}
                 />
               </div>
 
               {formErr && (
                 <div
                   role="alert"
-                  style={{
-                    padding: 12, fontSize: 13, borderRadius: 'var(--radius-lg, 8px)',
-                    background: 'rgba(246,70,93,0.12)', color: '#f6465d',
-                    border: '1px solid rgba(246,70,93,0.4)',
-                  }}
+                  className={formErr.kind === 'warn' ? 'bo-banner is-warn' : 'bo-banner is-err'}
                 >
-                  {formErr}
+                  {formErr.text}
                 </div>
               )}
 
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 12, paddingTop: 8 }}>
+              <div className="bo-row" style={{ justifyContent: 'flex-end' }}>
                 <button
                   type="button"
                   onClick={() => setForm(null)}
                   disabled={submitting}
-                  style={{
-                    padding: '8px 16px', background: 'var(--surface-elevated-dark, #2b3139)',
-                    color: 'var(--text-muted-strong, #929aa5)', fontWeight: 500,
-                    borderRadius: 'var(--radius-lg, 8px)', fontSize: 14,
-                    opacity: submitting ? 0.6 : 1, cursor: submitting ? 'not-allowed' : 'pointer',
-                  }}
+                  className="bo-btn is-ghost"
                 >
                   Đóng
                 </button>
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  style={{
-                    padding: '8px 20px', background: '#0ecb81', color: '#000000',
-                    fontWeight: 700, borderRadius: 'var(--radius-lg, 8px)', fontSize: 14,
-                    opacity: submitting ? 0.7 : 1, cursor: submitting ? 'wait' : 'pointer',
-                  }}
-                >
-                  {submitting ? 'Đang lưu…' : 'Chấp nhận'}
+                <button type="submit" disabled={submitting} className="bo-btn is-primary is-lg">
+                  {submitting ? 'Đang lưu...' : 'Chấp nhận'}
                 </button>
               </div>
             </form>
@@ -544,10 +496,3 @@ export default function CurrencyPage() {
     </div>
   );
 }
-
-const modalInputStyle: React.CSSProperties = {
-  width: '100%', padding: '10px 12px', fontSize: 14,
-  color: 'var(--text-body, #eaecef)', background: '#0b0e11',
-  border: '1px solid var(--hairline-on-dark, #2b3139)',
-  borderRadius: 'var(--radius-lg, 8px)', fontFamily: 'inherit',
-};

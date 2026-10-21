@@ -509,6 +509,11 @@ select:focus {
 }
 .bo-field::placeholder { color: var(--text-muted, #707a8a); }
 .bo-field:focus { border-color: var(--primary, #fcd535); }
+/* FDS §5.1: focus ring cho input + button (trước chỉ đổi viền) */
+.bo-field:focus-visible,
+.bo-btn:focus-visible { outline: none; box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.5); }
+/* FDS §2.2 shape lock: "Search input → --radius-lg (8px)" (ô lọc trong bảng tham số) */
+.bo-field.is-search { border-radius: var(--radius-lg, 8px); padding: 4px 8px; font-size: 12px; }
 .bo-field:disabled { opacity: 0.6; cursor: not-allowed; }
 .bo-check { width: 16px; height: 16px; accent-color: var(--primary, #fcd535); }
 .bo-btn {
@@ -538,6 +543,8 @@ select:focus {
 }
 .bo-btn.is-ghost:hover { color: var(--text-on-dark, #ffffff); }
 .bo-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+/* FDS §9.3: primary CTA tối thiểu 40x40 (h-10) */
+.bo-btn.is-lg { min-height: 40px; }
 .bo-pill {
   display: inline-block;
   padding: 2px 10px;
