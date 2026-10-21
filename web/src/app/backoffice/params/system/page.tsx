@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  getSystemParam,
   listSystemParams,
   saveSystemParam,
   createSystemParam,
@@ -76,10 +77,25 @@ export default function SystemParamsPage() {
     return () => clearTimeout(t);
   }, [message]);
 
+  /**
+   * Sau 409 (chế độ SỬA): nạp lại `version_id` của dòng để lần bấm "Chấp nhận"
+   * sau dùng version MỚI. Nếu không, modal kẹt 409 mãi (gửi lại version cũ).
+   */
+  const refreshVersion = async (code: string) => {
+    try {
+      const fresh = await getSystemParam(code, undefined);
+      setForm((f) => (f && f.mode === 'edit' && f.key === code ? { ...f, versionId: fresh.version_id } : f));
+    } catch {
+      /* dòng đã bị xoá ⇒ để người dùng tự xử lý */
+    }
+    void load();
+  };
+
   const reportError = useCallback(
     (err: unknown) => {
       if (err instanceof UsersApiError && err.httpStatus === 409) {
-        setMessage({ text: 'Dữ liệu đã thay đổi, đang tải lại...', type: 'warn' });
+        // Copy lấy từ server (409 gộp version lệch / mã trùng) — đừng bỏ mất.
+        setMessage({ text: err.message || 'Dữ liệu đã thay đổi, đang tải lại...', type: 'warn' });
         void load();
         return;
       }
@@ -129,7 +145,12 @@ export default function SystemParamsPage() {
         setMessage({ text: `Đã tạo tham số ${key}`, type: 'success' });
         await load();
       } catch (err) {
-        setFormErr({ text: errText(err), kind: 'error' });
+        // 409 ở chế độ TẠO = mã đã tồn tại ⇒ lỗi NGƯỜI DÙNG (đỏ) + message server.
+        if (err instanceof UsersApiError && err.httpStatus === 409) {
+          setFormErr({ text: err.message || 'Mã tham số đã tồn tại.', kind: 'error' });
+        } else {
+          setFormErr({ text: errText(err), kind: 'error' });
+        }
       } finally {
         setSubmitting(false);
       }
@@ -157,8 +178,13 @@ export default function SystemParamsPage() {
       // FDS §10.3: 409 (optimistic lock) không phải lỗi người dùng ⇒ banner CẢNH
       // BÁO (vàng), không đỏ; modal giữ mở để người dùng thấy lý do.
       if (err instanceof UsersApiError && err.httpStatus === 409) {
-        setFormErr({ text: 'Dữ liệu đã thay đổi, đang tải lại...', kind: 'warn' });
-        void load();
+        // Server gộp HAI nguyên nhân vào cùng mã 409: version lệch (SỬA) và mã
+        // đã tồn tại (TẠO). Phân biệt bằng mode của form:
+        //   TẠO ⇒ lỗi NGƯỜI DÙNG (đỏ, phải đổi mã);
+        //   SỬA ⇒ xung đột phiên bản (vàng) + nạp lại `version_id` để bấm
+        //   "Chấp nhận" lần sau KHÔNG kẹt 409 mãi.
+        setFormErr({ text: err.message || 'Dữ liệu đã thay đổi, đang tải lại...', kind: 'warn' });
+        void refreshVersion(key);
         return;
       }
       setFormErr({ text: errText(err), kind: 'error' });
