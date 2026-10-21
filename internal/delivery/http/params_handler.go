@@ -525,20 +525,37 @@ func (h *ParamsHandler) fxRateFor(ctx context.Context, currencyCode string) (dec
 	if err != nil {
 		return decimal.Zero, "Không đọc được tỷ giá quy đổi: " + err.Error()
 	}
+	// Số "tỷ giá quy đổi" = `exchange_rate` (KHÔNG phải `buy_rate`).
+	// Chỉ dùng dòng **ACTIVE**; nhiều dòng cùng tiền tệ ⇒ lấy dòng
+	// `effective_date` mới nhất.
+	rate, ok := pickActiveFXRate(rates, currencyCode)
+	if !ok && currencyCode == "CYN" {
+		// Đặc tả ghi "CYN" nhưng bảng tỷ giá dùng "CNY" (ISO 4217) ⇒ fallback.
+		rate, ok = pickActiveFXRate(rates, "CNY")
+	}
+	if !ok {
+		return decimal.Zero, "Chưa có tỷ giá quy đổi đang áp dụng cho " + currencyCode + " — hãy khai báo ở Tỷ giá nguyên tệ trước"
+	}
+	return rate, ""
+}
+
+// pickActiveFXRate chọn tỷ giá ACTIVE mới nhất cho một mã tiền.
+func pickActiveFXRate(rates []entity.CurrencyExchangeRate, code string) (decimal.Decimal, bool) {
+	var best entity.CurrencyExchangeRate
+	found := false
 	for _, r := range rates {
-		if r.CurrencyCode == currencyCode {
-			return r.ExchangeRate, ""
+		if r.CurrencyCode != code || r.Status != "ACTIVE" {
+			continue
+		}
+		if !found || r.EffectiveDate.After(best.EffectiveDate) {
+			best = r
+			found = true
 		}
 	}
-	// Đặc tả ghi "CYN" nhưng bảng tỷ giá dùng "CNY" (ISO 4217) ⇒ fallback.
-	if currencyCode == "CYN" {
-		for _, r := range rates {
-			if r.CurrencyCode == "CNY" {
-				return r.ExchangeRate, ""
-			}
-		}
+	if !found {
+		return decimal.Zero, false
 	}
-	return decimal.Zero, "Chưa có tỷ giá quy đổi cho " + currencyCode + " — hãy khai báo ở Tỷ giá nguyên tệ trước"
+	return best.ExchangeRate, true
 }
 
 // DeleteCommodity xoá vật lý dòng hàng hóa (09-38) — version-guard.

@@ -726,8 +726,13 @@ RETURNING version_id`
 
 // DeleteContract xoá vật lý dòng hợp đồng (09-39) — mirror DeleteCommodity.
 func (r *PgProductConfigRepository) DeleteContract(ctx context.Context, code string, versionID int64) error {
+	// `contract_quotes.contract_code` là FK **ON DELETE CASCADE** ⇒ xoá hợp đồng
+	// sẽ **xoá luôn** dữ liệu báo giá (nguồn giá cho market data) mà không báo lỗi.
+	// ⇒ chặn trước: chỉ xoá khi hợp đồng không còn báo giá nào tham chiếu.
 	tag, err := r.pool.Exec(ctx,
-		`DELETE FROM contracts WHERE contract_code = $1 AND version_id = $2`, code, versionID)
+		`DELETE FROM contracts
+		  WHERE contract_code = $1 AND version_id = $2
+		    AND NOT EXISTS (SELECT 1 FROM contract_quotes WHERE contract_code = $1)`, code, versionID)
 	if err != nil {
 		if isForeignKeyViolation(err) {
 			return persistence.ErrReferenced
@@ -740,7 +745,25 @@ func (r *PgProductConfigRepository) DeleteContract(ctx context.Context, code str
 	if _, err := r.GetContract(ctx, code); err != nil {
 		return err
 	}
+	// Hợp đồng vẫn còn ⇒ chặn xoá (báo giá tham chiếu) thay vì để FK CASCADE âm thầm.
+	quoted, qerr := r.contractHasQuotes(ctx, code)
+	if qerr != nil {
+		return qerr
+	}
+	if quoted {
+		return persistence.ErrReferenced
+	}
 	return persistence.ErrOptimisticLocking
+}
+
+// contractHasQuotes báo hợp đồng còn dữ liệu báo giá tham chiếu không.
+func (r *PgProductConfigRepository) contractHasQuotes(ctx context.Context, code string) (bool, error) {
+	var n int
+	if err := r.pool.QueryRow(ctx,
+		`SELECT count(*) FROM contract_quotes WHERE contract_code = $1`, code).Scan(&n); err != nil {
+		return false, err
+	}
+	return n > 0, nil
 }
 
 // ── 9. AccountTypes (3) ───────────────────────────────────────────────────────

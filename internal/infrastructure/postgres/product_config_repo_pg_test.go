@@ -1054,3 +1054,68 @@ func TestPgContract_DeleteVersionGuard(t *testing.T) {
 		t.Fatalf("dòng dev seed ZLEK25 phải còn: %v", err)
 	}
 }
+
+// TestPgContract_DeleteChoHienTaiBaoGia — hợp đồng **còn báo giá** thì KHÔNG
+// được xoá (09-39 UNIFY follow-up).
+//
+// `contract_quotes.contract_code` là FK **ON DELETE CASCADE** ⇒ `DELETE FROM contracts`
+// sẽ xoá luôn dòng báo giá (nguồn giá cho market data) mà KHÔNG báo lỗi ⇒ mất dữ liệu
+// im lặng. Guard: chỉ xoá khi hợp đồng không còn báo giá nào tham chiếu.
+func TestPgContract_DeleteChoHienTaiBaoGia(t *testing.T) {
+	pool := requirePostgres(t)
+	ctx := context.Background()
+	const code = "ZTSTQT39"
+	const commCode = "ZTSTHQ39"
+
+	pg := NewPgProductConfigRepository(pool)
+	comm := &entity.CommodityConfig{
+		CommodityCode: commCode, CommodityName: "HH test", CommodityGroup: "AGRICULTURE",
+		Exchange: "CBOT", MinTickStep: decimal.RequireFromString("0.0001"),
+		PriceQuoteUnit: decimal.RequireFromString("1.0000"), CurrencyCode: "USD",
+		MarginOriginalCurrency: decimal.RequireFromString("100.0000"), Status: "ACTIVE",
+		PriceLimitType: "ABSOLUTE", PriceLimitValue: decimal.RequireFromString("500"),
+		Lot: 1, MinQty: 1,
+	}
+	if err := pg.SaveCommodity(ctx, comm); err != nil {
+		t.Fatalf("seed hang hoa: %v", err)
+	}
+	ltd := time.Date(2025, 5, 20, 0, 0, 0, 0, time.UTC)
+	contract := &entity.ContractConfig{
+		ContractCode: code, CommodityCode: commCode, ContractName: "HD co bao gia",
+		LastTradingDay: &ltd,
+		Status:         "PENDING_TRADING", ExpiryMonth: 5, ExpiryYear: 2025,
+		FloorPrice:      decimal.RequireFromString("650.0000"),
+		CeilingPrice:    decimal.RequireFromString("1450.0000"),
+		SettlementPrice: decimal.RequireFromString("1040.5000"),
+		ReferencePrice:  decimal.RequireFromString("1040.5000"),
+	}
+	if err := pg.SaveContract(ctx, contract); err != nil {
+		t.Fatalf("save hop dong: %v", err)
+	}
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO contract_quotes (contract_code, last_price, bid_price, ask_price, volume)
+		 VALUES ($1, 1040.5000, 1040.0000, 1041.0000, 10.0000)`, code); err != nil {
+		t.Fatalf("seed bao gia: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(ctx, `DELETE FROM contract_quotes WHERE contract_code = '`+code+`'`)
+		_, _ = pool.Exec(ctx, `DELETE FROM contracts WHERE contract_code = '`+code+`'`)
+		_, _ = pool.Exec(ctx, `DELETE FROM commodities WHERE commodity_code = '`+commCode+`'`)
+	})
+
+	// Xoá khi còn báo giá ⇒ ErrReferenced (409 ở handler), KHÔNG xoá im lặng.
+	if err := pg.DeleteContract(ctx, code, contract.VersionID); !errors.Is(err, persistence.ErrReferenced) {
+		t.Fatalf("xoá hop dong con bao gia: %v, want ErrReferenced", err)
+	}
+	if _, err := pg.GetContract(ctx, code); err != nil {
+		t.Fatalf("hop dong phai con: %v", err)
+	}
+	var quotes int
+	if err := pool.QueryRow(ctx,
+		`SELECT count(*) FROM contract_quotes WHERE contract_code = $1`, code).Scan(&quotes); err != nil {
+		t.Fatalf("dem bao gia: %v", err)
+	}
+	if quotes != 1 {
+		t.Fatalf("du lieu bao gia bi xoa (%d dong) — FK CASCADE khong duoc chay", quotes)
+	}
+}
