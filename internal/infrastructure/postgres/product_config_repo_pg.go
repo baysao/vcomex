@@ -726,13 +726,19 @@ RETURNING version_id`
 
 // DeleteContract xoá vật lý dòng hợp đồng (09-39) — mirror DeleteCommodity.
 func (r *PgProductConfigRepository) DeleteContract(ctx context.Context, code string, versionID int64) error {
-	// `contract_quotes.contract_code` là FK **ON DELETE CASCADE** ⇒ xoá hợp đồng
-	// sẽ **xoá luôn** dữ liệu báo giá (nguồn giá cho market data) mà không báo lỗi.
-	// ⇒ chặn trước: chỉ xoá khi hợp đồng không còn báo giá nào tham chiếu.
+	// Xoá hợp đồng có 2 bảng con mà FK **CASCADE** ⇒ xoá luôn dữ liệu con mà
+	// KHÔNG báo lỗi:
+	//   - `contract_quotes` (báo giá — nguồn giá cho market data): CASCADE từ
+	//     `16_21_fix_customer_quote_cascade.up.sql`.
+	//   - `positions` (vị thế): CASCADE theo `migrations/07_19_positions.up.sql`.
+	// Lưu ý: dev DB đã bị hand-patch thành NO ACTION cho `positions` ⇒ đọc
+	// delete-action từ DDL migration, không chỉ từ dev DB. Guard ở đây độc lập
+	// FK action ⇒ an toàn trên cả DB lẫn DB dựng lại từ migration.
 	tag, err := r.pool.Exec(ctx,
 		`DELETE FROM contracts
 		  WHERE contract_code = $1 AND version_id = $2
-		    AND NOT EXISTS (SELECT 1 FROM contract_quotes WHERE contract_code = $1)`, code, versionID)
+		    AND NOT EXISTS (SELECT 1 FROM contract_quotes WHERE contract_code = $1)
+		    AND NOT EXISTS (SELECT 1 FROM positions WHERE contract_code = $1)`, code, versionID)
 	if err != nil {
 		if isForeignKeyViolation(err) {
 			return persistence.ErrReferenced
@@ -745,22 +751,24 @@ func (r *PgProductConfigRepository) DeleteContract(ctx context.Context, code str
 	if _, err := r.GetContract(ctx, code); err != nil {
 		return err
 	}
-	// Hợp đồng vẫn còn ⇒ chặn xoá (báo giá tham chiếu) thay vì để FK CASCADE âm thầm.
-	quoted, qerr := r.contractHasQuotes(ctx, code)
-	if qerr != nil {
-		return qerr
+	// Hợp đồng vẫn còn ⇒ chặn xoá (báo giá / vị thế tham chiếu) thay vì để FK
+	// CASCADE âm thầm.
+	referenced, rerr := r.contractHasReferences(ctx, code)
+	if rerr != nil {
+		return rerr
 	}
-	if quoted {
+	if referenced {
 		return persistence.ErrReferenced
 	}
 	return persistence.ErrOptimisticLocking
 }
 
-// contractHasQuotes báo hợp đồng còn dữ liệu báo giá tham chiếu không.
-func (r *PgProductConfigRepository) contractHasQuotes(ctx context.Context, code string) (bool, error) {
+// contractHasReferences báo hợp đồng còn dữ liệu con tham chiếu (báo giá, vị thế).
+func (r *PgProductConfigRepository) contractHasReferences(ctx context.Context, code string) (bool, error) {
 	var n int
 	if err := r.pool.QueryRow(ctx,
-		`SELECT count(*) FROM contract_quotes WHERE contract_code = $1`, code).Scan(&n); err != nil {
+		`SELECT (SELECT count(*) FROM contract_quotes WHERE contract_code = $1)
+		      + (SELECT count(*) FROM positions WHERE contract_code = $1)`, code).Scan(&n); err != nil {
 		return false, err
 	}
 	return n > 0, nil

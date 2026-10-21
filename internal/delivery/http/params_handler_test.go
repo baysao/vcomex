@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/shopspring/decimal"
 
@@ -1108,5 +1109,60 @@ func TestTradingMember_DuplicateCreateIsRejected(t *testing.T) {
 		"admin-1", entity.UserRoleAdmin)
 	if rows, _ := list["data"].([]any); len(rows) != 1 {
 		t.Fatalf("phải còn đúng 1 dòng (không ghi đè), thực tế %d", len(rows))
+	}
+}
+
+// AC-3 (09-39 UNIFY follow-up): `fxRateFor` chỉ dùng tỷ giá **ACTIVE** và
+// lấy dòng `effective_date` mới nhất.
+func TestPickActiveFXRate(t *testing.T) {
+	old := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+	recent := time.Date(2025, 6, 1, 0, 0, 0, 0, time.UTC)
+
+	// Không có dòng nào ACTIVE cho mã đó ⇒ false.
+	if _, ok := pickActiveFXRate(nil, "USD"); ok {
+		t.Fatalf("pickActiveFXRate(nil) phai tra false")
+	}
+	// Dòng INACTIVE bị bỏ qua.
+	inactive := entity.CurrencyExchangeRate{
+		CurrencyCode: "USD", ExchangeRate: decimal.RequireFromString("25000.0000"),
+		Status: "INACTIVE", EffectiveDate: recent,
+	}
+	if _, ok := pickActiveFXRate([]entity.CurrencyExchangeRate{inactive}, "USD"); ok {
+		t.Fatalf("dong INACTIVE khong duoc dung lam ty gia")
+	}
+	// Nhiều dòng ACTIVE ⇒ lấy `effective_date` mới nhất.
+	older := entity.CurrencyExchangeRate{
+		CurrencyCode: "USD", ExchangeRate: decimal.RequireFromString("24000.0000"),
+		Status: "ACTIVE", EffectiveDate: old,
+	}
+	newer := entity.CurrencyExchangeRate{
+		CurrencyCode: "USD", ExchangeRate: decimal.RequireFromString("25000.0000"),
+		Status: "ACTIVE", EffectiveDate: recent,
+	}
+	rate, ok := pickActiveFXRate([]entity.CurrencyExchangeRate{older, newer}, "USD")
+	if !ok {
+		t.Fatalf("phai tim thay ty gia ACTIVE")
+	}
+	if !rate.Equal(decimal.RequireFromString("25000.0000")) {
+		t.Fatalf("phai lay dong effective_date moi nhat, got %s", rate)
+	}
+}
+
+// AC-3: hàng hóa không tính được ký quỹ VND khi tỷ giá đã ngừng áp dụng.
+func TestCommodity_RejectsInactiveFXRate(t *testing.T) {
+	mux, repo := newParamsTestMuxWithRepo()
+	seedContractCommodity(t, repo, "ZTS")
+	rate := &entity.CurrencyExchangeRate{
+		CurrencyCode: "USD", ExchangeRate: decimal.RequireFromString("25000.0000"),
+		BuyRate: decimal.RequireFromString("25450.0000"), SellRate: decimal.RequireFromString("25660.0000"),
+		Status: "INACTIVE",
+	}
+	if err := repo.SaveFXRate(context.Background(), rate); err != nil {
+		t.Fatalf("seed ty gia: %v", err)
+	}
+	code, _, resp := paramsCall(t, mux, "PUT", "/api/v1/backoffice/params/commodities/ZTSK25",
+		contractValidBody(), "maker-1", entity.UserRoleMaker)
+	if code != http.StatusBadRequest {
+		t.Fatalf("ty gia INACTIVE phai bi tu choi: status = %d, want 400 (body %v)", code, resp)
 	}
 }
