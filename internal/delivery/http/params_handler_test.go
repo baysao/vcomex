@@ -661,3 +661,21 @@ func TestTradingMember_ExportRouteIsNotTreatedAsID(t *testing.T) {
 		t.Fatalf("GET /members/export: status = %d, want 200 (body %v)", code, resp)
 	}
 }
+
+// 09-36 reflect: tạo trùng Mã mà client KHÔNG chặn (bỏ guard UI) ⇒ 400 với
+// thông điệp version, KHÔNG phải 500 và KHÔNG ghi đè dòng cũ.
+func TestTradingMember_DuplicateCreateIsRejected(t *testing.T) {
+	mux := newParamsTestMux()
+	paramsCall(t, mux, "PUT", paramsMemberPath+"990060", memberCreateBody(),
+		"maker-1", entity.UserRoleMaker)
+	code, _, resp := paramsCall(t, mux, "PUT", paramsMemberPath+"990060", memberCreateBody(),
+		"maker-1", entity.UserRoleMaker)
+	if code != http.StatusBadRequest {
+		t.Fatalf("tạo trùng mã: status = %d, want 400 (body %v)", code, resp)
+	}
+	_, _, list := paramsCall(t, mux, "GET", "/api/v1/backoffice/params/members", nil,
+		"admin-1", entity.UserRoleAdmin)
+	if rows, _ := list["data"].([]any); len(rows) != 1 {
+		t.Fatalf("phải còn đúng 1 dòng (không ghi đè), thực tế %d", len(rows))
+	}
+}

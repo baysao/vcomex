@@ -344,7 +344,7 @@ func (r *PgProductConfigRepository) GetTradingMember(ctx context.Context, code s
 }
 
 func (r *PgProductConfigRepository) ListTradingMembers(ctx context.Context) ([]entity.TradingMember, error) {
-	rows, err := r.pool.Query(ctx, `SELECT `+memberColumns+` FROM trading_members ORDER BY id`)
+	rows, err := r.pool.Query(ctx, `SELECT `+memberColumns+` FROM trading_members ORDER BY member_code`)
 	if err != nil {
 		return nil, err
 	}
@@ -377,6 +377,13 @@ RETURNING version_id`
 		member.MakerID, member.CheckerID, member.ApprovedAt,
 		nullTime(member.CreatedAt), nullTime(member.UpdatedAt), member.VersionID)
 	if err != nil {
+		// 23505: trùng `member_code` (UNIQUE) HOẶC trùng `id` (PK) — khoá tự nhiên
+		// là `member_code` nên `ON CONFLICT (member_code)` không bắt được case PK.
+		// Trả sentinel chung ⇒ HTTP 409 thay vì 500 (09-36 reflect).
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+			return persistence.ErrDuplicateKey
+		}
 		return err
 	}
 	// RAM gan `UpdatedAt = time.Now()` o SaveTradingMember.

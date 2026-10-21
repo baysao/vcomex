@@ -1566,6 +1566,10 @@ func writeParamsDomainError(w http.ResponseWriter, err error) {
 	case errors.Is(err, persistence.ErrOptimisticLocking):
 		// 409: client đang giữ version cũ → cần đọc lại rồi mới sửa được.
 		WriteError(w, http.StatusConflict, ErrCodeParamsConflict, msg)
+	case errors.Is(err, persistence.ErrDuplicateKey):
+		// 409: khoá tự nhiên (mã) đã tồn tại — trùng UNIQUE ở DB (23505).
+		// Trước đây rơi vào nhánh default ⇒ 500 (09-36 reflect).
+		WriteError(w, http.StatusConflict, ErrCodeParamsConflict, msg)
 	default:
 		WriteError(w, http.StatusInternalServerError, CodeInternalError,
 			"lỗi nội bộ, vui lòng báo lại mã trace_id")

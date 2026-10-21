@@ -908,3 +908,31 @@ func TestPgTradingMember_CompanyNameWidenedMigration(t *testing.T) {
 		t.Fatalf("up lần 2 phải idempotent: %v", err)
 	}
 }
+
+// 09-36 reflect: trùng khoá UNIQUE ở DB phải thành sentinel `ErrDuplicateKey`
+// (handler map sang 409), KHÔNG phải lỗi pgx thô ⇒ 500.
+//
+// Khoá tự nhiên là `member_code` (ON CONFLICT member_code) nhưng `id` là PK ⇒
+// dòng "legacy" (id ≠ member_code) vẫn có thể va PK khi tạo mới ⇒ phải bắt
+// 23505 và trả sentinel chung.
+func TestPgTradingMember_DuplicateKeyReturnsConflict(t *testing.T) {
+	pool := requirePostgres(t)
+	ctx := context.Background()
+	const id = "990099"
+	t.Cleanup(func() {
+		_, _ = pool.Exec(ctx, `DELETE FROM trading_members WHERE id = '`+id+`' OR member_code = '`+id+`' OR member_code = '770099'`)
+	})
+	if _, err := pool.Exec(ctx, `INSERT INTO trading_members
+		(id, member_code, member_type, company_name, status, version_id)
+		VALUES ($1, '770099', 'TRADING_MEMBER', 'Cty legacy', 'ACTIVE', 1)`, id); err != nil {
+		t.Fatalf("insert dòng legacy: %v", err)
+	}
+	pg := NewPgProductConfigRepository(pool)
+	m := &entity.TradingMember{
+		ID: id, MemberCode: id, MemberType: "TRADING_MEMBER",
+		CompanyName: "Cty moi", Status: "ACTIVE", MakerID: "m1",
+	}
+	if err := pg.SaveTradingMember(ctx, m); !errors.Is(err, persistence.ErrDuplicateKey) {
+		t.Fatalf("trùng PK id phải trả ErrDuplicateKey, got %v", err)
+	}
+}
