@@ -424,3 +424,240 @@ func TestFXRate_ExportCSV(t *testing.T) {
 		t.Fatalf("CSV thiếu dòng dữ liệu: %q", text)
 	}
 }
+
+// ── 09-36: Thành viên kinh doanh / môi giới (HDSD 2.2.7) ───────────────────────
+//
+// Khoá nghiệp vụ = Mã thành viên (`member_code`, số). Tất cả chạy trên adapter
+// RAM (`newParamsTestMux`) nên KHÔNG cần DB.
+
+const paramsMemberPath = "/api/v1/backoffice/params/members/"
+
+// memberCreateBody là body tạo mới hợp lệ.
+func memberCreateBody() map[string]any {
+	return map[string]any{
+		"member_type":  "TRADING_MEMBER",
+		"company_name": "Cty Test",
+		"address":      "123 Đường",
+		"phone":        "0901234567",
+		"website":      "https://x.vn",
+		"status":       "ACTIVE",
+	}
+}
+
+// AC-2/AC-5: tạo mới ⇒ 201, mã số giữ nguyên chuỗi, maker = actor (KHÔNG phải
+// giá trị client gửi lên trong body).
+func TestTradingMember_CreateIsValidAndDefaults(t *testing.T) {
+	mux := newParamsTestMux()
+	body := memberCreateBody()
+	body["maker_id"] = "client-gia-mao" // client tự khai maker ⇒ phải bị bỏ qua
+	code, _, resp := paramsCall(t, mux, "PUT", paramsMemberPath+"990001", body,
+		"maker-1", entity.UserRoleMaker)
+	if code != http.StatusCreated {
+		t.Fatalf("tạo thành viên: status = %d, want 201 (body %v)", code, resp)
+	}
+	data, _ := resp["data"].(map[string]any)
+	if got, _ := data["member_code"].(string); got != "990001" {
+		t.Fatalf("member_code = %q, want 990001", got)
+	}
+	if got, _ := data["id"].(string); got != "990001" {
+		t.Fatalf("id = %q, want 990001 (id mirror member_code)", got)
+	}
+	if got, _ := data["status"].(string); got != "ACTIVE" {
+		t.Fatalf("status = %q, want ACTIVE", got)
+	}
+	if got, _ := data["maker_id"].(string); got != "maker-1" {
+		t.Fatalf("maker_id = %q, want maker-1 (actor, KHÔNG phải client)", got)
+	}
+	if got, _ := data["version_id"].(float64); got != 1 {
+		t.Fatalf("version_id = %v, want 1", got)
+	}
+}
+
+// AC-2: Mã trùng ⇒ client chặn; API thì PUT lại mã cũ là SỬA (cần version_id).
+func TestTradingMember_MemberTypeAndStatusAccepted(t *testing.T) {
+	mux := newParamsTestMux()
+	body := memberCreateBody()
+	body["member_type"] = "BROKERAGE_MEMBER"
+	body["status"] = "PAUSED"
+	code, _, resp := paramsCall(t, mux, "PUT", paramsMemberPath+"990002", body,
+		"maker-1", entity.UserRoleMaker)
+	if code != http.StatusCreated {
+		t.Fatalf("status = %d, want 201 (body %v)", code, resp)
+	}
+	data, _ := resp["data"].(map[string]any)
+	if got, _ := data["member_type"].(string); got != "BROKERAGE_MEMBER" {
+		t.Fatalf("member_type = %q, want BROKERAGE_MEMBER", got)
+	}
+	if got, _ := data["status"].(string); got != "PAUSED" {
+		t.Fatalf("status = %q, want PAUSED", got)
+	}
+}
+
+// AC-5: mọi input sai ⇒ 400 với đúng mã lỗi `ERR_PARAMS_001` (không phải 500).
+func TestTradingMember_RejectsInvalidPayload(t *testing.T) {
+	long4000 := strings.Repeat("a", 4001)
+	cases := []struct {
+		name string
+		code string
+		body map[string]any
+	}{
+		{"mã không phải số", "abc", memberCreateBody()},
+		{"mã 21 số", "123456789012345678901", memberCreateBody()},
+		{"loại sai", "990003", map[string]any{"member_type": "XYZ", "company_name": "C"}},
+		{"trạng thái sai", "990004", map[string]any{"company_name": "C", "status": "XYZ"}},
+		{"thiếu tên công ty", "990005", map[string]any{"member_type": "TRADING_MEMBER"}},
+		{"tên công ty quá dài", "990006", map[string]any{"company_name": long4000}},
+		{"địa chỉ quá dài", "990007", map[string]any{"company_name": "C", "address": long4000}},
+		{"điện thoại không phải số", "990008", map[string]any{"company_name": "C", "phone": "abc"}},
+		{"điện thoại quá dài", "990009", map[string]any{"company_name": "C", "phone": strings.Repeat("1", 51)}},
+		{"website quá dài", "990010", map[string]any{"company_name": "C", "website": strings.Repeat("w", 256)}},
+		{"body lệch mã", "990011", map[string]any{"member_code": "999999", "company_name": "C"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			mux := newParamsTestMux()
+			code, _, resp := paramsCall(t, mux, "PUT", paramsMemberPath+tc.code, tc.body,
+				"maker-1", entity.UserRoleMaker)
+			if code != http.StatusBadRequest {
+				t.Fatalf("status = %d, want 400 (body %v)", code, resp)
+			}
+			if got, _ := resp["code"].(string); got != ErrCodeParamsValidation {
+				t.Fatalf("error code = %q, want %q", got, ErrCodeParamsValidation)
+			}
+			// Không được tạo dòng nào.
+			_, _, list := paramsCall(t, mux, "GET", "/api/v1/backoffice/params/members", nil,
+				"admin-1", entity.UserRoleAdmin)
+			if rows, _ := list["data"].([]any); len(rows) != 0 {
+				t.Fatalf("phải KHÔNG tạo dòng nào, thực tế có %d dòng", len(rows))
+			}
+		})
+	}
+}
+
+// AC-3: sửa cần version_id (thiếu ⇒ 400, sai ⇒ 409, đúng ⇒ 200 + version tăng).
+func TestTradingMember_EditRequiresVersion(t *testing.T) {
+	mux := newParamsTestMux()
+	_, _, created := paramsCall(t, mux, "PUT", paramsMemberPath+"990020", memberCreateBody(),
+		"maker-1", entity.UserRoleMaker)
+	data, _ := created["data"].(map[string]any)
+	version, _ := data["version_id"].(float64)
+
+	body := memberCreateBody()
+	body["company_name"] = "Cty Test 2"
+
+	// Thiếu version_id ⇒ 400.
+	code, _, resp := paramsCall(t, mux, "PUT", paramsMemberPath+"990020", body,
+		"maker-1", entity.UserRoleMaker)
+	if code != http.StatusBadRequest {
+		t.Fatalf("sửa thiếu version: status = %d, want 400 (body %v)", code, resp)
+	}
+
+	// Sai version ⇒ 409.
+	body["version_id"] = 99
+	code, _, resp = paramsCall(t, mux, "PUT", paramsMemberPath+"990020", body,
+		"maker-1", entity.UserRoleMaker)
+	if code != http.StatusConflict {
+		t.Fatalf("sửa sai version: status = %d, want 409 (body %v)", code, resp)
+	}
+	if got, _ := resp["code"].(string); got != ErrCodeParamsConflict {
+		t.Fatalf("error code = %q, want %q", got, ErrCodeParamsConflict)
+	}
+
+	// Đúng version ⇒ 200 + version tăng 1.
+	body["version_id"] = version
+	code, _, resp = paramsCall(t, mux, "PUT", paramsMemberPath+"990020", body,
+		"maker-1", entity.UserRoleMaker)
+	if code != http.StatusOK {
+		t.Fatalf("sửa đúng version: status = %d, want 200 (body %v)", code, resp)
+	}
+	data, _ = resp["data"].(map[string]any)
+	if got, _ := data["company_name"].(string); got != "Cty Test 2" {
+		t.Fatalf("company_name = %q, want Cty Test 2", got)
+	}
+	if got, _ := data["version_id"].(float64); got != version+1 {
+		t.Fatalf("version_id = %v, want %v", got, version+1)
+	}
+}
+
+// AC-3: xoá thật (version-guard) ⇒ dòng biến mất, GET ⇒ 404.
+func TestTradingMember_DeleteRemovesRow(t *testing.T) {
+	mux := newParamsTestMux()
+	_, _, created := paramsCall(t, mux, "PUT", paramsMemberPath+"990030", memberCreateBody(),
+		"maker-1", entity.UserRoleMaker)
+	data, _ := created["data"].(map[string]any)
+	version, _ := data["version_id"].(float64)
+
+	// Thiếu version_id ⇒ 400.
+	code, _, resp := paramsCall(t, mux, "DELETE", paramsMemberPath+"990030", nil,
+		"maker-1", entity.UserRoleMaker)
+	if code != http.StatusBadRequest {
+		t.Fatalf("xoá thiếu version: status = %d, want 400 (body %v)", code, resp)
+	}
+
+	// Sai version ⇒ 409.
+	code, _, resp = paramsCall(t, mux, "DELETE", paramsMemberPath+"990030", map[string]any{"version_id": 99},
+		"maker-1", entity.UserRoleMaker)
+	if code != http.StatusConflict {
+		t.Fatalf("xoá sai version: status = %d, want 409 (body %v)", code, resp)
+	}
+
+	// Đúng version ⇒ 200 + dòng gone.
+	code, _, resp = paramsCall(t, mux, "DELETE", paramsMemberPath+"990030", map[string]any{"version_id": version},
+		"maker-1", entity.UserRoleMaker)
+	if code != http.StatusOK {
+		t.Fatalf("xoá đúng version: status = %d, want 200 (body %v)", code, resp)
+	}
+	code, _, resp = paramsCall(t, mux, "GET", paramsMemberPath+"990030", nil,
+		"admin-1", entity.UserRoleAdmin)
+	if code != http.StatusNotFound {
+		t.Fatalf("GET sau xoá: status = %d, want 404 (body %v)", code, resp)
+	}
+	// Mã không tồn tại ⇒ 404.
+	code, _, resp = paramsCall(t, mux, "DELETE", paramsMemberPath+"990031", map[string]any{"version_id": 1},
+		"maker-1", entity.UserRoleMaker)
+	if code != http.StatusNotFound {
+		t.Fatalf("xoá mã lạ: status = %d, want 404 (body %v)", code, resp)
+	}
+}
+
+// AC-4: kết xuất CSV - BOM UTF-8, header 7 cột, nhãn tiếng Việt.
+func TestTradingMember_ExportCSV(t *testing.T) {
+	mux := newParamsTestMux()
+	paramsCall(t, mux, "PUT", paramsMemberPath+"990040", memberCreateBody(),
+		"maker-1", entity.UserRoleMaker)
+
+	req := httptest.NewRequest("GET", paramsMemberPath+"export", nil)
+	rr := httptest.NewRecorder()
+	mux.ServeHTTP(rr, req)
+
+	if rr.Code != http.StatusOK {
+		t.Fatalf("export status = %d, want 200 (body %s)", rr.Code, rr.Body.String())
+	}
+	if ct := rr.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/csv") {
+		t.Fatalf("Content-Type = %q, want text/csv", ct)
+	}
+	if cd := rr.Header().Get("Content-Disposition"); !strings.Contains(cd, "thanh-vien-kinh-doanh.csv") {
+		t.Fatalf("Content-Disposition = %q, want filename thanh-vien-kinh-doanh.csv", cd)
+	}
+	raw := rr.Body.Bytes()
+	if len(raw) < 3 || raw[0] != 0xEF || raw[1] != 0xBB || raw[2] != 0xBF {
+		t.Fatalf("CSV thiếu BOM UTF-8 (3 byte đầu = % x)", raw[:min(3, len(raw))])
+	}
+	text := string(raw[3:])
+	if !strings.Contains(text, "Mã,Thành viên,Tên công ty,Địa chỉ,Số điện thoại,Website,Trạng thái") {
+		t.Fatalf("CSV thiếu tiêu đề 7 cột: %q", text)
+	}
+	if !strings.Contains(text, "990040,Thành viên kinh doanh,Cty Test,123 Đường,0901234567,https://x.vn,Đang hoạt động") {
+		t.Fatalf("CSV thiếu dòng dữ liệu: %q", text)
+	}
+}
+
+// AC-4: `/members/export` phải thắng wildcard `/members/{code}` (không phải 404).
+func TestTradingMember_ExportRouteIsNotTreatedAsID(t *testing.T) {
+	mux := newParamsTestMux()
+	code, _, resp := paramsCall(t, mux, "GET", paramsMemberPath+"export", nil,
+		"admin-1", entity.UserRoleAdmin)
+	if code != http.StatusOK {
+		t.Fatalf("GET /members/export: status = %d, want 200 (body %v)", code, resp)
+	}
+}

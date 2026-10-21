@@ -383,22 +383,72 @@ export interface SaveTradingMemberInput {
   phone?: string;
   website?: string;
   status?: string;
-  maker_id?: string;
-  version_id: string;
+  /**
+   * KHÔNG gửi ⇒ server coi là dòng MỚI (mình khoá lạc quan) và trả **201**.
+   * Có gửi ⇒ sửa dòng đã đọc, server trả 400 nếu thiếu / 409 nếu lệch.
+   */
+  version_id?: string;
 }
 
+/**
+ * Tạo/sửa thành viên (09-36). `code` là **Mã thành viên** (`member_code`) — khoá
+ * tự nhiên, cũng là khoá trên URL. KHÔNG gửi `version_id` khi tạo mới ⇒
+ * server coi là dòng mới ⇒ 201.
+ */
 export async function saveTradingMember(
-  id: string,
+  code: string,
   input: SaveTradingMemberInput,
   userId?: string,
 ): Promise<TradingMember> {
-  const { data } = await usersFetch<TradingMember>(`/members/${encodeURIComponent(id)}`, {
+  const { data } = await usersFetch<TradingMember>(`/members/${encodeURIComponent(code)}`, {
     method: 'PUT',
     body: input,
     userId,
     base: PARAMS_API,
   });
   return data;
+}
+
+/**
+ * Xoá thành viên (09-36) — xoá thật ngay, có khoá lạc quan: server trả 400 nếu
+ * thiếu `version_id`, 409 nếu version lệch, 404 nếu mã không tồn tại.
+ */
+export async function deleteTradingMember(
+  code: string,
+  versionId: TradingMember['version_id'],
+  userId?: string,
+): Promise<TradingMember> {
+  const { data } = await usersFetch<TradingMember>(`/members/${encodeURIComponent(code)}`, {
+    method: 'DELETE',
+    body: { version_id: versionId },
+    userId,
+    base: PARAMS_API,
+  });
+  return data;
+}
+
+/**
+ * Tải CSV thành viên **từ server** (09-36). KHÔNG dùng `usersFetch`: nơi này luôn
+ * `response.json()` nên sẽ hỏng body — ở đây tự `fetch` + `Bearer` và chỉ parse
+ * JSON khi lỗi để lấy message envelope.
+ */
+export async function exportTradingMembersCsv(userId?: string): Promise<Blob> {
+  const headers: Record<string, string> = {};
+  if (userId) headers['X-User-ID'] = userId;
+  const token = getStoredToken();
+  if (token) headers['Authorization'] = `Bearer ${token}`;
+  const res = await fetch(`${PARAMS_API}/members/export`, { headers, cache: 'no-store' });
+  if (!res.ok) {
+    let msg = 'Không kết xuất được';
+    try {
+      const e = (await res.json()) as { message?: string };
+      msg = e.message || msg;
+    } catch {
+      // body không phải JSON (vd 502 từ proxy) - giữ message mặc định
+    }
+    throw new UsersApiError(String(res.status), msg, res.status, '');
+  }
+  return res.blob();
 }
 
 // ── Margin ratio baskets ─────────────────────────────────────────────────────

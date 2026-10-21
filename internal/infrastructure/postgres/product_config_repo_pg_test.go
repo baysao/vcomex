@@ -201,14 +201,16 @@ func TestPgProductConfig_ParityWithRAM(t *testing.T) {
 	}
 
 	tm := &entity.TradingMember{
-		ID: pfx + "MEM", MemberCode: pfx + "MC", MemberType: "TRADING_MEMBER",
+		// 09-36: khoá tự nhiên của thành viên là `member_code`; cột `id` mirror
+		// (mẫu `commodities`: `comm.ID = comm.CommodityCode`).
+		ID: pfx + "MC", MemberCode: pfx + "MC", MemberType: "TRADING_MEMBER",
 		CompanyName: "Cty test", Address: "Hà Nội", Phone: "0987654321",
 		Website: "https://example.test", Status: "ACTIVE", MakerID: "maker1",
 	}
 	if err := pg.SaveTradingMember(ctx, tm); err != nil {
 		t.Fatalf("pg SaveTradingMember: %v", err)
 	}
-	gotTM, err := pg.GetTradingMember(ctx, tm.ID)
+	gotTM, err := pg.GetTradingMember(ctx, tm.MemberCode)
 	if err != nil || gotTM.MemberCode != tm.MemberCode || gotTM.CompanyName != tm.CompanyName {
 		t.Fatalf("GetTradingMember: %+v err=%v", gotTM, err)
 	}
@@ -763,6 +765,142 @@ func TestPgSystemParamStatus_DropColumnMigrationDownUp(t *testing.T) {
 	}
 	// Up lần 2 phải idempotent (`DROP COLUMN IF EXISTS`).
 	up, err := migrationfiles.FS.ReadFile("09_30_system_param_drop_status.up.sql")
+	if err != nil {
+		t.Fatalf("đọc up.sql: %v", err)
+	}
+	if _, err := pool.Exec(ctx, string(up)); err != nil {
+		t.Fatalf("up lần 2 phải idempotent: %v", err)
+	}
+}
+
+// 09-36: dòng thành viên có cột NULLable bị NULL phải ĐỌC ĐƯỢC (không 500).
+//
+// Hồi quy bẫy NULL-scan (09-25 §3.5 / 09-26 §3.4 / 09-35 `scanSystemParam`):
+// `scanMember` trước đây quét 5 cột NULLable vào `string` ⇒ lỗi
+// `cannot scan NULL into *string` ⇒ `GET /params/members` trả 500.
+// Fixture phản ánh dữ liệu THẬT (NULL), không phải "mọi cột đều có giá trị".
+func TestPgTradingMember_NullableColumnsRoundTrip(t *testing.T) {
+	pool := requirePostgres(t)
+	ctx := context.Background()
+	const code = "990050"
+	t.Cleanup(func() {
+		_, _ = pool.Exec(ctx, `DELETE FROM trading_members WHERE member_code = '`+code+`'`)
+	})
+
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO trading_members
+			(id, member_code, member_type, company_name, address, phone, website, status, maker_id, checker_id, approved_at, version_id)
+		VALUES ($1, $1, 'TRADING_MEMBER', 'Cty NULL', NULL, NULL, NULL, 'ACTIVE', NULL, NULL, NULL, 1)`, code); err != nil {
+		t.Fatalf("chèn dòng có cột NULL: %v", err)
+	}
+
+	pg := NewPgProductConfigRepository(pool)
+	got, err := pg.GetTradingMember(ctx, code)
+	if err != nil {
+		t.Fatalf("đọc dòng có cột NULL: %v", err)
+	}
+	if got.Address != "" || got.Phone != "" || got.Website != "" || got.MakerID != "" || got.CheckerID != "" {
+		t.Fatalf("cột NULL phải rút về chuỗi rỗng, got %+v", got)
+	}
+	if got.CompanyName != "Cty NULL" || got.Status != "ACTIVE" || got.MemberCode != code {
+		t.Fatalf("dữ liệu đọc sai: %+v", got)
+	}
+	// List cũng phải đọc được (cùng đường scan).
+	list, err := pg.ListTradingMembers(ctx)
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	found := false
+	for _, m := range list {
+		if m.MemberCode == code {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("list không thấy dòng %s", code)
+	}
+}
+
+// 09-36: DeleteTradingMember trên PG thật — sai version => OptimisticLocking,
+// đúng version => xoá thật, xoá lần 2 => NotFound.
+func TestPgTradingMember_DeleteVersionGuard(t *testing.T) {
+	pool := requirePostgres(t)
+	ctx := context.Background()
+	const code = "990051"
+	t.Cleanup(func() {
+		_, _ = pool.Exec(ctx, `DELETE FROM trading_members WHERE member_code = '`+code+`'`)
+	})
+
+	pg := NewPgProductConfigRepository(pool)
+	m := &entity.TradingMember{
+		ID: code, MemberCode: code, MemberType: "TRADING_MEMBER",
+		CompanyName: "Cty X", Status: "ACTIVE", MakerID: "m1",
+	}
+	if err := pg.SaveTradingMember(ctx, m); err != nil {
+		t.Fatalf("save: %v", err)
+	}
+	if err := pg.DeleteTradingMember(ctx, code, 99); !errors.Is(err, persistence.ErrOptimisticLocking) {
+		t.Fatalf("sai version: %v, want ErrOptimisticLocking", err)
+	}
+	if _, err := pg.GetTradingMember(ctx, code); err != nil {
+		t.Fatalf("dòng phải còn: %v", err)
+	}
+	if err := pg.DeleteTradingMember(ctx, code, 1); err != nil {
+		t.Fatalf("xoá: %v", err)
+	}
+	if _, err := pg.GetTradingMember(ctx, code); !errors.Is(err, persistence.ErrProductConfigNotFound) {
+		t.Fatalf("sau xoá: %v, want ErrProductConfigNotFound", err)
+	}
+	if err := pg.DeleteTradingMember(ctx, code, 1); !errors.Is(err, persistence.ErrProductConfigNotFound) {
+		t.Fatalf("xoá lần 2: %v, want ErrProductConfigNotFound", err)
+	}
+}
+
+// 09-33: migration nới `trading_members.company_name` 255 => 4000.
+// Test theo mẫu `TestPgSystemParamStatus_DropColumnMigrationDownUp`: tự exec
+// down.sql, xoá ledger rồi Migrate lại ⇒ up chạy thật, và up lần 2 idempotent.
+func TestPgTradingMember_CompanyNameWidenedMigration(t *testing.T) {
+	pool := requirePostgres(t)
+	ctx := context.Background()
+
+	charLen := func() int {
+		t.Helper()
+		var n int
+		if err := pool.QueryRow(ctx, `SELECT character_maximum_length FROM information_schema.columns
+			WHERE table_name = 'trading_members' AND column_name = 'company_name'`).Scan(&n); err != nil {
+			t.Fatalf("đọc information_schema.columns: %v", err)
+		}
+		return n
+	}
+
+	if got := charLen(); got != 4000 {
+		t.Fatalf("sau Migrate, company_name phải VARCHAR(4000), got %d", got)
+	}
+
+	down, err := migrationfiles.FS.ReadFile("09_33_members_company_name_widen.down.sql")
+	if err != nil {
+		t.Fatalf("đọc down.sql: %v", err)
+	}
+	if _, err := pool.Exec(ctx, string(down)); err != nil {
+		t.Fatalf("down error: %v", err)
+	}
+	if got := charLen(); got != 255 {
+		t.Fatalf("down phải đưa về VARCHAR(255), got %d", got)
+	}
+
+	// Xoá ledger rồi Migrate lại ⇒ up chạy thật.
+	if _, err := pool.Exec(ctx, `DELETE FROM schema_migrations WHERE version = '09_33_members_company_name_widen.up.sql'`); err != nil {
+		t.Fatalf("xóa ledger error: %v", err)
+	}
+	if err := Migrate(ctx, pool, migrationfiles.FS); err != nil {
+		t.Fatalf("up lại error: %v", err)
+	}
+	if got := charLen(); got != 4000 {
+		t.Fatalf("sau up lại, company_name phải VARCHAR(4000), got %d", got)
+	}
+
+	// Up lần 2 phải idempotent.
+	up, err := migrationfiles.FS.ReadFile("09_33_members_company_name_widen.up.sql")
 	if err != nil {
 		t.Fatalf("đọc up.sql: %v", err)
 	}

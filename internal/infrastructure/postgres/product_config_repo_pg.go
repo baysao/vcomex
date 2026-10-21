@@ -311,18 +311,32 @@ const memberColumns = `id, member_code, member_type, company_name, address, phon
 
 func scanMember(row pgx.Row) (*entity.TradingMember, error) {
 	m := &entity.TradingMember{}
-	err := row.Scan(&m.ID, &m.MemberCode, &m.MemberType, &m.CompanyName, &m.Address, &m.Phone,
-		&m.Website, &m.Status, &m.MakerID, &m.CheckerID, &m.ApprovedAt, &m.CreatedAt,
+	// 09-36: `address`/`phone`/`website`/`maker_id`/`checker_id` đều NULLable
+	// trong schema (`09_09`) nhưng entity khai `string` ⇒ quét thẳng vào
+	// `string` lỗi `cannot scan NULL into *string` ⇒ **mọi** dòng có NULL
+	// làm `GET /params/members` trả **500**. Bẫy NULL lặp lần thứ 5 (09-25 §3.5
+	// / 09-26 §3.4 / 09-35 `scanSystemParam` / 09-27 `scanCfgCommodity`).
+	// Quét qua `*string` rồi rút về zero value — cùng cách `scanSystemParam`.
+	var address, phone, website, maker, checker *string
+	err := row.Scan(&m.ID, &m.MemberCode, &m.MemberType, &m.CompanyName, &address, &phone,
+		&website, &m.Status, &maker, &checker, &m.ApprovedAt, &m.CreatedAt,
 		&m.UpdatedAt, &m.VersionID)
 	if err != nil {
 		return nil, err
 	}
+	m.Address = derefString(address)
+	m.Phone = derefString(phone)
+	m.Website = derefString(website)
+	m.MakerID = derefString(maker)
+	m.CheckerID = derefString(checker)
 	return m, nil
 }
 
-func (r *PgProductConfigRepository) GetTradingMember(ctx context.Context, id string) (*entity.TradingMember, error) {
+// GetTradingMember đọc theo **khoá tự nhiên** `member_code` (09-36) — cột
+// `id` chỉ mirror `member_code` (mẫu `commodities`).
+func (r *PgProductConfigRepository) GetTradingMember(ctx context.Context, code string) (*entity.TradingMember, error) {
 	m, err := scanMember(r.pool.QueryRow(ctx,
-		`SELECT `+memberColumns+` FROM trading_members WHERE id = $1`, id))
+		`SELECT `+memberColumns+` FROM trading_members WHERE member_code = $1`, code))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, persistence.ErrProductConfigNotFound
 	}
@@ -350,7 +364,7 @@ func (r *PgProductConfigRepository) SaveTradingMember(ctx context.Context, membe
 	const q = `
 INSERT INTO trading_members (` + memberColumns + `)
 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,COALESCE($12,now()),COALESCE($13,now()),1)
-ON CONFLICT (id) DO UPDATE SET
+ON CONFLICT (member_code) DO UPDATE SET
 	member_code=EXCLUDED.member_code, member_type=EXCLUDED.member_type,
 	company_name=EXCLUDED.company_name, address=EXCLUDED.address, phone=EXCLUDED.phone,
 	website=EXCLUDED.website, status=EXCLUDED.status, maker_id=EXCLUDED.maker_id,
@@ -369,6 +383,23 @@ RETURNING version_id`
 	member.VersionID = next
 	member.UpdatedAt = time.Now()
 	return nil
+}
+
+// DeleteTradingMember xoá vật lý dòng thành viên (09-36) — mirror DeleteFXRate.
+func (r *PgProductConfigRepository) DeleteTradingMember(ctx context.Context, code string, versionID int64) error {
+	tag, err := r.pool.Exec(ctx,
+		`DELETE FROM trading_members WHERE member_code = $1 AND version_id = $2`,
+		code, versionID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() > 0 {
+		return nil
+	}
+	if _, err := r.GetTradingMember(ctx, code); err != nil {
+		return err
+	}
+	return persistence.ErrOptimisticLocking
 }
 
 // ── 4. Commodities (3) ────────────────────────────────────────────────────────

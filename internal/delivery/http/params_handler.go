@@ -6,6 +6,7 @@ import (
 	"encoding/csv"
 	"errors"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -76,8 +77,13 @@ func (h *ParamsHandler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/v1/backoffice/params/currency/{code}", h.DeleteFXRate)
 
 	mux.HandleFunc("GET /api/v1/backoffice/params/members", h.ListTradingMembers)
-	mux.HandleFunc("GET /api/v1/backoffice/params/members/{id}", h.GetTradingMember)
-	mux.HandleFunc("PUT /api/v1/backoffice/params/members/{id}", h.SaveTradingMember)
+	// 09-36: literal `/members/export` đứng TRƯỚC wildcard `/members/{code}`
+	// (ServeMux 1.22+ tự ưu tiên literal, thứ tự ở đây chỉ để đọc rõ ý).
+	mux.HandleFunc("GET /api/v1/backoffice/params/members/export", h.ExportTradingMembersCSV)
+	// Khoá đường dẫn là **Mã thành viên** (`member_code`), không phải cột `id`.
+	mux.HandleFunc("GET /api/v1/backoffice/params/members/{code}", h.GetTradingMember)
+	mux.HandleFunc("PUT /api/v1/backoffice/params/members/{code}", h.SaveTradingMember)
+	mux.HandleFunc("DELETE /api/v1/backoffice/params/members/{code}", h.DeleteTradingMember)
 
 	mux.HandleFunc("GET /api/v1/backoffice/params/margin-baskets", h.ListMarginBaskets)
 	mux.HandleFunc("GET /api/v1/backoffice/params/margin-baskets/{id}", h.GetMarginBasket)
@@ -913,6 +919,60 @@ func fxRateStatusLabel(status string) string {
 
 // ── Trading members ──────────────────────────────────────────────────────────
 
+// 09-36 — Thành viên kinh doanh / môi giới (HDSD 2.2.7).
+//
+// Khoá nghiệp vụ = **Mã thành viên** (`member_code`, UNIQUE) — cột `id` chỉ
+// mirror (mẫu `commodities`). Không maker-checker (đồng bộ 09-33 `currency` +
+// 09-34 `system`): tạo/sửa ghi thẳng giá trị đang hiệu lực, xoá là xoá thật
+// (vẫn có khoá lạc quan `version_id`).
+const (
+	// maxMemberCodeLen - cột `member_code` VARCHAR(20) (migration 09_09).
+	maxMemberCodeLen = 20
+	// maxMemberTextLen - "Tên công ty"/"Địa chỉ" tối đa 4000 ký tự (yêu cầu
+	// nghiệp vụ). `company_name` được nới sang VARCHAR(4000) ở migration 09_33;
+	// `address` đã là TEXT.
+	maxMemberTextLen = 4000
+	// maxMemberPhoneLen - cột `phone` VARCHAR(50).
+	maxMemberPhoneLen = 50
+	// maxMemberWebsiteLen - cột `website` VARCHAR(255).
+	maxMemberWebsiteLen = 255
+)
+
+var (
+	// Mã thành viên là **số** ⇒ chỉ chấp nhận chữ số, tối đa 20 ký tự.
+	memberCodeRE = regexp.MustCompile(`^[0-9]{1,20}$`)
+	// Số điện thoại: kiểu số ⇒ chỉ chữ số (tối đa 50).
+	memberPhoneRE = regexp.MustCompile(`^[0-9]{1,50}$`)
+)
+
+// memberTypeLabel dịch mã loại thành viên sang nhãn hiển thị tiếng Việt.
+func memberTypeLabel(t string) string {
+	switch t {
+	case "TRADING_MEMBER":
+		return "Thành viên kinh doanh"
+	case "BROKERAGE_MEMBER":
+		return "Thành viên môi giới"
+	default:
+		return t
+	}
+}
+
+// memberStatusLabel dịch mã trạng thái thành viên sang nhãn hiển thị tiếng Việt.
+func memberStatusLabel(s string) string {
+	switch s {
+	case "ACTIVE":
+		return "Đang hoạt động"
+	case "PAUSED":
+		return "Tạm dừng giao dịch"
+	case "STOPPED":
+		return "Ngừng giao dịch"
+	case "TERMINATED":
+		return "Đã chấm dứt tư cách"
+	default:
+		return s
+	}
+}
+
 func (h *ParamsHandler) ListTradingMembers(w http.ResponseWriter, r *http.Request) {
 	list, err := h.repo.ListTradingMembers(r.Context())
 	if err != nil {
@@ -923,7 +983,7 @@ func (h *ParamsHandler) ListTradingMembers(w http.ResponseWriter, r *http.Reques
 }
 
 func (h *ParamsHandler) GetTradingMember(w http.ResponseWriter, r *http.Request) {
-	m, err := h.repo.GetTradingMember(r.Context(), r.PathValue("id"))
+	m, err := h.repo.GetTradingMember(r.Context(), r.PathValue("code"))
 	if err != nil {
 		writeParamsDomainError(w, err)
 		return
@@ -943,14 +1003,71 @@ type saveMemberRequest struct {
 	VersionID   int64  `json:"version_id"`
 }
 
+// deleteMemberRequest - xoá cứng có khoá lạc quan (version_id bắt buộc).
+type deleteMemberRequest struct {
+	VersionID int64 `json:"version_id"`
+}
+
 func (h *ParamsHandler) SaveTradingMember(w http.ResponseWriter, r *http.Request) {
+	code := strings.TrimSpace(r.PathValue("code"))
+	if err := appsec.ValidateID(code); err != nil {
+		paramsBadRequest(w, "Mã thành viên không hợp lệ: "+err.Error())
+		return
+	}
+	// Mã thành viên là **số** (HDSD 2.2.7) ⇒ chỉ chữ số, tối đa 20 ký tự.
+	if !memberCodeRE.MatchString(code) {
+		paramsBadRequest(w, "Mã thành viên phải là số, tối đa 20 ký tự")
+		return
+	}
 	var req saveMemberRequest
 	if !decodeBody(w, r, &req) {
 		return
 	}
-	mid := r.PathValue("id")
-	m, ok := loadOrNew(w, r, mid, h.repo.GetTradingMember, func() *entity.TradingMember {
-		return &entity.TradingMember{ID: mid}
+	// `member_code` trong body (nếu có) phải khớp khoá trên URL.
+	if req.MemberCode != "" && strings.TrimSpace(req.MemberCode) != code {
+		paramsBadRequest(w, "Mã thành viên trong body không khớp Mã trên URL")
+		return
+	}
+	memberType := strings.TrimSpace(req.MemberType)
+	if memberType != "" && memberType != "TRADING_MEMBER" && memberType != "BROKERAGE_MEMBER" {
+		paramsBadRequest(w, "Loại thành viên không hợp lệ (TRADING_MEMBER | BROKERAGE_MEMBER)")
+		return
+	}
+	status := strings.TrimSpace(req.Status)
+	switch status {
+	case "", "ACTIVE", "PAUSED", "STOPPED", "TERMINATED":
+	default:
+		paramsBadRequest(w, "Trạng thái không hợp lệ (ACTIVE | PAUSED | STOPPED | TERMINATED)")
+		return
+	}
+	companyName := strings.TrimSpace(req.CompanyName)
+	if companyName == "" {
+		paramsBadRequest(w, "Tên công ty là bắt buộc")
+		return
+	}
+	if len([]rune(companyName)) > maxMemberTextLen {
+		paramsBadRequest(w, "Tên công ty tối đa 4000 ký tự")
+		return
+	}
+	address := strings.TrimSpace(req.Address)
+	if len([]rune(address)) > maxMemberTextLen {
+		paramsBadRequest(w, "Địa chỉ tối đa 4000 ký tự")
+		return
+	}
+	phone := strings.TrimSpace(req.Phone)
+	if phone != "" && !memberPhoneRE.MatchString(phone) {
+		paramsBadRequest(w, "Số điện thoại phải là số, tối đa 50 ký tự")
+		return
+	}
+	website := strings.TrimSpace(req.Website)
+	if len([]rune(website)) > maxMemberWebsiteLen {
+		paramsBadRequest(w, "Website tối đa 255 ký tự")
+		return
+	}
+
+	m, ok := loadOrNew(w, r, code, h.repo.GetTradingMember, func() *entity.TradingMember {
+		// Dòng mới: `id` mirror `member_code` (mẫu `commodities`).
+		return &entity.TradingMember{ID: code, MemberCode: code, MemberType: "TRADING_MEMBER", Status: "ACTIVE"}
 	})
 	if !ok {
 		return
@@ -959,29 +1076,31 @@ func (h *ParamsHandler) SaveTradingMember(w http.ResponseWriter, r *http.Request
 	if !requireVersion(w, isNew, req.VersionID) {
 		return
 	}
-	if req.MemberCode != "" {
-		m.MemberCode = req.MemberCode
+	m.MemberCode = code
+	if memberType != "" {
+		m.MemberType = memberType
 	}
-	if req.MemberType != "" {
-		m.MemberType = req.MemberType
+	if status != "" {
+		m.Status = status
 	}
-	if req.CompanyName != "" {
-		m.CompanyName = req.CompanyName
+	if companyName != "" {
+		m.CompanyName = companyName
 	}
-	if req.Address != "" {
-		m.Address = req.Address
+	if address != "" {
+		m.Address = address
 	}
-	if req.Phone != "" {
-		m.Phone = req.Phone
+	if phone != "" {
+		m.Phone = phone
 	}
-	if req.Website != "" {
-		m.Website = req.Website
+	if website != "" {
+		m.Website = website
 	}
-	if req.Status != "" {
-		m.Status = req.Status
-	}
-	if req.MakerID != "" {
-		m.MakerID = req.MakerID
+	// 09-36: `maker_id` = người vừa ghi (từ token/header), KHÔNG lấy từ body
+	// (client kiểm soát được ⇒ mất vết người sửa). Không có bước duyệt nên
+	// `checker_id`/`approved_at` để rỗng (đúng như `params/system` 09-34).
+	m.CheckerID = ""
+	if actor := actorFrom(r).UserID; actor != "" {
+		m.MakerID = actor
 	}
 
 	m.VersionID = req.VersionID
@@ -994,6 +1113,78 @@ func (h *ParamsHandler) SaveTradingMember(w http.ResponseWriter, r *http.Request
 		return
 	}
 	WriteSuccess(w, m)
+}
+
+// DeleteTradingMember xoá vật lý dòng thành viên (09-36) — mirror DeleteFXRate.
+func (h *ParamsHandler) DeleteTradingMember(w http.ResponseWriter, r *http.Request) {
+	code := strings.TrimSpace(r.PathValue("code"))
+	if err := appsec.ValidateID(code); err != nil {
+		paramsBadRequest(w, "Mã thành viên không hợp lệ: "+err.Error())
+		return
+	}
+	if !memberCodeRE.MatchString(code) {
+		paramsBadRequest(w, "Mã thành viên phải là số, tối đa 20 ký tự")
+		return
+	}
+	var req deleteMemberRequest
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	if !requireVersion(w, false, req.VersionID) {
+		return
+	}
+	member, err := h.repo.GetTradingMember(r.Context(), code)
+	if err != nil {
+		writeParamsDomainError(w, err)
+		return
+	}
+	if err := h.repo.DeleteTradingMember(r.Context(), code, req.VersionID); err != nil {
+		writeParamsDomainError(w, err)
+		return
+	}
+	WriteSuccess(w, member)
+}
+
+// ExportTradingMembersCSV kết xuất toàn bộ thành viên ra CSV (09-36).
+//
+// BOM UTF-8 đầu file để Excel nhận đúng tiếng Việt; KHÔNG bọc envelope §1.3:
+// đây là file tải về, client đọc thẳng blob.
+func (h *ParamsHandler) ExportTradingMembersCSV(w http.ResponseWriter, r *http.Request) {
+	list, err := h.repo.ListTradingMembers(r.Context())
+	if err != nil {
+		writeParamsDomainError(w, err)
+		return
+	}
+	var buf bytes.Buffer
+	buf.Write([]byte{0xEF, 0xBB, 0xBF}) // BOM UTF-8 cho Excel
+	cw := csv.NewWriter(&buf)
+	if err := cw.Write([]string{"Mã", "Thành viên", "Tên công ty", "Địa chỉ", "Số điện thoại", "Website", "Trạng thái"}); err != nil {
+		writeParamsDomainError(w, err)
+		return
+	}
+	for _, m := range list {
+		if err := cw.Write([]string{
+			m.MemberCode,
+			memberTypeLabel(m.MemberType),
+			m.CompanyName,
+			m.Address,
+			m.Phone,
+			m.Website,
+			memberStatusLabel(m.Status),
+		}); err != nil {
+			writeParamsDomainError(w, err)
+			return
+		}
+	}
+	cw.Flush()
+	if err := cw.Error(); err != nil {
+		writeParamsDomainError(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="thanh-vien-kinh-doanh.csv"`)
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(buf.Bytes())
 }
 
 // ── Margin ratio baskets ─────────────────────────────────────────────────────

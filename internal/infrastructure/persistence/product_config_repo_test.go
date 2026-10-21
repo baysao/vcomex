@@ -171,3 +171,40 @@ func TestInMemoryProductConfigRepository_DeleteFXRate(t *testing.T) {
 		t.Fatalf("xoá lần 2: err = %v, want ErrProductConfigNotFound", err)
 	}
 }
+
+// 09-36: DeleteTradingMember - dùng/sai version, xoá thật, xoá lần 2 NotFound.
+func TestInMemoryProductConfigRepository_DeleteTradingMember(t *testing.T) {
+	repo := NewInMemoryProductConfigRepository()
+	ctx := context.Background()
+
+	// Chưa có dòng => NotFound.
+	if err := repo.DeleteTradingMember(ctx, "ZTST_TM", 1); err != ErrProductConfigNotFound {
+		t.Fatalf("xoá khoá thiếu: err = %v, want ErrProductConfigNotFound", err)
+	}
+
+	m := &entity.TradingMember{
+		ID: "ZTST_TM", MemberCode: "ZTST_TM", MemberType: "TRADING_MEMBER",
+		CompanyName: "Cty Test", Status: "ACTIVE",
+	}
+	if err := repo.SaveTradingMember(ctx, m); err != nil {
+		t.Fatalf("save: %v", err)
+	}
+	// Sai version => OptimisticLocking, dòng còn nguyên.
+	if err := repo.DeleteTradingMember(ctx, "ZTST_TM", 99); err != ErrOptimisticLocking {
+		t.Fatalf("xoá version lệch: err = %v, want ErrOptimisticLocking", err)
+	}
+	if _, err := repo.GetTradingMember(ctx, "ZTST_TM"); err != nil {
+		t.Fatalf("dòng phải còn sau xoá sai version: %v", err)
+	}
+	// Đúng version => xoá thật.
+	if err := repo.DeleteTradingMember(ctx, "ZTST_TM", 1); err != nil {
+		t.Fatalf("xoá: %v", err)
+	}
+	list, err := repo.ListTradingMembers(ctx)
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(list) != 0 {
+		t.Fatalf("phải còn 0 dòng, thực tế %d", len(list))
+	}
+}

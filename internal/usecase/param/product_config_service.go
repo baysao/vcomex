@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"fcom-trading-platform/internal/domain/entity"
@@ -130,6 +131,11 @@ func (s *ProductConfigService) ApproveTransaction(ctx context.Context, txID stri
 		var member entity.TradingMember
 		if err := json.Unmarshal([]byte(tx.NewData), &member); err != nil {
 			return err
+		}
+		// 09-36: khoá tự nhiên của thành viên là `member_code`; cột `id` (PK
+		// NOT NULL) mirror theo mẫu `commodities` (`comm.ID = comm.CommodityCode`).
+		if strings.TrimSpace(member.ID) == "" {
+			member.ID = member.MemberCode
 		}
 		member.CheckerID = actor.UserID
 		now := time.Now()

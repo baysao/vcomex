@@ -35,9 +35,17 @@ type ProductConfigRepository interface {
 	DeleteFXRate(ctx context.Context, currencyCode string, versionID int64) error
 
 	// Trading Members
-	GetTradingMember(ctx context.Context, id string) (*entity.TradingMember, error)
+	//
+	// Khoá tự nhiên là `member_code` (Mã thành viên — HDSD 2.2.7), KHÔNG phải cột
+	// `id` (09-36): form người dùng không có trường `id`, và `member_code` là
+	// khoá UNIQUE. Cột `id` mirror `member_code` (mẫu `commodities`).
+	GetTradingMember(ctx context.Context, code string) (*entity.TradingMember, error)
 	ListTradingMembers(ctx context.Context) ([]entity.TradingMember, error)
 	SaveTradingMember(ctx context.Context, member *entity.TradingMember) error
+	// DeleteTradingMember xoá vật lý dòng thành viên (09-36). versionID là khoá
+	// lạc quan: sai version ⇒ ErrOptimisticLocking; khoá không còn ⇒
+	// ErrProductConfigNotFound.
+	DeleteTradingMember(ctx context.Context, code string, versionID int64) error
 
 	// Commodities & Contracts
 	GetCommodity(ctx context.Context, code string) (*entity.CommodityConfig, error)
@@ -205,10 +213,10 @@ func (r *InMemoryProductConfigRepository) DeleteFXRate(ctx context.Context, curr
 	return nil
 }
 
-func (r *InMemoryProductConfigRepository) GetTradingMember(ctx context.Context, id string) (*entity.TradingMember, error) {
+func (r *InMemoryProductConfigRepository) GetTradingMember(ctx context.Context, code string) (*entity.TradingMember, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	m, exists := r.members[id]
+	m, exists := r.members[code]
 	if !exists {
 		return nil, ErrProductConfigNotFound
 	}
@@ -229,7 +237,8 @@ func (r *InMemoryProductConfigRepository) ListTradingMembers(ctx context.Context
 func (r *InMemoryProductConfigRepository) SaveTradingMember(ctx context.Context, member *entity.TradingMember) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if existing, exists := r.members[member.ID]; exists {
+	// Khoá theo `member_code` (09-36) — xem interface `GetTradingMember`.
+	if existing, exists := r.members[member.MemberCode]; exists {
 		if existing.VersionID != member.VersionID {
 			return ErrOptimisticLocking
 		}
@@ -239,7 +248,22 @@ func (r *InMemoryProductConfigRepository) SaveTradingMember(ctx context.Context,
 	}
 	member.UpdatedAt = time.Now()
 	cp := *member
-	r.members[member.ID] = &cp
+	r.members[member.MemberCode] = &cp
+	return nil
+}
+
+// DeleteTradingMember xoá vật lý dòng thành viên (09-36) — mirror DeleteFXRate.
+func (r *InMemoryProductConfigRepository) DeleteTradingMember(ctx context.Context, code string, versionID int64) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	existing, ok := r.members[code]
+	if !ok {
+		return ErrProductConfigNotFound
+	}
+	if existing.VersionID != versionID {
+		return ErrOptimisticLocking
+	}
+	delete(r.members, code)
 	return nil
 }
 
