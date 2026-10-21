@@ -1,7 +1,9 @@
 package http
 
 import (
+	"bytes"
 	"context"
+	"encoding/csv"
 	"errors"
 	"net/http"
 	"strconv"
@@ -25,6 +27,8 @@ const (
 	ErrCodeParamsConflict = "ERR_PARAMS_003"
 	// ErrCodeParamsDrift — aggregate bị chặn do schema drift → 501
 	ErrCodeParamsDrift = "ERR_PARAMS_004"
+	// ErrCodeParamsForbidden — thiếu quyền duyệt / vi phạm SoD → 403
+	ErrCodeParamsForbidden = "ERR_PARAMS_005"
 )
 
 // ParamsHandler phục vụ nhóm tham số cấu hình (09-25 Task 4).
@@ -54,12 +58,22 @@ func NewParamsHandler(repo persistence.ProductConfigRepository) *ParamsHandler {
 // Register gắn route tham số vào mux. Segment literal trước wildcard.
 func (h *ParamsHandler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/backoffice/params/system", h.ListSystemParams)
+	// 09-28: literal `/system/export` phải đứng trước wildcard `/system/{key}`
+	// (ServeMux 1.22+ tự ưu tiên literal, thứ tự ở đây chỉ để đọc rõ ý).
+	mux.HandleFunc("GET /api/v1/backoffice/params/system/export", h.ExportSystemParamsCSV)
 	mux.HandleFunc("GET /api/v1/backoffice/params/system/{key}", h.GetSystemParam)
 	mux.HandleFunc("PUT /api/v1/backoffice/params/system/{key}", h.SaveSystemParam)
+	// 09-34: DELETE = XOÁ VẬT LÝ (không còn vòng duyệt của tham số hệ thống).
+	mux.HandleFunc("DELETE /api/v1/backoffice/params/system/{key}", h.DeleteSystemParam)
+	// 09-34: gỡ route `POST /system/{key}/approve` — gỡ luôn maker-checker.
 
 	mux.HandleFunc("GET /api/v1/backoffice/params/currency", h.ListFXRates)
+	// 09-33: literal `/currency/export` đứng TRƯỚC wildcard `/currency/{code}`
+	// (ServeMux 1.22+ tự ưu tiên literal, thứ tự ở đây chỉ để đọc rõ ý).
+	mux.HandleFunc("GET /api/v1/backoffice/params/currency/export", h.ExportFXRatesCSV)
 	mux.HandleFunc("GET /api/v1/backoffice/params/currency/{code}", h.GetFXRate)
 	mux.HandleFunc("PUT /api/v1/backoffice/params/currency/{code}", h.SaveFXRate)
+	mux.HandleFunc("DELETE /api/v1/backoffice/params/currency/{code}", h.DeleteFXRate)
 
 	mux.HandleFunc("GET /api/v1/backoffice/params/members", h.ListTradingMembers)
 	mux.HandleFunc("GET /api/v1/backoffice/params/members/{id}", h.GetTradingMember)
@@ -592,6 +606,18 @@ func (h *ParamsHandler) SaveSystemParam(w http.ResponseWriter, r *http.Request) 
 	if req.MakerID != "" {
 		p.MakerID = req.MakerID
 	}
+	// 09-34: gỡ trạng thái maker-checker ⇒ tạo/sửa ghi thẳng giá trị ĐANG HIỆU
+	// LỰC, không còn "chờ duyệt". `checker_id` bị xoá vì không ai làm checker
+	// nữa (bản ghi cũ có thể mang checker của lần duyệt trước).
+	p.CheckerID = ""
+	// Maker = NGƯỞI VỪA GHI, kến cả khi SỪA (ghi đè maker cũ), trừ khi client chỉ
+	// định rõ. Không còn bưục duyệt nên đây là dấu vết người sửa duy nhất bên
+	// cạnh `version_id` (khóa lạc quan).
+	if req.MakerID == "" {
+		if actor := actorFrom(r).UserID; actor != "" {
+			p.MakerID = actor
+		}
+	}
 	p.VersionID = req.VersionID
 	if err := h.repo.SaveSystemParam(r.Context(), p); err != nil {
 		writeParamsDomainError(w, err)
@@ -602,6 +628,75 @@ func (h *ParamsHandler) SaveSystemParam(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	WriteSuccess(w, p)
+}
+
+type deleteSystemParamRequest struct {
+	VersionID int64 `json:"version_id"`
+}
+
+// DeleteSystemParam xoá VḭT LÝ tham số (09-34): không còn vòng duyệt
+// nêwa đổ tham số hệ thống ⇒ xoá là xoá thật, không phải “yếu cầu xoá”.
+//
+// Khoá lạc quan: `version_id` phải là version của bản ghi vừa đọc ⇒ sai ⇒ 409,
+// không có dòng ⇒ 404. Thứ tự: ValidateID → requireVersion → Get → Delete.
+func (h *ParamsHandler) DeleteSystemParam(w http.ResponseWriter, r *http.Request) {
+	key := r.PathValue("key")
+	if err := appsec.ValidateID(key); err != nil {
+		paramsBadRequest(w, "param_key không hợp lệ: "+err.Error())
+		return
+	}
+	var req deleteSystemParamRequest
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	if !requireVersion(w, false, req.VersionID) {
+		return
+	}
+	p, err := h.repo.GetSystemParam(r.Context(), key)
+	if err != nil {
+		writeParamsDomainError(w, err)
+		return
+	}
+	if err := h.repo.DeleteSystemParam(r.Context(), key, req.VersionID); err != nil {
+		writeParamsDomainError(w, err)
+		return
+	}
+	WriteSuccess(w, p)
+}
+
+// ExportSystemParamsCSV kết xuất toàn bộ tham số hệ thống ra CSV.
+//
+// KHÔNG bọc envelope §1.3: đây là file tải về, client đọc thẳng blob. Vì vậy
+// hàm này là endpoint duy nhất trong nhóm params không dùng `WriteSuccess`.
+// BOM UTF-8 ở đầu để Excel nhận đúng tiếng Việt; tiêu đề cột theo đúng nhãn UI.
+func (h *ParamsHandler) ExportSystemParamsCSV(w http.ResponseWriter, r *http.Request) {
+	list, err := h.repo.ListSystemParams(r.Context())
+	if err != nil {
+		writeParamsDomainError(w, err)
+		return
+	}
+	var buf bytes.Buffer
+	buf.Write([]byte{0xEF, 0xBB, 0xBF}) // BOM UTF-8 cho Excel
+	cw := csv.NewWriter(&buf)
+	if err := cw.Write([]string{"Mã tham số", "Giá trị", "Mô tả"}); err != nil {
+		writeParamsDomainError(w, err)
+		return
+	}
+	for _, p := range list {
+		if err := cw.Write([]string{p.ParamKey, p.ParamValue, p.Description}); err != nil {
+			writeParamsDomainError(w, err)
+			return
+		}
+	}
+	cw.Flush()
+	if err := cw.Error(); err != nil {
+		writeParamsDomainError(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="tham-so-he-thong.csv"`)
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(buf.Bytes())
 }
 
 // ── FX rates ─────────────────────────────────────────────────────────────────
@@ -634,13 +729,28 @@ type saveFXRateRequest struct {
 	EffectiveDate string `json:"effective_date"`
 }
 
+// maxFXCurrencyCodeLen — cột `currency_code` là VARCHAR(10) (migration 09_09).
+// `appsec.ValidateID` cho tối đa 64 ký tự ⇒ phải chặn riêng, nếu không
+// Postgres trả 500 "value too long for type character varying(10)".
+const maxFXCurrencyCodeLen = 10
+
 // SaveFXRate áp chung quy tắc tiền của miền tham số: mọi tỷ giá là CHUỖI
 // decimal 4 chữ số, parse bằng `decimal.NewFromString` (chấp nhận "1.2345").
 // KHÔNG qua float (Rule #1) — `NewFromString` không tạo đường nào để lọt float.
+//
+// 09-33 bổ sung 3 chặn ở biên tin cậy:
+//   - mã nguyên tệ ≤ 10 ký tự (khớp cột VARCHAR(10), nếu không ⇒ 500);
+//   - tạo MỚI thì 3 tỷ giá đều BẮT BUỘC (trước đây để trống ⇒ ghi 0.0000);
+//   - mọi tỷ giá phải > 0 (bảng `exchange_rates` legacy có CHECK > 0, bảng này
+//     không có ⇒ tỷ giá 0 lọt vào tính ký quỹ).
 func (h *ParamsHandler) SaveFXRate(w http.ResponseWriter, r *http.Request) {
 	code := r.PathValue("code")
 	if err := appsec.ValidateID(code); err != nil {
 		paramsBadRequest(w, "currency_code không hợp lệ: "+err.Error())
+		return
+	}
+	if len(code) > maxFXCurrencyCodeLen {
+		paramsBadRequest(w, "currency_code tối đa 10 ký tự")
 		return
 	}
 	var req saveFXRateRequest
@@ -667,11 +777,19 @@ func (h *ParamsHandler) SaveFXRate(w http.ResponseWriter, r *http.Request) {
 		{"sell_rate", req.SellRate, &rate.SellRate},
 	} {
 		if f.raw == "" {
+			if isNew {
+				paramsBadRequest(w, "thiếu "+f.label+" khi tạo mới")
+				return
+			}
 			continue
 		}
 		d, perr := decimal.NewFromString(f.raw)
 		if perr != nil {
 			paramsBadRequest(w, f.label+" phải là số thập phân dạng chuỗi, ví dụ \"25400.0000\"")
+			return
+		}
+		if !d.IsPositive() {
+			paramsBadRequest(w, f.label+" phải lớn hơn 0")
 			return
 		}
 		*f.dst = d
@@ -693,6 +811,104 @@ func (h *ParamsHandler) SaveFXRate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	WriteSuccess(w, rate)
+}
+
+type deleteFXRateRequest struct {
+	VersionID int64 `json:"version_id"`
+}
+
+// DeleteFXRate xoá vật lý dòng tỷ giá (09-33). Khoá lạc quan: `version_id` phải
+// là version của bản ghi vừa đọc ⇒ sai ⇒ 409, không có dòng ⇒ 404.
+//
+// KHÔNG có bước duyệt như `system_parameters`: tỷ giá có hiệu lực tức thì cho
+// tính ký quỹ (`product_config_service.go:160` đọc thẳng dòng này) ⇒ trạng
+// thái "chờ duyệt" sẽ là nói dối. Muốn maker-checker cho FX phải có mô hình
+// effective-date — plan riêng.
+func (h *ParamsHandler) DeleteFXRate(w http.ResponseWriter, r *http.Request) {
+	code := r.PathValue("code")
+	if err := appsec.ValidateID(code); err != nil {
+		paramsBadRequest(w, "currency_code không hợp lệ: "+err.Error())
+		return
+	}
+	if len(code) > maxFXCurrencyCodeLen {
+		paramsBadRequest(w, "currency_code tối đa 10 ký tự")
+		return
+	}
+	var req deleteFXRateRequest
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	if !requireVersion(w, false, req.VersionID) {
+		return
+	}
+	rate, err := h.repo.GetFXRate(r.Context(), code)
+	if err != nil {
+		writeParamsDomainError(w, err)
+		return
+	}
+	if err := h.repo.DeleteFXRate(r.Context(), code, req.VersionID); err != nil {
+		writeParamsDomainError(w, err)
+		return
+	}
+	WriteSuccess(w, rate)
+}
+
+// ExportFXRatesCSV kết xuất toàn bộ tỷ giá ra CSV (09-33).
+//
+// BOM UTF-8 ở đầu để Excel nhận đúng tiếng Việt; tỷ giá ghi **nguyên bản** 4
+// chữ số theo `StringFixed(4)` (quy ước cột NUMERIC(18,4)) — không phân cách
+// nghìn, không float.
+//
+// KHÔNG bọc envelope §1.3: đây là file tải về, client đọc thẳng blob.
+func (h *ParamsHandler) ExportFXRatesCSV(w http.ResponseWriter, r *http.Request) {
+	list, err := h.repo.ListFXRates(r.Context())
+	if err != nil {
+		writeParamsDomainError(w, err)
+		return
+	}
+	var buf bytes.Buffer
+	buf.Write([]byte{0xEF, 0xBB, 0xBF}) // BOM UTF-8 cho Excel
+	cw := csv.NewWriter(&buf)
+	if err := cw.Write([]string{"Nguyên tệ", "Tỷ giá quy đổi", "Tỷ giá mua", "Tỷ giá bán", "Trạng thái"}); err != nil {
+		writeParamsDomainError(w, err)
+		return
+	}
+	for _, f := range list {
+		if err := cw.Write([]string{
+			f.CurrencyCode,
+			// `StringFixed(4)` chuẩn hoá 4 chữ số: `String()` cắt số 0 cuối
+			// ("25400.0000" → "25400") và RAM/PG cho hai dạng khác nhau ⇒ CSV
+			// lệch giữa adapter. 4 chữ số là quy ước của cột NUMERIC(18,4).
+			f.ExchangeRate.StringFixed(4),
+			f.BuyRate.StringFixed(4),
+			f.SellRate.StringFixed(4),
+			fxRateStatusLabel(f.Status),
+		}); err != nil {
+			writeParamsDomainError(w, err)
+			return
+		}
+	}
+	cw.Flush()
+	if err := cw.Error(); err != nil {
+		writeParamsDomainError(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="ty-gia-nguyen-te.csv"`)
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(buf.Bytes())
+}
+
+// fxRateStatusLabel dịch mã trạng thái tỷ giá sang nhãn hiển thị tiếng Việt.
+func fxRateStatusLabel(status string) string {
+	switch status {
+	case "ACTIVE":
+		return "Đang áp dụng"
+	case "INACTIVE":
+		return "Ngừng áp dụng"
+	default:
+		return status
+	}
 }
 
 // ── Trading members ──────────────────────────────────────────────────────────

@@ -101,6 +101,8 @@ func (s *ProductConfigService) ApproveTransaction(ctx context.Context, txID stri
 			return err
 		}
 		param.CheckerID = actor.UserID
+		// 09-34: gỡ trạng thái maker-checker ⇒ không còng `status`.
+		// `checker_id` vẫn ghi người kiểm duyệt.
 		if err := s.repo.SaveSystemParam(ctx, &param); err != nil {
 			return err
 		}

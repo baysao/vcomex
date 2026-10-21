@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -10,12 +11,13 @@ import (
 
 	"fcom-trading-platform/internal/domain/entity"
 	"fcom-trading-platform/internal/infrastructure/persistence"
+	migrationfiles "fcom-trading-platform/migrations"
 )
 
 func dec25(s string) decimal.Decimal { return decimal.RequireFromString(s) }
 
 // TestPgProductConfig_ParityWithRAM chạy CÙNG fixture trên RAM oracle và PG,
-// khẳng định 30 method cho cùng kết quả. Bốn hành vi dễ sai được phủ riêng:
+// khẳng định 31 method (09-32) cho cùng kết quả. Bốn hành vi dễ sai được phủ riêng:
 //   - Get* trả ErrProductConfigNotFound khi không có dòng.
 //   - Optimistic lock: version lệch => ErrOptimisticLocking (KHÔNG ghi đè).
 //   - Insert mới => version_id = 1; update thành công => version tăng đúng 1.
@@ -53,7 +55,6 @@ func TestPgProductConfig_ParityWithRAM(t *testing.T) {
 	sp := &entity.SystemParameter{
 		ParamKey: pfx + "PARAM", ParamValue: "100", Description: "test param",
 		DataType: "NUMBER", Category: "SYSTEM", MakerID: "maker1", CheckerID: "checker1",
-		VersionID: 0,
 	}
 	if err := ram.SaveSystemParam(ctx, sp); err != nil {
 		t.Fatalf("ram SaveSystemParam: %v", err)
@@ -159,6 +160,45 @@ func TestPgProductConfig_ParityWithRAM(t *testing.T) {
 	}
 
 	// ── 3. Trading member ────────────────────────────────────────────────────
+
+	// (09-33) DeleteFXRate trên PostgreSQL thật — RAM là oracle. Sai version ⇒
+	// OptimisticLocking (dòng còn), đúng version ⇒ xoá thật, xoá lần 2 ⇒ NotFound.
+	ramFx := persistence.NewInMemoryProductConfigRepository()
+	fxDel := &entity.CurrencyExchangeRate{
+		CurrencyCode: pfx + "DEL", ExchangeRate: dec25("25400.0000"),
+		BuyRate: dec25("25350.0000"), SellRate: dec25("25450.0000"),
+		EffectiveDate: time.Now(), Status: "ACTIVE", MakerID: "maker1",
+	}
+	if err := ramFx.SaveFXRate(ctx, fxDel); err != nil {
+		t.Fatalf("ram SaveFXRate: %v", err)
+	}
+	if err := pg.SaveFXRate(ctx, fxDel); err != nil {
+		t.Fatalf("pg SaveFXRate: %v", err)
+	}
+	// Sai version ⇒ OptimisticLocking trên CẢ HAI adapter, dòng còn nguyên.
+	ramFxErr := ramFx.DeleteFXRate(ctx, fxDel.CurrencyCode, 99)
+	pgFxErr := pg.DeleteFXRate(ctx, fxDel.CurrencyCode, 99)
+	if !errors.Is(ramFxErr, persistence.ErrOptimisticLocking) || !errors.Is(pgFxErr, persistence.ErrOptimisticLocking) {
+		t.Fatalf("xoá sai version: RAM = %v, PG = %v (want ErrOptimisticLocking)", ramFxErr, pgFxErr)
+	}
+	if _, err := pg.GetFXRate(ctx, fxDel.CurrencyCode); err != nil {
+		t.Fatalf("dòng phải còn sau bản xoá lỗi: %v", err)
+	}
+	// Đúng version ⇒ xoá thật trên PG.
+	if err := pg.DeleteFXRate(ctx, fxDel.CurrencyCode, 1); err != nil {
+		t.Fatalf("pg DeleteFXRate: %v", err)
+	}
+	if _, err := pg.GetFXRate(ctx, fxDel.CurrencyCode); !errors.Is(err, persistence.ErrProductConfigNotFound) {
+		t.Fatalf("sau xoá Get: err = %v, want ErrProductConfigNotFound", err)
+	}
+	// RAM cùng kịch bản ⇒ cùng kết quả.
+	if err := ramFx.DeleteFXRate(ctx, fxDel.CurrencyCode, 1); err != nil {
+		t.Fatalf("ram DeleteFXRate: %v", err)
+	}
+	// Xoá lần 2 ⇒ NotFound (không phải 500).
+	if err := pg.DeleteFXRate(ctx, fxDel.CurrencyCode, 1); !errors.Is(err, persistence.ErrProductConfigNotFound) {
+		t.Fatalf("xoá lần 2: err = %v, want ErrProductConfigNotFound", err)
+	}
 
 	tm := &entity.TradingMember{
 		ID: pfx + "MEM", MemberCode: pfx + "MC", MemberType: "TRADING_MEMBER",
@@ -589,5 +629,144 @@ func TestPgProductConfig_SurvivesRestart(t *testing.T) {
 	}
 	if final.ParamValue != "0.0200" {
 		t.Fatalf("AC-1 VI PHẠM: sau restart phải là 0.0200, got %q", final.ParamValue)
+	}
+}
+
+// 09-32: DeleteSystemParam trên PG thật đối chiếu RAM oracle, và CHECK 09_29
+// chấp nhận ghi PENDING_DELETE (không còn nổ CHECK 2 giá trị của 09_28).
+func TestPgProductConfig_DeleteSystemParamParity(t *testing.T) {
+	pool := requirePostgres(t)
+	ctx := context.Background()
+	const key = "ZTST_DELPG"
+	t.Cleanup(func() {
+		_, _ = pool.Exec(ctx, `DELETE FROM system_parameters WHERE param_key = '`+key+`'`)
+	})
+
+	ram := persistence.NewInMemoryProductConfigRepository()
+	pg := NewPgProductConfigRepository(pool)
+	p := &entity.SystemParameter{
+		ParamKey: key, ParamValue: "1", DataType: "NUMBER",
+		Category: "SYSTEM", MakerID: "m1",
+	}
+	if err := ram.SaveSystemParam(ctx, p); err != nil {
+		t.Fatalf("ram save: %v", err)
+	}
+	if err := pg.SaveSystemParam(ctx, p); err != nil {
+		t.Fatalf("pg save: %v", err)
+	}
+
+	// Sai version ⇒ cả hai sentinel, dòng còn trên cả hai nơi.
+	if err := ram.DeleteSystemParam(ctx, key, 99); err != persistence.ErrOptimisticLocking {
+		t.Fatalf("ram sai version: %v, want ErrOptimisticLocking", err)
+	}
+	if err := pg.DeleteSystemParam(ctx, key, 99); err != persistence.ErrOptimisticLocking {
+		t.Fatalf("pg sai version: %v, want ErrOptimisticLocking", err)
+	}
+	if _, err := ram.GetSystemParam(ctx, key); err != nil {
+		t.Fatalf("ram dòng phải còn: %v", err)
+	}
+	if _, err := pg.GetSystemParam(ctx, key); err != nil {
+		t.Fatalf("pg dòng phải còn: %v", err)
+	}
+
+	// Đúng version ⇒ xoá thật trên cả hai.
+	if err := ram.DeleteSystemParam(ctx, key, 1); err != nil {
+		t.Fatalf("ram xoá: %v", err)
+	}
+	if err := pg.DeleteSystemParam(ctx, key, 1); err != nil {
+		t.Fatalf("pg xoá: %v", err)
+	}
+	if _, err := ram.GetSystemParam(ctx, key); err != persistence.ErrProductConfigNotFound {
+		t.Fatalf("ram sau xoá: %v, want ErrProductConfigNotFound", err)
+	}
+	if _, err := pg.GetSystemParam(ctx, key); err != persistence.ErrProductConfigNotFound {
+		t.Fatalf("pg sau xoá: %v, want ErrProductConfigNotFound", err)
+	}
+	// Xoá lần 2 ⇒ NotFound trên cả hai.
+	if err := pg.DeleteSystemParam(ctx, key, 1); err != persistence.ErrProductConfigNotFound {
+		t.Fatalf("pg xoá lần 2: %v, want ErrProductConfigNotFound", err)
+	}
+
+}
+
+// 09-30: migration DROP COLUMN `status` của `system_parameters`. Test theo mẫu
+// bot_principal: tự exec down.sql (khôi phục cột + CHECK 2 giá trị), xoá ledger
+// rồi Migrate lại (runner bỏ qua file đã apply) ⇒ up chạy thật, cột biến mất,
+// và dòng dữ liệu KHÔNG bị mất (Shared Dev Seed Rule).
+func TestPgSystemParamStatus_DropColumnMigrationDownUp(t *testing.T) {
+	pool := requirePostgres(t)
+	ctx := context.Background()
+	const key = "ZTST_DROPMIG"
+	t.Cleanup(func() {
+		_, _ = pool.Exec(ctx, `DELETE FROM system_parameters WHERE param_key = '`+key+`'`)
+	})
+
+	columnExists := func() bool {
+		t.Helper()
+		var n int
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM information_schema.columns
+			WHERE table_name = 'system_parameters' AND column_name = 'status'`).Scan(&n); err != nil {
+			t.Fatalf("đọc information_schema.columns: %v", err)
+		}
+		return n > 0
+	}
+
+	// Sau Migrate (09_30 đã apply) ⇒ cột `status` KHÔNG còn.
+	if columnExists() {
+		t.Fatalf("sau Migrate, cột `status` phải biến mất (09_30)")
+	}
+
+	// down ⇒ cột còn lại + CHECK 2 giá trị (PENDING, APPROVED).
+	down, err := migrationfiles.FS.ReadFile("09_30_system_param_drop_status.down.sql")
+	if err != nil {
+		t.Fatalf("đọc down.sql: %v", err)
+	}
+	if _, err := pool.Exec(ctx, string(down)); err != nil {
+		t.Fatalf("down error: %v", err)
+	}
+	if !columnExists() {
+		t.Fatalf("down phải khôi phục cột `status`")
+	}
+	var def string
+	if err := pool.QueryRow(ctx, `SELECT pg_get_constraintdef(oid) FROM pg_constraint
+		WHERE conname = 'system_parameters_status_check'
+		  AND conrelid = 'system_parameters'::regclass`).Scan(&def); err != nil {
+		t.Fatalf("đọc constraint: %v", err)
+	}
+	if !strings.Contains(def, "PENDING") || strings.Contains(def, "PENDING_DELETE") {
+		t.Fatalf("CHECK sau down phải có PENDING + APPROVED, KHÔNG PENDING_DELETE: %s", def)
+	}
+	// Dòng tham số dùng được khi cột còn (chèn trực tiếp như seed).
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO system_parameters (param_key, param_value, description, data_type, category, status, version_id)
+		VALUES ($1, '1', 'migration test', 'STRING', 'SYSTEM', 'APPROVED', 1)`, key); err != nil {
+		t.Fatalf("chèn dòng test: %v", err)
+	}
+
+	// Xóa ledger rồi Migrate lại ⇒ up chạy thật.
+	if _, err := pool.Exec(ctx, `DELETE FROM schema_migrations WHERE version = '09_30_system_param_drop_status.up.sql'`); err != nil {
+		t.Fatalf("xóa ledger error: %v", err)
+	}
+	if err := Migrate(ctx, pool, migrationfiles.FS); err != nil {
+		t.Fatalf("up lại error: %v", err)
+	}
+	if columnExists() {
+		t.Fatalf("sau up lại, cột `status` phải biến mất")
+	}
+	// Dòng vẫn còn sau khi cột bị drop ⇒ dữ liệu không mất.
+	var v string
+	if err := pool.QueryRow(ctx, `SELECT param_value FROM system_parameters WHERE param_key = $1`, key).Scan(&v); err != nil {
+		t.Fatalf("dòng test phải còn sau khi DROP COLUMN: %v", err)
+	}
+	if v != "1" {
+		t.Fatalf("param_value sau DROP COLUMN = %q, want 1", v)
+	}
+	// Up lần 2 phải idempotent (`DROP COLUMN IF EXISTS`).
+	up, err := migrationfiles.FS.ReadFile("09_30_system_param_drop_status.up.sql")
+	if err != nil {
+		t.Fatalf("đọc up.sql: %v", err)
+	}
+	if _, err := pool.Exec(ctx, string(up)); err != nil {
+		t.Fatalf("up lần 2 phải idempotent: %v", err)
 	}
 }

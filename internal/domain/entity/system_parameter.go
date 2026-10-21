@@ -7,6 +7,9 @@ import (
 )
 
 // SystemParameter đại diện cho cấu hình tham số hệ thống (HDSD 2.2.5)
+//
+// 09-34: gỡ trạng thái maker-checker ⇒ không còn field `Status`. Tạo/sửa ghi
+// thẳng giá trị đang hiệu lực, xoá là xoá vật lý (không qua bước duyệt).
 type SystemParameter struct {
 	ParamKey    string    `db:"param_key" json:"param_key"`
 	ParamValue  string    `db:"param_value" json:"param_value"`

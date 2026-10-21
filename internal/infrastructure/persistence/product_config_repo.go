@@ -21,11 +21,18 @@ type ProductConfigRepository interface {
 	GetSystemParam(ctx context.Context, key string) (*entity.SystemParameter, error)
 	ListSystemParams(ctx context.Context) ([]entity.SystemParameter, error)
 	SaveSystemParam(ctx context.Context, param *entity.SystemParameter) error
+	// DeleteSystemParam xoá vật lý dòng đã được duyệt xoá (09-32).
+	// versionID là khoá lạc quan: sai version ⇒ ErrOptimisticLocking;
+	// khoá không còn ⇒ ErrProductConfigNotFound.
+	DeleteSystemParam(ctx context.Context, key string, versionID int64) error
 
 	// FX Rates
 	GetFXRate(ctx context.Context, currencyCode string) (*entity.CurrencyExchangeRate, error)
 	ListFXRates(ctx context.Context) ([]entity.CurrencyExchangeRate, error)
 	SaveFXRate(ctx context.Context, rate *entity.CurrencyExchangeRate) error
+	// DeleteFXRate xoá vật lý dòng tỷ giá (09-33). versionID là khoá lạc quan:
+	// sai version ⇒ ErrOptimisticLocking; khoá không còn ⇒ ErrProductConfigNotFound.
+	DeleteFXRate(ctx context.Context, currencyCode string, versionID int64) error
 
 	// Trading Members
 	GetTradingMember(ctx context.Context, id string) (*entity.TradingMember, error)
@@ -66,17 +73,17 @@ type ProductConfigRepository interface {
 
 // InMemoryProductConfigRepository là in-memory implementation phục vụ unit test và mock dev
 type InMemoryProductConfigRepository struct {
-	mu             sync.RWMutex
-	sysParams      map[string]*entity.SystemParameter
-	fxRates        map[string]*entity.CurrencyExchangeRate
-	members        map[string]*entity.TradingMember
-	commodities    map[string]*entity.CommodityConfig
-	contracts      map[string]*entity.ContractConfig
-	marginBaskets  map[string]*entity.MarginRatioBasket
-	limitBaskets   map[string]*entity.PositionLimitBasket
-	feeSchedules   map[string]*entity.FeeScheduleConfig
-	accountTypes   map[string]*entity.AccountTypeConfig
-	approvalTrans  map[string]*entity.ApprovalTransaction
+	mu            sync.RWMutex
+	sysParams     map[string]*entity.SystemParameter
+	fxRates       map[string]*entity.CurrencyExchangeRate
+	members       map[string]*entity.TradingMember
+	commodities   map[string]*entity.CommodityConfig
+	contracts     map[string]*entity.ContractConfig
+	marginBaskets map[string]*entity.MarginRatioBasket
+	limitBaskets  map[string]*entity.PositionLimitBasket
+	feeSchedules  map[string]*entity.FeeScheduleConfig
+	accountTypes  map[string]*entity.AccountTypeConfig
+	approvalTrans map[string]*entity.ApprovalTransaction
 }
 
 func NewInMemoryProductConfigRepository() *InMemoryProductConfigRepository {
@@ -132,6 +139,20 @@ func (r *InMemoryProductConfigRepository) SaveSystemParam(ctx context.Context, p
 	return nil
 }
 
+func (r *InMemoryProductConfigRepository) DeleteSystemParam(ctx context.Context, key string, versionID int64) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	existing, exists := r.sysParams[key]
+	if !exists {
+		return ErrProductConfigNotFound
+	}
+	if existing.VersionID != versionID {
+		return ErrOptimisticLocking
+	}
+	delete(r.sysParams, key)
+	return nil
+}
+
 func (r *InMemoryProductConfigRepository) GetFXRate(ctx context.Context, currencyCode string) (*entity.CurrencyExchangeRate, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
@@ -167,6 +188,20 @@ func (r *InMemoryProductConfigRepository) SaveFXRate(ctx context.Context, rate *
 	rate.UpdatedAt = time.Now()
 	cp := *rate
 	r.fxRates[rate.CurrencyCode] = &cp
+	return nil
+}
+
+func (r *InMemoryProductConfigRepository) DeleteFXRate(ctx context.Context, currencyCode string, versionID int64) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	existing, ok := r.fxRates[currencyCode]
+	if !ok {
+		return ErrProductConfigNotFound
+	}
+	if existing.VersionID != versionID {
+		return ErrOptimisticLocking
+	}
+	delete(r.fxRates, currencyCode)
 	return nil
 }
 

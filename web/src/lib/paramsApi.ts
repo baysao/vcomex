@@ -10,9 +10,14 @@
  * cot nao cua bo `000002`/`000001`). Ba aggregate nay co client that o cuoi file.
  * Ghi tham số BẮT BUỘC gửi `version_id` — server trả 400 nếu thiếu (khóa lạc
  * quan trên dữ liệu tài chính). Đọc bản ghi trước, rồi gửi kèm version của nó.
+ *
+ * 09-34: tham số hệ thống KHÔNG còn maker-checker (gỡ `status` trong
+ * payload, gỡ route approve). Tạo/sửa = hiệu lực ngay, xoá = xoá vật lý.
+ * `exportSystemParamsCsv` tải CSV **từ server** (không ghép chuỗi ở client).
  */
 
 import { usersFetch, UsersApiError, type ApiMeta } from './usersApi';
+import { getStoredToken } from './authApi';
 import { fmtMoney, toMoney4, TABULAR, errText } from './cashApi';
 
 export const PARAMS_API = '/api/v1/backoffice/params';
@@ -199,6 +204,75 @@ export async function saveSystemParam(
   return data;
 }
 
+export interface CreateSystemParamInput {
+  param_value?: string;
+  description?: string;
+}
+
+/**
+ * Tạo mới tham số (09-29). Cùng endpoint `PUT /system/{key}` nhưng **KHÔNG** gửi
+ * `version_id` ⇒ server `loadOrNew` coi là dòng mới, miễn khóa lạc quan và trả
+ * **201**. `data_type`/`category` để server mặc định (`STRING`/`SYSTEM`).
+ */
+export async function createSystemParam(
+  key: string,
+  input: CreateSystemParamInput,
+  userId?: string,
+): Promise<SystemParameter> {
+  const { data } = await usersFetch<SystemParameter>(`/system/${encodeURIComponent(key)}`, {
+    method: 'PUT',
+    body: input,
+    userId,
+    base: PARAMS_API,
+  });
+  return data;
+}
+
+
+/**
+ * Xoá tham số (09-34): xoá VḭT LÝ, không còn bước duyệt.
+ * `versionId` lấy từ bản ghi vừa đọc (optimistic lock; server 400 nếu thiếu,
+ * `versionId` lấy từ bản ghi vừa đọc (optimistic lock; server 400 nếu thiếu,
+ * 409 nếu lệch).
+ */
+export async function deleteSystemParam(
+  key: string,
+  versionId: SystemParameter['version_id'],
+  userId?: string,
+): Promise<SystemParameter> {
+  const { data } = await usersFetch<SystemParameter>(`/system/${encodeURIComponent(key)}`, {
+    method: 'DELETE',
+    body: { version_id: versionId },
+    userId,
+    base: PARAMS_API,
+  });
+  return data;
+}
+
+/**
+ * Tải CSV tham số hệ thống **từ server** (09-30). Không dùng `usersFetch`: nó luôn
+ * `response.json()` nên sẽ làm hỏng body nhị phân — ở đây tự `fetch` + `Bearer` và
+ * chỉ parse JSON khi lỗi để lấy message envelope.
+ */
+export async function exportSystemParamsCsv(userId?: string): Promise<Blob> {
+  const headers: Record<string, string> = {};
+  if (userId) headers['X-User-ID'] = userId;
+  const token = getStoredToken();
+  if (token) headers['Authorization'] = `Bearer ${token}`;
+  const res = await fetch(`${PARAMS_API}/system/export`, { headers, cache: 'no-store' });
+  if (!res.ok) {
+    let msg = 'Không kết xuất được';
+    try {
+      const e = (await res.json()) as { message?: string };
+      msg = e.message || msg;
+    } catch {
+      // body không phải JSON (vd 502 từ proxy) — giữ message mặc định
+    }
+    throw new UsersApiError(String(res.status), msg, res.status, '');
+  }
+  return res.blob();
+}
+
 // ── FX rates ─────────────────────────────────────────────────────────────────
 
 export async function listFXRates(userId?: string): Promise<CurrencyExchangeRate[]> {
@@ -220,8 +294,11 @@ export interface SaveFXRateInput {
   sell_rate: string;
   status?: string;
   maker_id?: string;
-  /** BẮT BUỘC — xem `SaveSystemParamInput`. */
-  version_id: string;
+  /**
+   * KHÔNG gửi ⇒ server coi là dòng MỚI (miễn khoá lạc quan) và trả **201**.
+   * Có gửi ⇒ sửa dòng đã có, server trả 400 nếu thiếu / 409 nếu lệch.
+   */
+  version_id?: string;
 }
 
 export async function saveFXRate(
@@ -236,6 +313,51 @@ export async function saveFXRate(
     base: PARAMS_API,
   });
   return data;
+}
+
+/**
+ * Xoá tỷ giá (09-33) — XOÁ CỨNG, có khoá lạc quan: `versionId` lấy từ bản ghi
+ * vừa đọc (server 400 nếu thiếu, 409 nếu lệch, 404 nếu mã không có).
+ *
+ * KHÔNG có bước duyệt như tham số hệ thống: tỷ giá có hiệu lực tức thì cho
+ * tính ký quỹ ⇒ trạng thái "chờ duyệt" sẽ là nói dối.
+ */
+export async function deleteFXRate(
+  code: string,
+  versionId: CurrencyExchangeRate['version_id'],
+  userId?: string,
+): Promise<CurrencyExchangeRate> {
+  const { data } = await usersFetch<CurrencyExchangeRate>(`/currency/${encodeURIComponent(code)}`, {
+    method: 'DELETE',
+    body: { version_id: versionId },
+    userId,
+    base: PARAMS_API,
+  });
+  return data;
+}
+
+/**
+ * Tải CSV tỷ giá **từ server** (09-33). Không dùng `usersFetch`: nó luôn
+ * `response.json()` nên sẽ làm hỏng body nhị phân — ở đây tự `fetch` + `Bearer`
+ * và chỉ parse JSON khi lỗi để lấy message envelope.
+ */
+export async function exportFXRatesCsv(userId?: string): Promise<Blob> {
+  const headers: Record<string, string> = {};
+  if (userId) headers['X-User-ID'] = userId;
+  const token = getStoredToken();
+  if (token) headers['Authorization'] = `Bearer ${token}`;
+  const res = await fetch(`${PARAMS_API}/currency/export`, { headers, cache: 'no-store' });
+  if (!res.ok) {
+    let msg = 'Không kết xuất được';
+    try {
+      const e = (await res.json()) as { message?: string };
+      msg = e.message || msg;
+    } catch {
+      // body không phải JSON (vd 502 từ proxy) — giữ message mặc định
+    }
+    throw new UsersApiError(String(res.status), msg, res.status, '');
+  }
+  return res.blob();
 }
 
 // ── Trading members ──────────────────────────────────────────────────────────

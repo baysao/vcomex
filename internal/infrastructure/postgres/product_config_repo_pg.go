@@ -17,7 +17,7 @@ import (
 	"fcom-trading-platform/internal/infrastructure/persistence"
 )
 
-// PgProductConfigRepository: 30 method cua
+// PgProductConfigRepository: 31 method cua
 // `persistence.ProductConfigRepository` tren 10 bang (09-25 Task 3).
 //
 // YEU CAU CUNG (Fact 7 / AC-1 / AC-4): adapter la **delegate thang**, KHONG
@@ -49,8 +49,8 @@ import (
 // DEVIATION (co chu dich): RAM **khong luu** `Items` / `Details` cua basket &
 // fee schedule (chi nam trong struct, chet khi doc lai). PG **co luu** vao bang
 // con trong migration 09_09. Ly do: bo qua 3 bang con tao bao loi im lang —
-// header doc duoc rong ma khong bao gio co dong. 30 method cap aggregate giu
-// nguyen parit voi RAM.
+// header doc duoc rong ma khong bao gio co dong. 31 method (09-32 them
+// DeleteSystemParam) cap aggregate giu nguyen parit voi RAM.
 type PgProductConfigRepository struct {
 	pool *pgxpool.Pool
 }
@@ -60,7 +60,7 @@ func NewPgProductConfigRepository(pool *pgxpool.Pool) *PgProductConfigRepository
 	return &PgProductConfigRepository{pool: pool}
 }
 
-// Compile-time check: adapter thoa day du 30 method cua interface.
+// Compile-time check: adapter thoa day du 31 method cua interface.
 var _ persistence.ProductConfigRepository = (*PgProductConfigRepository)(nil)
 
 // queryer la phan giao tiep dung chung cho `*pgxpool.Pool` va `pgx.Tx` — de
@@ -117,15 +117,35 @@ func collectRows(rows pgx.Rows, scan func(pgx.Rows) error) error {
 
 // ── 1. System parameters (3) ──────────────────────────────────────────────────
 
+// 09-34: bỏ cột `status` (gỡ luồng maker-checker của tham số hệ thống) ⇒
+// `sysParamColumns` còn 9 cột ⇒ **placeholder của INSERT phải đánh số lại**
+// ($1..$7, COALESCE($8,now()),1) và version là $9. Quên đánh số lại ⇒ upsert
+// luôn so version với 0 ⇒ mọi lần sửa trả 409.
 const sysParamColumns = `param_key, param_value, description, data_type, category,
 	maker_id, checker_id, updated_at, version_id`
 
 func scanSystemParam(row pgx.Row) (*entity.SystemParameter, error) {
 	p := &entity.SystemParameter{}
-	err := row.Scan(&p.ParamKey, &p.ParamValue, &p.Description, &p.DataType, &p.Category,
-		&p.MakerID, &p.CheckerID, &p.UpdatedAt, &p.VersionID)
+	// `description`/`maker_id`/`checker_id`/`updated_at` là cột NULLable trong
+	// schema (`09_09`) nhưng entity khai `string`/`time.Time` ⇒ quét thẳng vào
+	// `string` lỗi `cannot scan NULL into *string` ⇒ **mọi** dòng có
+	// `checker_id` NULL (mặc định của bảng, và mọi dòng tạo từ màn Backoffice)
+	// làm `GET /params/system` trả 500. Bẫy NULL-scan 09-25 §3.5 / 09-26 §3.4,
+	// đã dính lần thứ ba ở aggregate `system_parameters` (09-29-FIX).
+	// Quét qua `*string`/`*time.Time` rồi rút về zero value — cùng cách
+	// `scanCfgCommodity` đã làm cho `commodities`.
+	var description, maker, checker *string
+	var updatedAt *time.Time
+	err := row.Scan(&p.ParamKey, &p.ParamValue, &description, &p.DataType, &p.Category,
+		&maker, &checker, &updatedAt, &p.VersionID)
 	if err != nil {
 		return nil, err
+	}
+	p.Description = derefString(description)
+	p.MakerID = derefString(maker)
+	p.CheckerID = derefString(checker)
+	if updatedAt != nil {
+		p.UpdatedAt = *updatedAt
 	}
 	return p, nil
 }
@@ -157,6 +177,8 @@ func (r *PgProductConfigRepository) ListSystemParams(ctx context.Context) ([]ent
 }
 
 func (r *PgProductConfigRepository) SaveSystemParam(ctx context.Context, param *entity.SystemParameter) error {
+	// 09-34: không còn cột `status` ⇒ không còn giá trị mặc định bắt buộc ở
+	// tầng này. 9 cột ⇒ placeholder $1..$7 + COALESCE($8,now()) + version $9.
 	const q = `
 INSERT INTO system_parameters (` + sysParamColumns + `)
 VALUES ($1,$2,$3,$4,$5,$6,$7,COALESCE($8,now()),1)
@@ -177,6 +199,25 @@ RETURNING version_id`
 	param.VersionID = next
 	param.UpdatedAt = time.Now()
 	return nil
+}
+
+// DeleteSystemParam xoá dòng theo khoá lạc quan (09-32). `RowsAffected()==0`
+// không phân biệt "không còn dòng" với "version lệch" — Get lại để tách đúng
+// hai nhánh như oracle RAM (NotFound vs OptimisticLocking).
+func (r *PgProductConfigRepository) DeleteSystemParam(ctx context.Context, key string, versionID int64) error {
+	tag, err := r.pool.Exec(ctx,
+		`DELETE FROM system_parameters WHERE param_key = $1 AND version_id = $2`,
+		key, versionID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() > 0 {
+		return nil
+	}
+	if _, err := r.GetSystemParam(ctx, key); err != nil {
+		return err
+	}
+	return persistence.ErrOptimisticLocking
 }
 
 // ── 2. Currency exchange rates (3) ────────────────────────────────────────────
@@ -242,6 +283,25 @@ RETURNING version_id`
 	rate.VersionID = next
 	rate.UpdatedAt = time.Now()
 	return nil
+}
+
+// DeleteFXRate xoá dòng theo khoá lạc quan (09-33). `RowsAffected()==0` không
+// phân biệt "không còn dòng" với "version lệch" — Get lại để tách đúng hai
+// nhánh như oracle RAM (NotFound vs OptimisticLocking).
+func (r *PgProductConfigRepository) DeleteFXRate(ctx context.Context, currencyCode string, versionID int64) error {
+	tag, err := r.pool.Exec(ctx,
+		`DELETE FROM currency_exchange_rates WHERE currency_code = $1 AND version_id = $2`,
+		currencyCode, versionID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() > 0 {
+		return nil
+	}
+	if _, err := r.GetFXRate(ctx, currencyCode); err != nil {
+		return err
+	}
+	return persistence.ErrOptimisticLocking
 }
 
 // ── 3. Trading members (3) ────────────────────────────────────────────────────

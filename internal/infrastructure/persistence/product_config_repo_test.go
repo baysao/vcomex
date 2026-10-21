@@ -88,3 +88,86 @@ func TestInMemoryProductConfigRepository_OptimisticLocking(t *testing.T) {
 		t.Errorf("expected ErrOptimisticLocking, got %v", err)
 	}
 }
+
+// 09-32: DeleteSystemParam — đúng/sai version, xoá thật, xoá lần 2 là NotFound.
+func TestInMemoryProductConfigRepository_DeleteSystemParam(t *testing.T) {
+	repo := NewInMemoryProductConfigRepository()
+	ctx := context.Background()
+
+	// Chưa có dòng ⇒ NotFound.
+	if err := repo.DeleteSystemParam(ctx, "ZTST_DEL_X", 1); err != ErrProductConfigNotFound {
+		t.Fatalf("xoá khoá thiếu: err = %v, want ErrProductConfigNotFound", err)
+	}
+
+	p := &entity.SystemParameter{
+		ParamKey: "ZTST_DEL_X", ParamValue: "1", DataType: "STRING",
+		Category: "SYSTEM",
+	}
+	if err := repo.SaveSystemParam(ctx, p); err != nil {
+		t.Fatalf("save: %v", err)
+	}
+
+	// Version lệch ⇒ OptimisticLocking, dòng còn nguyên.
+	if err := repo.DeleteSystemParam(ctx, "ZTST_DEL_X", 99); err != ErrOptimisticLocking {
+		t.Fatalf("xoá version lệch: err = %v, want ErrOptimisticLocking", err)
+	}
+	if got, err := repo.GetSystemParam(ctx, "ZTST_DEL_X"); err != nil || got.ParamValue != "1" {
+		t.Fatalf("dòng phải còn sau bản xoá lỗi lệch version: %+v err=%v", got, err)
+	}
+
+	// Version đúng ⇒ xoá thật.
+	if err := repo.DeleteSystemParam(ctx, "ZTST_DEL_X", 1); err != nil {
+		t.Fatalf("xoá đúng version: %v", err)
+	}
+	if _, err := repo.GetSystemParam(ctx, "ZTST_DEL_X"); err != ErrProductConfigNotFound {
+		t.Fatalf("sau xoá Get: err = %v, want ErrProductConfigNotFound", err)
+	}
+
+	// Xoá lần 2 ⇒ NotFound (không panic, không đổi gì).
+	if err := repo.DeleteSystemParam(ctx, "ZTST_DEL_X", 1); err != ErrProductConfigNotFound {
+		t.Fatalf("xoá lần 2: err = %v, want ErrProductConfigNotFound", err)
+	}
+}
+
+// 09-33: DeleteFXRate — đúng/sai version, xoá thật, xoá lần 2 là NotFound.
+func TestInMemoryProductConfigRepository_DeleteFXRate(t *testing.T) {
+	repo := NewInMemoryProductConfigRepository()
+	ctx := context.Background()
+
+	// Chưa có dòng ⇒ NotFound.
+	if err := repo.DeleteFXRate(ctx, "ZTST_FX", 1); err != ErrProductConfigNotFound {
+		t.Fatalf("xoá khoá thiếu: err = %v, want ErrProductConfigNotFound", err)
+	}
+
+	rate := &entity.CurrencyExchangeRate{
+		CurrencyCode: "ZTST_FX",
+		ExchangeRate: decimal.NewFromFloat(25400),
+		BuyRate:      decimal.NewFromFloat(25350),
+		SellRate:     decimal.NewFromFloat(25450),
+		Status:       "ACTIVE",
+	}
+	if err := repo.SaveFXRate(ctx, rate); err != nil {
+		t.Fatalf("save: %v", err)
+	}
+
+	// Version lệch ⇒ OptimisticLocking, dòng còn nguyên.
+	if err := repo.DeleteFXRate(ctx, "ZTST_FX", 99); err != ErrOptimisticLocking {
+		t.Fatalf("xoá version lệch: err = %v, want ErrOptimisticLocking", err)
+	}
+	if _, err := repo.GetFXRate(ctx, "ZTST_FX"); err != nil {
+		t.Fatalf("dòng phải còn sau bản xoá lỗi lệch version: %v", err)
+	}
+
+	// Version đúng ⇒ xoá thật.
+	if err := repo.DeleteFXRate(ctx, "ZTST_FX", 1); err != nil {
+		t.Fatalf("xoá đúng version: %v", err)
+	}
+	if _, err := repo.GetFXRate(ctx, "ZTST_FX"); err != ErrProductConfigNotFound {
+		t.Fatalf("sau xoá Get: err = %v, want ErrProductConfigNotFound", err)
+	}
+
+	// Xoá lần 2 ⇒ NotFound.
+	if err := repo.DeleteFXRate(ctx, "ZTST_FX", 1); err != ErrProductConfigNotFound {
+		t.Fatalf("xoá lần 2: err = %v, want ErrProductConfigNotFound", err)
+	}
+}

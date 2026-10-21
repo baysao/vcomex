@@ -28,7 +28,9 @@ func TestPgMarketDataRepository(t *testing.T) {
 	// SQL tay thì phải tự điền (bẫy NOT NULL lặp lại, đã dính ở 09-27).
 	//
 	// `contracts.commodity_code` có FK tới `commodities` ⇒ phải có hàng hóa trước.
-	// Test 07-11 dọn sạch hàng hóa dev khi kết thúc nên không dựa vào seed được.
+	// Dùng mã hàng hóa RIÊNG của test (`commodityCode`, KHÔNG phải `ZLE`/seed dev):
+	// seed dev là dữ liệu dùng chung cho market watch + WebSocket, test không được
+	// ghi đè hay xoá (bài học 07-20).
 	//
 	// Bảng `commodities` (bộ cột `000002`) có **7 cột NOT NULL không có default**
 	// và không có trường trong entity: `exchange_code`, `contract_size`,
@@ -44,31 +46,39 @@ func TestPgMarketDataRepository(t *testing.T) {
 	// tạo (`t.Cleanup`), vì hàng tồn đọng làm lệch `ListCommodities`/`Parity` của
 	// 09-27 — cũng đã chứng minh bằng gate đỏ. (Dữ liệu tham chiếu cho dev do
 	// `seedMarketReference` khi chạy server thật chịu trách nhiệm, không phải test.)
+	const commodityCode = "ZTSTMDPG"
 	_, err := pool.Exec(ctx,
 		`INSERT INTO commodities (id, commodity_code, commodity_name, commodity_group, exchange_code,
 		                         contract_size, contract_unit, price_quotation_unit,
 		                         min_price_step, initial_margin_orig, status)
-		 VALUES ('ZLE','ZLE','Dau dau tuong ky han','AGRICULTURE','UNKNOWN',
+		 VALUES ($1,$1,'Dau dau tuong ky han','AGRICULTURE','UNKNOWN',
 		         '5000','USD','USD', 0.00001, 12.0000,'ACTIVE')
 		 ON CONFLICT (commodity_code) DO UPDATE SET
-		   id = EXCLUDED.id, commodity_name = EXCLUDED.commodity_name, status = EXCLUDED.status`)
+		   id = EXCLUDED.id, commodity_name = EXCLUDED.commodity_name, status = EXCLUDED.status`,
+		commodityCode)
 	require.NoError(t, err)
 	t.Cleanup(func() {
-		_, _ = pool.Exec(ctx, `DELETE FROM commodities WHERE commodity_code = 'ZLE'`)
+		_, _ = pool.Exec(ctx, `DELETE FROM commodities WHERE commodity_code = $1`, commodityCode)
 	})
 
 	const code = "UAT12"
+	// Dọn fixture của CHÍNH test trước khi chạy: một lần chạy trước bị hủy giữa chừng
+	// có thể để lại contract + dòng giá, khiến bước "chưa có dòng giá" dưới đây thấy
+	// dòng cũ ⇒ đỏ vô lý. FK `contract_quotes`→`contracts` ON DELETE CASCADE (vá ở
+	// migration 16_21) nên xoá contract là dọn luôn quote.
+	_, err = pool.Exec(ctx, `DELETE FROM contracts WHERE contract_code = $1`, code)
+	require.NoError(t, err)
 	_, err = pool.Exec(ctx,
 		`INSERT INTO contracts (contract_code, commodity_code, contract_name, last_trading_date,
 		                        expiry_month, expiry_year,
 		                        reference_price, ref_price, ceiling_price, floor_price, settlement_price, status)
-		 VALUES ($1,'ZLE','UAT 12 fixture',CURRENT_DATE, 12, 2026,
+		 VALUES ($1,$2,'UAT 12 fixture',CURRENT_DATE, 12, 2026,
 		         2000.0000, 1.0000, 2500.0000, 1500.0000, 2000.0000,'ACTIVE')
 		 ON CONFLICT (contract_code) DO UPDATE SET
 		   reference_price = EXCLUDED.reference_price, ref_price = EXCLUDED.ref_price,
 		   ceiling_price = EXCLUDED.ceiling_price, floor_price = EXCLUDED.floor_price,
 		   settlement_price = EXCLUDED.settlement_price`,
-		code)
+		code, commodityCode)
 	require.NoError(t, err)
 	t.Cleanup(func() {
 		// FK ON DELETE CASCADE nên xoá contract là xoá luôn dòng giá.

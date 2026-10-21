@@ -110,5 +110,5 @@ func TestPgProductConfig_AdditiveColumnsReconciled(t *testing.T) {
 	}
 
 	t.Logf("option-a đã áp: 3 aggregate mang CẢ HAI bộ tên cột; " +
-		"30/30 method của PgProductConfigRepository chạy thật trên PostgreSQL")
+		"31/31 method của PgProductConfigRepository chạy thật trên PostgreSQL")
 }
