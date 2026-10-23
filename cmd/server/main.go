@@ -47,6 +47,7 @@ import (
 	"fcom-trading-platform/internal/usecase/customer"
 	"fcom-trading-platform/internal/usecase/loan"
 	"fcom-trading-platform/internal/usecase/order"
+	"fcom-trading-platform/internal/usecase/param"
 	"fcom-trading-platform/internal/usecase/permission"
 	"fcom-trading-platform/internal/usecase/risk"
 	"fcom-trading-platform/internal/usecase/spread"
@@ -656,6 +657,13 @@ func main() {
 		if !skipAdmin {
 			seedPermissionAdmin(context.Background(), pgUserRepo, permService, adminCfg)
 		}
+		// 09-49: 2 tài khoản demo MAKER + CHECKER để verify thật luồng
+		// maker-checker (09-47/09-48). Thiếu env ⇒ bỏ qua, không lỗi.
+		if demoCfg, skipDemo, demoErr := demoUserSeedConfigFromEnv(true); demoErr != nil {
+			log.Fatalf("demo backoffice seed: %v", demoErr)
+		} else if !skipDemo {
+			seedDemoBackofficeUsers(context.Background(), pgUserRepo, permService, demoCfg)
+		}
 		// 07-14: tài khoản dev cho nhà đầu tư (bảng `users`) — fail-closed khi thiếu
 		// env (không seed tài khoản mặc định, không crash).
 		if investorCfg, skipInvestor := investorSeedConfigFromEnv(true); !skipInvestor {
@@ -727,6 +735,11 @@ func main() {
 	loanGuard.SetAuditLogger(auditLogger)
 	permGuard.SetAuditLogger(auditLogger)
 	custGuard.SetAuditLogger(auditLogger)
+	// 09-46: guard cho nhóm `params/*` (đường ghi PUT/DELETE — `writeGated`).
+	// Cùng pattern loan/perm/cust: dựng với nil rồi gắn WORM logger tại đây
+	// ⇒ vi phạm vai trò ghi tham số cũng vào chuỗi audit SEV-1.
+	paramsGuard := security.NewRBACGuard(nil)
+	paramsGuard.SetAuditLogger(auditLogger)
 
 	// Orders/Operations (09-24): PG adapter khi co DB (song sot restart),
 	// RAM khi in-memory. Duong nong FIX (`POST /orders`, orderUC tren
@@ -796,7 +809,11 @@ func main() {
 	// chi nhánh) dùng nó chỉ để ghi vết SEV-1 — xem `logSoDBreach` (09-28).
 	sysAdminService := systemadmin.NewSystemAdminService(sysAdminRepo, security.NewRBACGuard(auditLogger))
 	adminHandler := deliveryhttp.NewAdminHandler(sysAdminService)
-	paramsHandler := deliveryhttp.NewParamsHandler(productConfigRepo)
+	// 09-47: dựng ProductConfigService TRỪNG guard có audit logger (đã Set ở
+	// dòng 734) — SoD Checker ≠ Maker của luồng duyệt account-types đi qua
+	// RBACGuard.EnforceSoD nên vi phạm được ghi SEV-1 WORM.
+	paramsPCS := param.NewProductConfigService(productConfigRepo, paramsGuard)
+	paramsHandler := deliveryhttp.NewParamsHandler(productConfigRepo, paramsGuard, paramsPCS)
 	// Màn RBAC & Audit Trail: đọc chuỗi băm + xác thực toàn vẹn thật (09-28).
 	// `auditChainSvc` dùng chung `auditTrailRepo` với `ChainAuditLogger` nên
 	// đỉnh chuỗi mà endpoint báo là cùng chuỗi mà vi phạm SEV-1 được ghi vào.

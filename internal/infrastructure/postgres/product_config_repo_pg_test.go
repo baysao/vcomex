@@ -16,6 +16,10 @@ import (
 
 func dec25(s string) decimal.Decimal { return decimal.RequireFromString(s) }
 
+// ptrTime tra con tro toi moc thoi gian (09-41: `MarginRatioBasket.EffectiveDate`
+// la con tro vi cot `effective_date` NULLable trong DB).
+func ptrTime(t time.Time) *time.Time { return &t }
+
 // TestPgProductConfig_ParityWithRAM chạy CÙNG fixture trên RAM oracle và PG,
 // khẳng định 31 method (09-32) cho cùng kết quả. Bốn hành vi dễ sai được phủ riêng:
 //   - Get* trả ErrProductConfigNotFound khi không có dòng.
@@ -373,7 +377,7 @@ func TestPgProductConfig_ParityWithRAM(t *testing.T) {
 
 	mb := &entity.MarginRatioBasket{
 		ID: pfx + "MB", BasketCode: pfx + "MBC", BasketName: "Rổ ký quỹ test",
-		Nature: "NORMAL", EffectiveDate: time.Now(), Status: "ACTIVE",
+		Nature: "NORMAL", EffectiveDate: ptrTime(time.Now()), Status: "ACTIVE",
 		ApprovalStatus: "ACTIVE", MakerID: "maker1",
 		Items: []entity.MarginRatioBasketItem{{
 			ID: pfx + "MBI1", BasketID: pfx + "MB",
@@ -419,7 +423,7 @@ func TestPgProductConfig_ParityWithRAM(t *testing.T) {
 
 	lb := &entity.PositionLimitBasket{
 		ID: pfx + "LB", BasketCode: pfx + "LBC", BasketName: "Rổ hạn mức test",
-		Nature: "NORMAL", EffectiveDate: time.Now(), Status: "ACTIVE",
+		Nature: "NORMAL", EffectiveDate: ptrTime(time.Now()), Status: "ACTIVE",
 		ApprovalStatus: "ACTIVE", MakerID: "maker1",
 		Items: []entity.PositionLimitBasketItem{{
 			ID: pfx + "LBI1", BasketID: pfx + "LB", RefType: "COMMODITY",
@@ -447,7 +451,7 @@ func TestPgProductConfig_ParityWithRAM(t *testing.T) {
 		FeeType: "TRADING_FEE", Nature: "NORMAL", Scope: "CONTRACT",
 		MinFee: dec25("1.0000"), MaxFee: dec25("100.0000"),
 		CalcType: "PERCENTAGE", CalcBasis: "TRANSACTION_VALUE",
-		FeeValue: dec25("0.0300"), Status: "ACTIVE", EffectiveDate: time.Now(),
+		FeeValue: dec25("0.0300"), Status: "ACTIVE", EffectiveDate: ptrTime(time.Now()),
 		Channel: "ALL", OrderSide: "ALL", MakerID: "maker1",
 		Details: []entity.FeeScheduleItem{{
 			ID: pfx + "FD1", FeeScheduleID: pfx + "FEE", RefType: "CONTRACT",
@@ -1189,5 +1193,387 @@ func TestPgContract_DeleteChoHienTaiViThe(t *testing.T) {
 	}
 	if pos != 1 {
 		t.Fatalf("vi the bi xoa (%d dong) — FK CASCADE khong duoc chay", pos)
+	}
+}
+
+// TestPgMarginBasket_ToleratesNullOptionalColumns — dòng đại diện với NULL ở MỌI
+// cột nullable (09-41).
+//
+// `margin_ratio_baskets` có **0 dòng** ⇒ chưa có đường đọc nào được kiểm chứng.
+// `effective_date`/`expiry_date`/`maker_id`/`checker_id` đều NULLABLE, còn entity
+// khai `time.Time`/`string` ⇒ quét NULL vào là lỗi ⇒ 500. Test này chèn bằng
+// **RAW SQL** (không đi qua code đang test) để dòng thật có NULL ở mọi cột
+// nullable, rồi assert đường đọc chạy được.
+func TestPgMarginBasket_ToleratesNullOptionalColumns(t *testing.T) {
+	pool := requirePostgres(t)
+	ctx := context.Background()
+	const code = "ZTSTMB41"
+
+	_, err := pool.Exec(ctx,
+		`INSERT INTO margin_ratio_baskets
+			(id, basket_code, basket_name, nature, effective_date, expiry_date,
+			 status, approval_status, maker_id, checker_id, version_id)
+		 VALUES ($1,$2,$3,'NORMAL',NULL,NULL,'ACTIVE','PENDING',NULL,NULL,1)`,
+		code, code, "Ro NULL test")
+	if err != nil {
+		t.Fatalf("chen raw SQL: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(ctx, `DELETE FROM margin_ratio_basket_items WHERE basket_id = $1`, code)
+		_, _ = pool.Exec(ctx, `DELETE FROM margin_ratio_baskets WHERE id = $1`, code)
+	})
+
+	pg := NewPgProductConfigRepository(pool)
+	b, err := pg.GetMarginBasket(ctx, code)
+	if err != nil {
+		t.Fatalf("dòng NULL phải đọc được (không lỗi scan): %v", err)
+	}
+	if b.BasketCode != code {
+		t.Fatalf("basket_code = %q, want %q", b.BasketCode, code)
+	}
+	if b.EffectiveDate != nil {
+		t.Fatalf("effective_date NULL phải đọc thành nil, got %v", b.EffectiveDate)
+	}
+	if b.ExpiryDate != nil {
+		t.Fatalf("expiry_date NULL phải đọc thành nil, got %v", b.ExpiryDate)
+	}
+	if b.MakerID != "" || b.CheckerID != "" {
+		t.Fatalf("maker/checker NULL phải đọc thành rỗng, got %q/%q", b.MakerID, b.CheckerID)
+	}
+	// List cũng phải đọc được (đường đọc khác với Get).
+	list, err := pg.ListMarginBaskets(ctx)
+	if err != nil {
+		t.Fatalf("list rổ có dòng NULL: %v", err)
+	}
+	found := false
+	for _, item := range list {
+		if item.ID == code {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("list phải trả về dòng NULL (id=%s)", code)
+	}
+}
+
+// TestPgMarginBasket_DeleteVersionGuard — DELETE rổ: sai version ⇒
+// ErrOptimisticLocking; đúng version ⇒ xoá thật; rổ còn items ⇒ ErrReferenced
+// (FK NO ACTION ở dev DB nhưng DDL 09_09 khai CASCADE ⇒ chặn ở tầng app).
+func TestPgMarginBasket_DeleteVersionGuard(t *testing.T) {
+	pool := requirePostgres(t)
+	ctx := context.Background()
+	const code = "ZTSTMBD41"
+
+	pg := NewPgProductConfigRepository(pool)
+	basket := &entity.MarginRatioBasket{
+		ID: code, BasketCode: code, BasketName: "Ro delete test", Nature: "NORMAL",
+		Status: "ACTIVE", ApprovalStatus: "ACTIVE",
+		EffectiveDate: ptrTime(time.Now()),
+	}
+	if err := pg.SaveMarginBasket(ctx, basket); err != nil {
+		t.Fatalf("save ro: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(ctx, `DELETE FROM margin_ratio_basket_items WHERE basket_id = $1`, code)
+		_, _ = pool.Exec(ctx, `DELETE FROM margin_ratio_baskets WHERE id = $1`, code)
+	})
+
+	// Sai version ⇒ ErrOptimisticLocking, dòng còn.
+	if err := pg.DeleteMarginBasket(ctx, code, 99); !errors.Is(err, persistence.ErrOptimisticLocking) {
+		t.Fatalf("sai version: %v, want ErrOptimisticLocking", err)
+	}
+	if _, err := pg.GetMarginBasket(ctx, code); err != nil {
+		t.Fatalf("dòng phải còn: %v", err)
+	}
+	// Mã không có ⇒ NotFound.
+	if err := pg.DeleteMarginBasket(ctx, "ZTSTNOPE41", 1); !errors.Is(err, persistence.ErrProductConfigNotFound) {
+		t.Fatalf("mã lạ: %v, want ErrProductConfigNotFound", err)
+	}
+	// Đúng version ⇒ xoá thật.
+	if err := pg.DeleteMarginBasket(ctx, code, basket.VersionID); err != nil {
+		t.Fatalf("xoá: %v", err)
+	}
+	if _, err := pg.GetMarginBasket(ctx, code); !errors.Is(err, persistence.ErrProductConfigNotFound) {
+		t.Fatalf("sau xoá: %v, want ErrProductConfigNotFound", err)
+	}
+}
+
+// TestPgLimitBasket_ToleratesNullOptionalColumns — dòng đại diện với NULL ở MỌI
+// cột nullable (09-42).
+//
+// `position_limit_baskets` có **0 dòng** ⇒ chưa có đường đọc nào được kiểm chứng.
+// `effective_date`/`expiry_date`/`maker_id`/`checker_id` đều NULLABLE, còn entity
+// khai `time.Time`/`string` ⇒ quét NULL vào là lỗi ⇒ 500. Test này chèn bằng
+// **RAW SQL** (không đi qua code đang test) để dòng thật có NULL ở mọi cột
+// nullable, rồi assert đường đọc chạy được.
+func TestPgLimitBasket_ToleratesNullOptionalColumns(t *testing.T) {
+	pool := requirePostgres(t)
+	ctx := context.Background()
+	const code = "ZTSTLB42"
+
+	_, err := pool.Exec(ctx,
+		`INSERT INTO position_limit_baskets
+			(id, basket_code, basket_name, nature, effective_date, expiry_date,
+			 status, approval_status, maker_id, checker_id, version_id)
+		 VALUES ($1,$2,$3,'NORMAL',NULL,NULL,'ACTIVE','PENDING',NULL,NULL,1)`,
+		code, code, "Ro NULL test")
+	if err != nil {
+		t.Fatalf("chen raw SQL: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(ctx, `DELETE FROM position_limit_basket_items WHERE basket_id = $1`, code)
+		_, _ = pool.Exec(ctx, `DELETE FROM position_limit_baskets WHERE id = $1`, code)
+	})
+
+	pg := NewPgProductConfigRepository(pool)
+	b, err := pg.GetLimitBasket(ctx, code)
+	if err != nil {
+		t.Fatalf("dòng NULL phải đọc được (không lỗi scan): %v", err)
+	}
+	if b.BasketCode != code {
+		t.Fatalf("basket_code = %q, want %q", b.BasketCode, code)
+	}
+	if b.EffectiveDate != nil {
+		t.Fatalf("effective_date NULL phải đọc thành nil, got %v", b.EffectiveDate)
+	}
+	if b.ExpiryDate != nil {
+		t.Fatalf("expiry_date NULL phải đọc thành nil, got %v", b.ExpiryDate)
+	}
+	if b.MakerID != "" || b.CheckerID != "" {
+		t.Fatalf("maker/checker NULL phải đọc thành rỗng, got %q/%q", b.MakerID, b.CheckerID)
+	}
+	list, err := pg.ListLimitBaskets(ctx)
+	if err != nil {
+		t.Fatalf("list rổ có dòng NULL: %v", err)
+	}
+	found := false
+	for _, item := range list {
+		if item.ID == code {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("list phải trả về dòng NULL (id=%s)", code)
+	}
+}
+
+// TestPgLimitBasket_DeleteVersionGuard — DELETE rổ: sai version ⇒
+// ErrOptimisticLocking; mã lạ ⇒ NotFound; đúng version ⇒ xoá thật.
+func TestPgLimitBasket_DeleteVersionGuard(t *testing.T) {
+	pool := requirePostgres(t)
+	ctx := context.Background()
+	const code = "ZTSTLBD42"
+
+	pg := NewPgProductConfigRepository(pool)
+	basket := &entity.PositionLimitBasket{
+		ID: code, BasketCode: code, BasketName: "Ro delete test", Nature: "NORMAL",
+		Status: "ACTIVE", ApprovalStatus: "ACTIVE",
+		EffectiveDate: ptrTime(time.Now()),
+	}
+	if err := pg.SaveLimitBasket(ctx, basket); err != nil {
+		t.Fatalf("save ro: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(ctx, `DELETE FROM position_limit_basket_items WHERE basket_id = $1`, code)
+		_, _ = pool.Exec(ctx, `DELETE FROM position_limit_baskets WHERE id = $1`, code)
+	})
+
+	if err := pg.DeleteLimitBasket(ctx, code, 99); !errors.Is(err, persistence.ErrOptimisticLocking) {
+		t.Fatalf("sai version: %v, want ErrOptimisticLocking", err)
+	}
+	if _, err := pg.GetLimitBasket(ctx, code); err != nil {
+		t.Fatalf("dòng phải còn: %v", err)
+	}
+	if err := pg.DeleteLimitBasket(ctx, "ZTSTNOPE42", 1); !errors.Is(err, persistence.ErrProductConfigNotFound) {
+		t.Fatalf("mã lạ: %v, want ErrProductConfigNotFound", err)
+	}
+	if err := pg.DeleteLimitBasket(ctx, code, basket.VersionID); err != nil {
+		t.Fatalf("xoá: %v", err)
+	}
+	if _, err := pg.GetLimitBasket(ctx, code); !errors.Is(err, persistence.ErrProductConfigNotFound) {
+		t.Fatalf("sau xoá: %v, want ErrProductConfigNotFound", err)
+	}
+}
+
+// TestPgLimitBasket_ItemsSurviveNilSave — lưu rổ với `Items = nil` ⇒ **KHÔNG**
+// xoá dòng hạn mức đang có (defect nhánh duyệt `product_config_service.go:208`).
+func TestPgLimitBasket_ItemsSurviveNilSave(t *testing.T) {
+	pool := requirePostgres(t)
+	ctx := context.Background()
+	const code = "ZTSTLBW42"
+
+	pg := NewPgProductConfigRepository(pool)
+	basket := &entity.PositionLimitBasket{
+		ID: code, BasketCode: code, BasketName: "Ro items test", Nature: "NORMAL",
+		Status: "ACTIVE", ApprovalStatus: "ACTIVE",
+		EffectiveDate: ptrTime(time.Now()),
+		Items: []entity.PositionLimitBasketItem{{
+			ID: code + "-COMMODITY-ZLE", BasketID: code, RefType: "COMMODITY", RefCode: "ZLE",
+			IndividualLimit: 100, CorporateLimit: 500,
+		}},
+	}
+	if err := pg.SaveLimitBasket(ctx, basket); err != nil {
+		t.Fatalf("save ro co items: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(ctx, `DELETE FROM position_limit_basket_items WHERE basket_id = $1`, code)
+		_, _ = pool.Exec(ctx, `DELETE FROM position_limit_baskets WHERE id = $1`, code)
+	})
+
+	// Lưu lại với Items = nil (đúng shape của nhánh duyệt) ⇒ items phải còn.
+	basket.Items = nil
+	if err := pg.SaveLimitBasket(ctx, basket); err != nil {
+		t.Fatalf("save ro Items=nil: %v", err)
+	}
+	got, err := pg.GetLimitBasket(ctx, code)
+	if err != nil {
+		t.Fatalf("get ro: %v", err)
+	}
+	if len(got.Items) != 1 {
+		t.Fatalf("items sau khi lưu Items=nil = %d, want 1 (KHÔNG được xoá sạch)", len(got.Items))
+	}
+}
+
+// TestPgFeeSchedule_ToleratesNullOptionalColumns — dòng đại diện với NULL ở MỌI
+// cột nullable (09-44).
+//
+// `fee_schedules` có **0 dòng** ⇒ chưa có đường đọc nào được kiểm chứng.
+// `min_fee`/`max_fee`/`effective_date`/`expiry_date`/`maker_id`/`checker_id` đều
+// NULLABLE ⇒ quét NULL vào kiểu non-pointer = lỗi ⇒ 500. Test này chèn bằng
+// **RAW SQL** (không đi qua code đang test) rồi assert đường đọc chạy được.
+func TestPgFeeSchedule_ToleratesNullOptionalColumns(t *testing.T) {
+	pool := requirePostgres(t)
+	ctx := context.Background()
+	const code = "ZTSTFE44"
+
+	_, err := pool.Exec(ctx,
+		`INSERT INTO fee_schedules
+			(id, fee_code, fee_name, fee_type, nature, scope, min_fee, max_fee,
+			 calc_type, calc_mode, calc_basis, fee_value, status, effective_date,
+			 expiry_date, channel, order_side, maker_id, checker_id, version_id)
+		 VALUES ($1,$2,$3,'TRADING_FEE','SYSTEM','ALL',NULL,NULL,
+			 'FIXED','FIXED_VALUE','TRANSACTION_QTY',0,'ACTIVE',NULL,
+			 NULL,'ALL','ALL',NULL,NULL,1)`,
+		code, code, "Phi NULL test")
+	if err != nil {
+		t.Fatalf("chen raw SQL: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(ctx, `DELETE FROM fee_schedule_details WHERE fee_schedule_id = $1`, code)
+		_, _ = pool.Exec(ctx, `DELETE FROM fee_schedules WHERE id = $1`, code)
+	})
+
+	pg := NewPgProductConfigRepository(pool)
+	f, err := pg.GetFeeSchedule(ctx, code)
+	if err != nil {
+		t.Fatalf("dòng NULL phải đọc được (không lỗi scan): %v", err)
+	}
+	if f.FeeCode != code {
+		t.Fatalf("fee_code = %q, want %q", f.FeeCode, code)
+	}
+	if f.EffectiveDate != nil {
+		t.Fatalf("effective_date NULL phải đọc thành nil, got %v", f.EffectiveDate)
+	}
+	if f.ExpiryDate != nil {
+		t.Fatalf("expiry_date NULL phải đọc thành nil, got %v", f.ExpiryDate)
+	}
+	if f.MakerID != "" || f.CheckerID != "" {
+		t.Fatalf("maker/checker NULL phải đọc thành rỗng, got %q/%q", f.MakerID, f.CheckerID)
+	}
+	if !f.MinFee.IsZero() || !f.MaxFee.IsZero() {
+		t.Fatalf("min/max NULL phải đọc thành 0, got %v/%v", f.MinFee, f.MaxFee)
+	}
+	list, err := pg.ListFeeSchedules(ctx)
+	if err != nil {
+		t.Fatalf("list biểu phí có dòng NULL: %v", err)
+	}
+	found := false
+	for _, item := range list {
+		if item.ID == code {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("list phải trả về dòng NULL (id=%s)", code)
+	}
+}
+
+// TestPgFeeSchedule_DeleteVersionGuard — DELETE biểu phí: sai version ⇒
+// ErrOptimisticLocking; mã lạ ⇒ NotFound; đúng version ⇒ xoá thật.
+func TestPgFeeSchedule_DeleteVersionGuard(t *testing.T) {
+	pool := requirePostgres(t)
+	ctx := context.Background()
+	const code = "ZTSTFED44"
+
+	pg := NewPgProductConfigRepository(pool)
+	fee := &entity.FeeScheduleConfig{
+		ID: code, FeeCode: code, FeeName: "Phi delete test", FeeType: "TRADING_FEE",
+		Nature: "SYSTEM", Scope: "ALL", CalcType: "FIXED", CalcMode: "FIXED_VALUE",
+		CalcBasis: "TRANSACTION_QTY", Status: "ACTIVE", Channel: "ALL", OrderSide: "ALL",
+		EffectiveDate: ptrTime(time.Now()),
+	}
+	if err := pg.SaveFeeSchedule(ctx, fee); err != nil {
+		t.Fatalf("save bieu phi: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(ctx, `DELETE FROM fee_schedule_details WHERE fee_schedule_id = $1`, code)
+		_, _ = pool.Exec(ctx, `DELETE FROM fee_schedules WHERE id = $1`, code)
+	})
+
+	if err := pg.DeleteFeeSchedule(ctx, code, 99); !errors.Is(err, persistence.ErrOptimisticLocking) {
+		t.Fatalf("sai version: %v, want ErrOptimisticLocking", err)
+	}
+	if _, err := pg.GetFeeSchedule(ctx, code); err != nil {
+		t.Fatalf("dòng phải còn: %v", err)
+	}
+	if err := pg.DeleteFeeSchedule(ctx, "ZTSTNOPE44", 1); !errors.Is(err, persistence.ErrProductConfigNotFound) {
+		t.Fatalf("mã lạ: %v, want ErrProductConfigNotFound", err)
+	}
+	if err := pg.DeleteFeeSchedule(ctx, code, fee.VersionID); err != nil {
+		t.Fatalf("xoá: %v", err)
+	}
+	if _, err := pg.GetFeeSchedule(ctx, code); !errors.Is(err, persistence.ErrProductConfigNotFound) {
+		t.Fatalf("sau xoá: %v, want ErrProductConfigNotFound", err)
+	}
+}
+
+// TestPgFeeSchedule_DetailsSurviveNilSave — lưu biểu phí với `Details = nil` ⇒
+// **KHÔNG** xoá dòng chi tiết đang có (defect nhánh duyệt
+// `product_config_service.go:219`).
+func TestPgFeeSchedule_DetailsSurviveNilSave(t *testing.T) {
+	pool := requirePostgres(t)
+	ctx := context.Background()
+	const code = "ZTSTFEW44"
+
+	pg := NewPgProductConfigRepository(pool)
+	fee := &entity.FeeScheduleConfig{
+		ID: code, FeeCode: code, FeeName: "Phi details test", FeeType: "TRADING_FEE",
+		Nature: "SYSTEM", Scope: "ALL", CalcType: "FIXED", CalcMode: "FIXED_VALUE",
+		CalcBasis: "TRANSACTION_QTY", Status: "ACTIVE", Channel: "ALL", OrderSide: "ALL",
+		EffectiveDate: ptrTime(time.Now()),
+		Details: []entity.FeeScheduleItem{{
+			ID: "ZTSTFEW44-detail-1", FeeScheduleID: code, RefType: "COMMODITY",
+			RefCode: "ZLE", FeeValue: decimal.RequireFromString("350.0000"),
+		}},
+	}
+	if err := pg.SaveFeeSchedule(ctx, fee); err != nil {
+		t.Fatalf("save bieu phi co details: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(ctx, `DELETE FROM fee_schedule_details WHERE fee_schedule_id = $1`, code)
+		_, _ = pool.Exec(ctx, `DELETE FROM fee_schedules WHERE id = $1`, code)
+	})
+
+	// Lưu lại với Details = nil (đúng shape của nhánh duyệt) ⇒ details phải còn.
+	fee.Details = nil
+	if err := pg.SaveFeeSchedule(ctx, fee); err != nil {
+		t.Fatalf("save bieu phi Details=nil: %v", err)
+	}
+	got, err := pg.GetFeeSchedule(ctx, code)
+	if err != nil {
+		t.Fatalf("get bieu phi: %v", err)
+	}
+	if len(got.Details) != 1 {
+		t.Fatalf("details sau khi lưu Details=nil = %d, want 1 (KHÔNG được xoá sạch)", len(got.Details))
 	}
 }

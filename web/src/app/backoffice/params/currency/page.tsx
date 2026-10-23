@@ -7,18 +7,25 @@ import {
   saveFXRate,
   deleteFXRate,
   exportFXRatesCsv,
+  listPendingApprovals,
+  approveTransaction,
+  rejectTransaction,
   errText,
   fmtMoney,
   toMoney4,
   UsersApiError,
   type CurrencyExchangeRate,
+  type ApprovalTransaction,
 } from '@/lib/paramsApi';
+import { useBackoffice } from '../../context';
 
 /**
  * 09-33 — màn Tỷ giá quy đổi đọc `currency_exchange_rates` trên PostgreSQL.
  * 09-37 — **chuẩn hoá style theo FDS v2.0**: bỏ hết inline style/hex ⇒ dùng
  * class house `.bo-*` + token của `web/src/app/globals.css` (spec:
  * `docs/fcom-design-system-guidelines.md`; xem `LRN-2026-0024`).
+ * 09-50 — **Quy trình Duyệt inline (Maker-Checker SoD)**: Maker tạo/sửa/xoá gửi GD
+ * 9999/9998/9997 chờ duyệt; Checker thấy nút Duyệt / Từ chối inline trên từng dòng.
  *
  * Dựng lại theo hình: 6 cột (`Thao tác | Nguyên tệ | Tỷ giá quy đổi | Tỷ giá
  * mua | Tỷ giá bán | Trạng thái`), ô tìm kiếm dưới mỗi header (lọc client),
@@ -59,6 +66,9 @@ type Form = {
 };
 
 export default function CurrencyPage() {
+  const { currentUserId, currentRole } = useBackoffice();
+  const canAct = currentRole !== 'ROLE_MAKER';
+
   const [rows, setRows] = useState<CurrencyExchangeRate[]>([]);
   const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState<Message | null>(null);
@@ -70,18 +80,55 @@ export default function CurrencyPage() {
   const [deletingCode, setDeletingCode] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
 
+  // 09-50: GD chờ duyệt cho currency rates — map entity_id → tx (để hiện badge + nút inline)
+  const [pendingTx, setPendingTx] = useState<Map<string, ApprovalTransaction>>(new Map());
+  const [actingId, setActingId] = useState<string | null>(null);
+  const [rejecting, setRejecting] = useState<ApprovalTransaction | null>(null);
+  const [rejectReason, setRejectReason] = useState('');
+  const [rejectErr, setRejectErr] = useState<string | null>(null);
+  const [submittingReject, setSubmittingReject] = useState(false);
+
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      // KHÔNG setMessage(null) ở đây (09-32): load chạy sau MỌI thao tác —
-      // tự xoá message sẽ làm banner thành công biến mất ngay.
-      setRows(await listFXRates(undefined));
+      const [fxRows, txList] = await Promise.all([
+        listFXRates(currentUserId || undefined),
+        listPendingApprovals(currentUserId || undefined),
+      ]);
+      const map = new Map<string, ApprovalTransaction>();
+      for (const tx of txList) {
+        if (tx.entity_type === 'FX_RATE') {
+          map.set(tx.entity_id, tx);
+          if (!fxRows.some((r) => r.currency_code === tx.entity_id)) {
+            let parsed: Record<string, unknown> = {};
+            try {
+              parsed = JSON.parse(tx.new_data || '{}') as Record<string, unknown>;
+            } catch {
+              // ignore parse error
+            }
+            fxRows.unshift({
+              currency_code: tx.entity_id,
+              exchange_rate: String(parsed.exchange_rate || '0.0000'),
+              buy_rate: String(parsed.buy_rate || '0.0000'),
+              sell_rate: String(parsed.sell_rate || '0.0000'),
+              effective_date: tx.created_at,
+              status: 'PENDING',
+              maker_id: tx.maker_id,
+              checker_id: '',
+              updated_at: tx.created_at,
+              version_id: '0',
+            });
+          }
+        }
+      }
+      setPendingTx(map);
+      setRows(fxRows);
     } catch (err) {
       setMessage({ text: errText(err), type: 'error' });
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [currentUserId]);
 
   useEffect(() => {
     void load();
@@ -187,22 +234,15 @@ export default function CurrencyPage() {
         // KHÔNG gửi version_id ⇒ server tạo dòng mới ⇒ 201.
         await saveFXRate(code, payload, undefined);
         setForm(null);
-        setMessage({ text: `Đã tạo tỷ giá ${code}.`, type: 'success' });
+        setMessage({ text: `Đã gửi yêu cầu tạo tỷ giá ${code} (chờ duyệt).`, type: 'success' });
       } else {
         await saveFXRate(code, { ...payload, version_id: form.versionId! }, undefined);
         setForm(null);
-        setMessage({ text: `Đã cập nhật tỷ giá ${code}.`, type: 'success' });
+        setMessage({ text: `Đã gửi yêu cầu cập nhật tỷ giá ${code} (chờ duyệt).`, type: 'success' });
       }
       await load();
     } catch (err) {
-      // FDS §10.3: 409 (optimistic lock) không phải lỗi người dùng ⇒ banner CẢNH
-      // BÁO (vàng), không đỏ; modal giữ mở để người dùng thấy lý do.
       if (err instanceof UsersApiError && err.httpStatus === 409) {
-        // Server gộp HAI nguyên nhân vào cùng mã 409: version lệch (SỬA) và mã
-        // đã tồn tại (TẠO). Phân biệt bằng mode của form:
-        //   TẠO ⇒ lỗi NGƯỜI DÙNG (đỏ, phải đổi mã);
-        //   SỬA ⇒ xung đột phiên bản (vàng) + nạp lại `version_id` để bấm
-        //   "Chấp nhận" lần sau KHÔNG kẹt 409 mãi.
         if (form.mode === 'create') {
           setFormErr({ text: err.message || 'Mã đã tồn tại.', kind: 'error' });
         } else {
@@ -223,12 +263,66 @@ export default function CurrencyPage() {
     setMessage(null);
     try {
       await deleteFXRate(r.currency_code, r.version_id, undefined);
-      setMessage({ text: `Đã xoá tỷ giá ${r.currency_code}.`, type: 'success' });
+      setMessage({ text: `Đã gửi yêu cầu xoá tỷ giá ${r.currency_code} (chờ duyệt).`, type: 'success' });
       await load();
     } catch (err) {
       reportError(err);
     } finally {
       setDeletingCode(null);
+    }
+  };
+
+  const handleApprove = async (tx: ApprovalTransaction) => {
+    if (!window.confirm(`Duyệt GD ${tx.trans_code} cho tỷ giá "${tx.entity_id}"?`)) return;
+    setActingId(tx.id);
+    setMessage(null);
+    try {
+      await approveTransaction(tx.id, currentUserId || undefined);
+      setMessage({ text: `Đã duyệt GD ${tx.trans_code} (${tx.entity_id}).`, type: 'success' });
+      await load();
+    } catch (err) {
+      if (err instanceof UsersApiError && err.httpStatus === 403) {
+        setMessage({ text: err.message || 'Bạn không có quyền duyệt yêu cầu này.', type: 'error' });
+      } else if (err instanceof UsersApiError && err.httpStatus === 409) {
+        setMessage({ text: err.message || 'Dữ liệu đã thay đổi, đang tải lại...', type: 'warn' });
+        void load();
+      } else {
+        setMessage({ text: errText(err), type: 'error' });
+      }
+    } finally {
+      setActingId(null);
+    }
+  };
+
+  const openReject = (tx: ApprovalTransaction) => {
+    setRejectErr(null);
+    setRejectReason('');
+    setRejecting(tx);
+  };
+
+  const submitReject = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!rejecting) return;
+    if (!rejectReason.trim()) {
+      setRejectErr('Lý do từ chối là bắt buộc.');
+      return;
+    }
+    setSubmittingReject(true);
+    setRejectErr(null);
+    try {
+      await rejectTransaction(rejecting.id, rejectReason.trim(), currentUserId || undefined);
+      setMessage({ text: `Đã từ chối GD ${rejecting.trans_code} (${rejecting.entity_id}).`, type: 'success' });
+      setRejecting(null);
+      await load();
+    } catch (err) {
+      if (err instanceof UsersApiError && err.httpStatus === 409) {
+        setRejectErr(err.message || 'Dữ liệu đã thay đổi, đang tải lại...');
+        void load();
+      } else {
+        setRejectErr(errText(err));
+      }
+    } finally {
+      setSubmittingReject(false);
     }
   };
 
@@ -251,6 +345,14 @@ export default function CurrencyPage() {
     }
   };
 
+  const statusText = (code: string, status: string) => {
+    const tx = pendingTx.get(code);
+    if (!tx) return statusLabel(status);
+    if (tx.trans_code === '9997') return 'Chờ duyệt (Xoá)';
+    if (tx.trans_code === '9998') return 'Chờ duyệt (Sửa)';
+    return 'Chờ duyệt (Thêm mới)';
+  };
+
   const needle = (s: string) => s.trim().toLowerCase();
   /** Khớp cả chuỗi thô ("25400.0000") lẫn chuỗi hiển thị ("25.400,0000"). */
   const matchesRate = (raw: string, q: string) =>
@@ -262,7 +364,7 @@ export default function CurrencyPage() {
       matchesRate(r.exchange_rate, needle(filters.exchange)) &&
       matchesRate(r.buy_rate, needle(filters.buy)) &&
       matchesRate(r.sell_rate, needle(filters.sell)) &&
-      statusLabel(r.status).toLowerCase().includes(needle(filters.status)),
+      statusText(r.currency_code, r.status).toLowerCase().includes(needle(filters.status)),
   );
 
   const filterCell = (
@@ -301,8 +403,7 @@ export default function CurrencyPage() {
           <h1 className="bo-title">TỶ GIÁ QUY ĐỔI NGOẠI TỆ (HDSD 2.2.6)</h1>
           <p className="bo-sub-sm">
             Tỷ giá quy đổi sang VND dùng cho ký quỹ và báo cáo.{' '}
-            <span className="bo-cur">Tiền: nhập và hiển thị dạng chuỗi 4 chữ số</span>, có khóa lạc quan
-            khi lưu.
+            <span className="bo-cur">Quy trình Duyệt 2 bước</span> (Maker submit, Checker duyệt inline).
           </p>
         </div>
       </div>
@@ -336,7 +437,7 @@ export default function CurrencyPage() {
         <table className="bo-table">
           <thead>
             <tr>
-              <th style={{ width: 120 }}>Thao tác</th>
+              <th style={{ width: 180 }}>Thao tác</th>
               <th>Nguyên tệ</th>
               <th>Tỷ giá quy đổi</th>
               <th>Tỷ giá mua</th>
@@ -375,48 +476,80 @@ export default function CurrencyPage() {
               </tr>
             )}
             {!loading &&
-              filtered.map((r) => (
-                <tr key={r.currency_code}>
-                  <td>
-                    <div className="bo-row">
-                      <button
-                        onClick={() => openEdit(r)}
-                        aria-label={`Sửa ${r.currency_code}`}
-                        title="Sửa"
-                        className="bo-btn is-sm"
-                        style={{ minHeight: 28 }}
-                      >
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                          <path d="M12 20h9" />
-                          <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
-                        </svg>
-                      </button>
-                      <button
-                        onClick={() => void handleDelete(r)}
-                        disabled={deletingCode === r.currency_code}
-                        aria-label={`Xoá ${r.currency_code}`}
-                        title="Xoá"
-                        className="bo-btn is-sm down"
-                        style={{ minHeight: 28 }}
-                      >
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                          <path d="M3 6h18" />
-                          <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
-                          <path d="M10 11v6" />
-                          <path d="M14 11v6" />
-                        </svg>
-                      </button>
-                    </div>
-                  </td>
-                  <td className="bo-code-primary">{r.currency_code}</td>
-                  <td className="num">{fmtMoney(r.exchange_rate)}</td>
-                  <td className="num">{fmtMoney(r.buy_rate)}</td>
-                  <td className="num">{fmtMoney(r.sell_rate)}</td>
-                  <td>
-                    <span className={`bo-pill ${pillClass(r.status)}`}>{statusLabel(r.status)}</span>
-                  </td>
-                </tr>
-              ))}
+              filtered.map((r) => {
+                const tx = pendingTx.get(r.currency_code);
+                return (
+                  <tr key={r.currency_code}>
+                    <td>
+                      <div className="bo-row">
+                        <button
+                          onClick={() => openEdit(r)}
+                          disabled={!!tx}
+                          aria-label={`Sửa ${r.currency_code}`}
+                          title={tx ? 'Đang chờ duyệt' : 'Sửa'}
+                          className="bo-btn is-sm"
+                          style={{ minHeight: 28 }}
+                        >
+                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                            <path d="M12 20h9" />
+                            <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
+                          </svg>
+                        </button>
+                        <button
+                          onClick={() => void handleDelete(r)}
+                          disabled={!!tx || deletingCode === r.currency_code}
+                          aria-label={`Xoá ${r.currency_code}`}
+                          title={tx ? 'Đang chờ duyệt' : 'Xoá'}
+                          className="bo-btn is-sm down"
+                          style={{ minHeight: 28 }}
+                        >
+                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                            <path d="M3 6h18" />
+                            <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+                            <path d="M10 11v6" />
+                            <path d="M14 11v6" />
+                          </svg>
+                        </button>
+                        {canAct && tx && (
+                          <>
+                            <button
+                              onClick={() => void handleApprove(tx)}
+                              disabled={actingId === tx.id}
+                              aria-label={`Duyệt ${tx.entity_id}`}
+                              title="Duyệt"
+                              className="bo-btn is-sm is-primary"
+                              style={{ minHeight: 28 }}
+                            >
+                              Duyệt
+                            </button>
+                            <button
+                              onClick={() => openReject(tx)}
+                              disabled={actingId === tx.id}
+                              aria-label={`Từ chối ${tx.entity_id}`}
+                              title="Từ chối"
+                              className="bo-btn is-sm down"
+                              style={{ minHeight: 28 }}
+                            >
+                              Từ chối
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </td>
+                    <td className="bo-code-primary">{r.currency_code}</td>
+                    <td className="num">{fmtMoney(r.exchange_rate)}</td>
+                    <td className="num">{fmtMoney(r.buy_rate)}</td>
+                    <td className="num">{fmtMoney(r.sell_rate)}</td>
+                    <td>
+                      {tx ? (
+                        <span className="bo-pill is-warn">{statusText(r.currency_code, r.status)}</span>
+                      ) : (
+                        <span className={`bo-pill ${pillClass(r.status)}`}>{statusLabel(r.status)}</span>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
           </tbody>
         </table>
       </div>
@@ -512,6 +645,57 @@ export default function CurrencyPage() {
                 </button>
                 <button type="submit" disabled={submitting} className="bo-btn is-primary is-lg">
                   {submitting ? 'Đang lưu...' : 'Chấp nhận'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {rejecting && (
+        <div className="modal-overlay">
+          <div className="modal-card">
+            <h3 className="bo-h4">
+              Từ chối giao dịch {rejecting.trans_code} ({rejecting.entity_id})
+            </h3>
+            <form onSubmit={submitReject} className="bo-stack-sm">
+              <div>
+                <label htmlFor="reject-reason" className="bo-label">
+                  Lý do từ chối (*)
+                </label>
+                <textarea
+                  id="reject-reason"
+                  className="bo-field"
+                  rows={3}
+                  required
+                  autoFocus
+                  value={rejectReason}
+                  onChange={(e) => setRejectReason(e.target.value)}
+                  placeholder="Nhập lý do từ chối yêu cầu..."
+                />
+              </div>
+
+              {rejectErr && (
+                <div role="alert" className="bo-banner is-err">
+                  {rejectErr}
+                </div>
+              )}
+
+              <div className="bo-row" style={{ justifyContent: 'flex-end' }}>
+                <button
+                  type="button"
+                  onClick={() => setRejecting(null)}
+                  disabled={submittingReject}
+                  className="bo-btn is-ghost"
+                >
+                  Đóng
+                </button>
+                <button
+                  type="submit"
+                  disabled={submittingReject}
+                  className="bo-btn down is-lg"
+                >
+                  {submittingReject ? 'Đang từ chối...' : 'Từ chối'}
                 </button>
               </div>
             </form>

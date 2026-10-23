@@ -89,8 +89,9 @@ func (s *ProductConfigService) ApproveTransaction(ctx context.Context, txID stri
 		return ErrAlreadyDecided
 	}
 
-	// 1. Enforce Segregation of Duties (SoD): Checker != Maker
-	if tx.MakerID == actor.UserID {
+	// 1. Enforce Segregation of Duties (SoD): Checker != Maker — đi qua guard
+	// để vi phạm được ghi SEV-1 WORM (09-47: thay so sánh trần).
+	if err := s.guard.EnforceSoD(actor.UserID, tx.MakerID, tx.EntityType); err != nil {
 		return ErrSoDViolation
 	}
 
@@ -101,11 +102,15 @@ func (s *ProductConfigService) ApproveTransaction(ctx context.Context, txID stri
 		if err := json.Unmarshal([]byte(tx.NewData), &param); err != nil {
 			return err
 		}
-		param.CheckerID = actor.UserID
-		// 09-34: gỡ trạng thái maker-checker ⇒ không còng `status`.
-		// `checker_id` vẫn ghi người kiểm duyệt.
-		if err := s.repo.SaveSystemParam(ctx, &param); err != nil {
-			return err
+		if tx.TransCode == entity.TransCodeDelete {
+			if err := s.repo.DeleteSystemParam(ctx, param.ParamKey, param.VersionID); err != nil {
+				return err
+			}
+		} else {
+			param.CheckerID = actor.UserID
+			if err := s.repo.SaveSystemParam(ctx, &param); err != nil {
+				return err
+			}
 		}
 
 	case "FX_RATE":
@@ -113,17 +118,23 @@ func (s *ProductConfigService) ApproveTransaction(ctx context.Context, txID stri
 		if err := json.Unmarshal([]byte(tx.NewData), &rate); err != nil {
 			return err
 		}
-		rate.CheckerID = actor.UserID
-		if err := s.repo.SaveFXRate(ctx, &rate); err != nil {
-			return err
-		}
+		if tx.TransCode == entity.TransCodeDelete {
+			if err := s.repo.DeleteFXRate(ctx, rate.CurrencyCode, rate.VersionID); err != nil {
+				return err
+			}
+		} else {
+			rate.CheckerID = actor.UserID
+			if err := s.repo.SaveFXRate(ctx, &rate); err != nil {
+				return err
+			}
 
-		// Tự động tính lại ký quỹ VND cho tất cả các Hàng hóa liên quan tới currency này
-		commodities, _ := s.repo.ListCommodities(ctx)
-		for _, comm := range commodities {
-			if comm.CurrencyCode == rate.CurrencyCode {
-				comm.CalculateVNDMargin(rate.ExchangeRate)
-				_ = s.repo.SaveCommodity(ctx, &comm)
+			// Tự động tính lại ký quỹ VND cho tất cả các Hàng hóa liên quan tới currency này
+			commodities, _ := s.repo.ListCommodities(ctx)
+			for _, comm := range commodities {
+				if comm.CurrencyCode == rate.CurrencyCode {
+					comm.CalculateVNDMargin(rate.ExchangeRate)
+					_ = s.repo.SaveCommodity(ctx, &comm)
+				}
 			}
 		}
 
@@ -132,21 +143,23 @@ func (s *ProductConfigService) ApproveTransaction(ctx context.Context, txID stri
 		if err := json.Unmarshal([]byte(tx.NewData), &member); err != nil {
 			return err
 		}
-		// 09-36: khoá tự nhiên của thành viên là `member_code`; cột `id` (PK
-		// NOT NULL) mirror theo mẫu `commodities` (`comm.ID = comm.CommodityCode`).
-		if strings.TrimSpace(member.ID) == "" {
-			member.ID = member.MemberCode
-		}
-		member.CheckerID = actor.UserID
-		now := time.Now()
-		member.ApprovedAt = &now
 		if tx.TransCode == entity.TransCodeDelete {
-			member.Status = "TERMINATED"
+			if err := s.repo.DeleteTradingMember(ctx, member.MemberCode, member.VersionID); err != nil {
+				return err
+			}
 		} else {
+			// 09-36: khoá tự nhiên của thành viên là `member_code`; cột `id` (PK
+			// NOT NULL) mirror theo mẫu `commodities` (`comm.ID = comm.CommodityCode`).
+			if strings.TrimSpace(member.ID) == "" {
+				member.ID = member.MemberCode
+			}
+			member.CheckerID = actor.UserID
+			now := time.Now()
+			member.ApprovedAt = &now
 			member.Status = "ACTIVE"
-		}
-		if err := s.repo.SaveTradingMember(ctx, &member); err != nil {
-			return err
+			if err := s.repo.SaveTradingMember(ctx, &member); err != nil {
+				return err
+			}
 		}
 
 	case "COMMODITY":
@@ -229,7 +242,13 @@ func (s *ProductConfigService) ApproveTransaction(ctx context.Context, txID stri
 			return err
 		}
 		accType.CheckerID = actor.UserID
-		accType.Status = "ACTIVE"
+		// 09-47 D9: GD 9997 (xóa) duyệt => INACTIVE, không xóa vật lý —
+		// `sub_accounts.account_type_id` FK chặn xóa dòng đã gắn tài khoản.
+		if tx.TransCode == "9997" {
+			accType.Status = "INACTIVE"
+		} else {
+			accType.Status = "ACTIVE"
+		}
 		if err := s.repo.SaveAccountType(ctx, &accType); err != nil {
 			return err
 		}
@@ -253,8 +272,8 @@ func (s *ProductConfigService) RejectTransaction(ctx context.Context, txID strin
 		return ErrAlreadyDecided
 	}
 
-	// SoD Check
-	if tx.MakerID == actor.UserID {
+	// SoD Check — qua guard để ghi vết SEV-1 WORM (09-47).
+	if err := s.guard.EnforceSoD(actor.UserID, tx.MakerID, tx.EntityType); err != nil {
 		return ErrSoDViolation
 	}
 

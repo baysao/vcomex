@@ -68,14 +68,26 @@ type ProductConfigRepository interface {
 
 	// Baskets & Fee Schedules & Account Types
 	SaveMarginBasket(ctx context.Context, basket *entity.MarginRatioBasket) error
+	// DeleteMarginBasket xoa vat ly mot ro he so ky quy (09-41). versionID la
+	// khoa lac quan: sai version => ErrOptimisticLocking; khoa khong con =>
+	// ErrProductConfigNotFound.
+	DeleteMarginBasket(ctx context.Context, id string, versionID int64) error
 	GetMarginBasket(ctx context.Context, id string) (*entity.MarginRatioBasket, error)
 	ListMarginBaskets(ctx context.Context) ([]entity.MarginRatioBasket, error)
 
 	SaveLimitBasket(ctx context.Context, basket *entity.PositionLimitBasket) error
+	// DeleteLimitBasket xoa vat ly mot ro han muc (09-42). versionID la
+	// khoa lac quan: sai version => ErrOptimisticLocking; khoa khong con =>
+	// ErrProductConfigNotFound; con duong dan => ErrReferenced (409).
+	DeleteLimitBasket(ctx context.Context, id string, versionID int64) error
 	GetLimitBasket(ctx context.Context, id string) (*entity.PositionLimitBasket, error)
 	ListLimitBaskets(ctx context.Context) ([]entity.PositionLimitBasket, error)
 
 	SaveFeeSchedule(ctx context.Context, fee *entity.FeeScheduleConfig) error
+	// DeleteFeeSchedule xoa vat ly mot bieu phi (09-44). versionID la khoa lac quan:
+	// sai version => ErrOptimisticLocking; khong con => ErrProductConfigNotFound;
+	// con dong chi tiet => ErrReferenced (409).
+	DeleteFeeSchedule(ctx context.Context, id string, versionID int64) error
 	GetFeeSchedule(ctx context.Context, id string) (*entity.FeeScheduleConfig, error)
 	ListFeeSchedules(ctx context.Context) ([]entity.FeeScheduleConfig, error)
 
@@ -395,7 +407,33 @@ func (r *InMemoryProductConfigRepository) SaveMarginBasket(ctx context.Context, 
 		basket.VersionID = 1
 	}
 	cp := *basket
+	// 09-41: luu `Items` - truoc do RAM bo qua nen nhanh items khong co duong
+	// doc nao trong RAM (va moi lan luu ro se xoa sach items o PG).
+	// 09-41: giu phan biet nil (khong dung items) / rong (xoá het items) va
+	// khong alias mang cua caller.
+	if basket.Items == nil {
+		cp.Items = nil
+	} else {
+		cp.Items = append([]entity.MarginRatioBasketItem{}, basket.Items...)
+	}
 	r.marginBaskets[basket.ID] = &cp
+	return nil
+}
+
+// DeleteMarginBasket xoa vat ly mot ro he so ky quy (09-41) - mirror
+// DeleteCommodity: sai version => ErrOptimisticLocking, khong ton tai =>
+// ErrProductConfigNotFound.
+func (r *InMemoryProductConfigRepository) DeleteMarginBasket(ctx context.Context, id string, versionID int64) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	existing, ok := r.marginBaskets[id]
+	if !ok {
+		return ErrProductConfigNotFound
+	}
+	if existing.VersionID != versionID {
+		return ErrOptimisticLocking
+	}
+	delete(r.marginBaskets, id)
 	return nil
 }
 
@@ -432,7 +470,30 @@ func (r *InMemoryProductConfigRepository) SaveLimitBasket(ctx context.Context, b
 		basket.VersionID = 1
 	}
 	cp := *basket
+	// 09-42: luu `Items` + GIU phan biet nil (khong dung) / rong (xoá het).
+	// Copy vao mang non-nil de khong alias mang cua caller.
+	if basket.Items == nil {
+		cp.Items = nil
+	} else {
+		cp.Items = append([]entity.PositionLimitBasketItem{}, basket.Items...)
+	}
 	r.limitBaskets[basket.ID] = &cp
+	return nil
+}
+
+// DeleteLimitBasket xoa vat ly mot ro han muc (09-42) - mirror DeleteMarginBasket:
+// sai version => ErrOptimisticLocking, khong ton tai => ErrProductConfigNotFound.
+func (r *InMemoryProductConfigRepository) DeleteLimitBasket(ctx context.Context, id string, versionID int64) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	existing, ok := r.limitBaskets[id]
+	if !ok {
+		return ErrProductConfigNotFound
+	}
+	if existing.VersionID != versionID {
+		return ErrOptimisticLocking
+	}
+	delete(r.limitBaskets, id)
 	return nil
 }
 
@@ -469,7 +530,30 @@ func (r *InMemoryProductConfigRepository) SaveFeeSchedule(ctx context.Context, f
 		fee.VersionID = 1
 	}
 	cp := *fee
+	// 09-44: copy `Details` va GIU phan biet nil (khong dung) / rong (xoá het).
+	// Copy vao mang non-nil de khong alias mang cua caller.
+	if fee.Details == nil {
+		cp.Details = nil
+	} else {
+		cp.Details = append([]entity.FeeScheduleItem{}, fee.Details...)
+	}
 	r.feeSchedules[fee.ID] = &cp
+	return nil
+}
+
+// DeleteFeeSchedule xoa vat ly mot bieu phi (09-44) - mirror DeleteMarginBasket:
+// sai version => ErrOptimisticLocking, khong ton tai => ErrProductConfigNotFound.
+func (r *InMemoryProductConfigRepository) DeleteFeeSchedule(ctx context.Context, id string, versionID int64) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	existing, ok := r.feeSchedules[id]
+	if !ok {
+		return ErrProductConfigNotFound
+	}
+	if existing.VersionID != versionID {
+		return ErrOptimisticLocking
+	}
+	delete(r.feeSchedules, id)
 	return nil
 }
 

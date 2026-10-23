@@ -20,9 +20,8 @@ import (
 // `TestXoaDungLieuDevLaDauLieuChung` (quét source, không cần DB ⇒ fail cả khi
 // `DB_HOST` unset — đúng lúc reviewer cần nhất).
 //
-// Ranh giới: 4 màn đã chuyển. 5 màn còn lại trong cùng thư mục còn hex
-// (`account-types`, `fees`, `limit-baskets`, `margin-baskets`, `loan-products`)
-// ⇒ TODO: mở rộng danh sách khi từng màn được chuẩn hoá.
+// Ranh giới: các màn đã chuyển. `loan-products` còn hex ⇒ TODO: mở rộng
+// danh sách khi màn đó được chuẩn hoá.
 var fdsStyleScreens = []string{
 	"system/page.tsx",
 	"currency/page.tsx",
@@ -31,6 +30,18 @@ var fdsStyleScreens = []string{
 	"commodities/page.tsx",
 	// 09-39: tab thứ 2 "Hợp đồng" (file riêng, cùng thư mục).
 	"commodities/contracts-tab.tsx",
+	// 09-41: màn "Rổ hệ số ký quỹ" (2 tab: file røi + tab con).
+	"margin-baskets/page.tsx",
+	"margin-baskets/items-tab.tsx",
+	// 09-42: màn "Rổ hạn mức" (2 tab: file røi + tab con).
+	"limit-baskets/page.tsx",
+	"limit-baskets/items-tab.tsx",
+	// 09-44: màn "Biểu phí" (2 tab: file røi + tab con).
+	"fees/page.tsx",
+	"fees/details-tab.tsx",
+	// 09-47: màn "Loại hình tài khoản" (2 tab: file røi + tab con).
+	"account-types/page.tsx",
+	// 09-48: bỏ tab "Chờ duyệt" — approvals-tab.tsx XOÁ, chỉ page.tsx còn lại.
 }
 
 // Mẫu cấm: màu/size viết cứng thay vì lấy từ class house / token.

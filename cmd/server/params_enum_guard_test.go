@@ -31,14 +31,41 @@ var paramsEnumSets = []struct {
 	tsConst string
 	// tsFile - file TS chứa hằng (rỗng = màn hàng hóa `page.tsx`).
 	tsFile string
+	// tsDir - thư mục chứa file TS (rỗng = `commodities`).
+	tsDir string
 }{
-	{"Nhóm hàng hóa", "commodityGroups", "COMMODITY_GROUPS", ""},
-	{"Sở giao dịch", "commodityExchanges", "COMMODITY_EXCHANGES", ""},
-	{"Tiền tệ", "commodityCurrencies", "COMMODITY_CURRENCIES", ""},
-	{"Trạng thái", "commodityStatuses", "COMMODITY_STATUSES", ""},
-	{"Loại biên độ", "commodityPriceLimitTypes", "PRICE_LIMIT_TYPES", ""},
+	{"Nhóm hàng hóa", "commodityGroups", "COMMODITY_GROUPS", "", ""},
+	{"Sở giao dịch", "commodityExchanges", "COMMODITY_EXCHANGES", "", ""},
+	{"Tiền tệ", "commodityCurrencies", "COMMODITY_CURRENCIES", "", ""},
+	{"Trạng thái", "commodityStatuses", "COMMODITY_STATUSES", "", ""},
+	{"Loại biên độ", "commodityPriceLimitTypes", "PRICE_LIMIT_TYPES", "", ""},
 	// 09-39: trạng thái CK của hợp đồng (file tab thứ 2).
-	{"Trạng thái CK", "contractStatuses", "CONTRACT_STATUSES", "contracts-tab.tsx"},
+	{"Trạng thái CK", "contractStatuses", "CONTRACT_STATUSES", "contracts-tab.tsx", ""},
+	// 09-41: enum rổ hệ số ký quỹ (màn `margin-baskets`).
+	{"Tính chất rổ", "marginBasketNatures", "NATURES", "page.tsx", "margin-baskets"},
+	{"Trạng thái rổ", "marginBasketStatuses", "STATUSES", "page.tsx", "margin-baskets"},
+	// 09-46: bỏ "Trạng thái duyệt" (APPROVALS + marginBasketApprovalStatuses) —
+	// không còn đường duyệt, cột PENDING vĩnh viễn là sự thật giả.
+	// 09-42: enum rổ hạn mức vị thế (màn `limit-baskets`).
+	{"Tính chất rổ hạn mức", "positionLimitNatures", "NATURES", "page.tsx", "limit-baskets"},
+	{"Trạng thái rổ hạn mức", "positionLimitStatuses", "STATUSES", "page.tsx", "limit-baskets"},
+	{"Loại tham chiếu", "positionLimitRefTypes", "REF_TYPES", "items-tab.tsx", "limit-baskets"},
+	// 09-44: enum biểu phí (màn `fees`).
+	{"Loại biểu phí", "feeTypes", "FEE_TYPES", "page.tsx", "fees"},
+	{"Tính chất biểu phí", "feeNatures", "FEE_NATURES", "page.tsx", "fees"},
+	{"Phạm vi áp dụng", "feeScopes", "FEE_SCOPES", "page.tsx", "fees"},
+	{"Loại quy định", "feeCalcTypes", "FEE_CALC_TYPES", "page.tsx", "fees"},
+	{"Cách tính", "feeCalcModes", "FEE_CALC_MODES", "page.tsx", "fees"},
+	{"Tính theo", "feeCalcBases", "FEE_CALC_BASES", "page.tsx", "fees"},
+	{"Trạng thái biểu phí", "feeStatuses", "FEE_STATUSES", "page.tsx", "fees"},
+	{"Kênh giao dịch", "feeChannels", "FEE_CHANNELS", "page.tsx", "fees"},
+	{"Loại lệnh", "feeOrderSides", "FEE_ORDER_SIDES", "page.tsx", "fees"},
+	{"Loại tham chiếu biểu phí", "feeRefTypes", "FEE_REF_TYPES", "details-tab.tsx", "fees"},
+	// 09-47: enum loại hình tài khoản (màn `account-types`).
+	{"Loại tài khoản", "accountTypeCategories", "CATEGORY_OPTIONS", "page.tsx", "account-types"},
+	{"Tính chất loại hình TK", "accountTypeNatures", "NATURE_OPTIONS", "page.tsx", "account-types"},
+	{"Loại TK áp dụng", "accountTypeSubtypes", "SUBTYPE_OPTIONS", "page.tsx", "account-types"},
+	{"Trạng thái loại hình TK", "accountTypeStatuses", "STATUS_OPTIONS", "page.tsx", "account-types"},
 }
 
 func TestParamsEnumDungGiuaGoVaTS(t *testing.T) {
@@ -50,26 +77,30 @@ func TestParamsEnumDungGiuaGoVaTS(t *testing.T) {
 	}
 	// cache nội dung TS theo file (mặc định = màn hàng hóa).
 	tsCache := map[string]string{}
-	readTS := func(file string) string {
+	readTS := func(dir, file string) string {
 		if file == "" {
 			file = "page.tsx"
 		}
-		if body, ok := tsCache[file]; ok {
+		if dir == "" {
+			dir = "commodities"
+		}
+		key := dir + "/" + file
+		if body, ok := tsCache[key]; ok {
 			return body
 		}
-		p := filepath.Join(root, "web", "src", "app", "backoffice", "params", "commodities", file)
+		p := filepath.Join(root, "web", "src", "app", "backoffice", "params", dir, file)
 		body, err := os.ReadFile(p)
 		if err != nil {
-			tsCache[file] = ""
+			tsCache[key] = ""
 			return ""
 		}
-		tsCache[file] = string(body)
-		return tsCache[file]
+		tsCache[key] = string(body)
+		return tsCache[key]
 	}
 
 	for _, set := range paramsEnumSets {
 		goVals := goEnumValues(string(goBody), set.goVar)
-		tsVals := tsEnumValues(readTS(set.tsFile), set.tsConst)
+		tsVals := tsEnumValues(readTS(set.tsDir, set.tsFile), set.tsConst)
 		if len(goVals) == 0 {
 			t.Errorf("%s: không tìm thấy tập Go `%s` trong params_handler.go", set.name, set.goVar)
 			continue

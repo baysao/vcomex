@@ -30,14 +30,30 @@ const (
 	ActionReject  = "REJECT"
 	ActionView    = "VIEW"
 	ActionManage  = "MANAGE"
+	// ActionUpdate — 09-46: "sửa tham số" cần Checker trở lên. Tạo/Xem/Phê duyệt
+	// đã có action riêng; ghi tham số tài chính (PUT/DELETE) thiếu action mức 2
+	// nên trước đây phải trộn vào ActionManage (min 3, chỉ ADMIN).
+	ActionUpdate = "UPDATE"
 )
 
-// roleLevel ánh xạ vai trò thành cấp bậc thẩm quyền
+// roleLevel ánh xạ vai trò thành cấp bậc thẩm quyền.
+//
+// 09-46: token thật mang từ vựng A (`backoffice_users.role` =
+// ADMIN/CHECKER/MAKER/RISK_MANAGER — xem `auth_handler.go`), còn 4 hằng
+// `Role*` phía trên là từ vựng B (`ROLE_*`). Thiếu alias ⇒ `Enforce` luôn
+// trả "unknown role" 403 với token thật — phân quyền chết lặng lẽ trong khi
+// test xanh (test tự đặt header theo từ vung B). Alias giữ từ vung goc trong
+// log (vi phạm vẫn ghi role token) chỉ thêm khoá tra cứu.
 var roleLevel = map[string]int{
 	RoleMaker:       1,
 	RoleChecker:     2,
 	RoleAdmin:       3,
 	RoleRiskManager: 3,
+	// Từ vựng A (token thật) — cùng cấp với biến `Role*` tương ứng.
+	"MAKER":        1,
+	"CHECKER":      2,
+	"ADMIN":        3,
+	"RISK_MANAGER": 3,
 }
 
 // actionMinRole ánh xạ hành động tối thiểu theo vai trò
@@ -46,6 +62,7 @@ var actionMinRole = map[string]int{
 	ActionView:    1, // Maker trở lên
 	ActionApprove: 2, // Checker trở lên
 	ActionReject:  2, // Checker trở lên
+	ActionUpdate:  2, // Checker trở lên — ghi tham số (09-46)
 	ActionManage:  3, // Admin trở lên
 }
 

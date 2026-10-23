@@ -14,6 +14,7 @@ import (
 	"fcom-trading-platform/internal/domain/entity"
 	"fcom-trading-platform/internal/domain/port"
 	"fcom-trading-platform/internal/infrastructure/persistence"
+	"fcom-trading-platform/internal/infrastructure/security"
 	"fcom-trading-platform/internal/usecase/system_admin"
 )
 
@@ -323,7 +324,7 @@ func TestAdminHandler_KillSessionPaths(t *testing.T) {
 
 func newParamsMux() *http.ServeMux {
 	mux := http.NewServeMux()
-	NewParamsHandler(persistence.NewInMemoryProductConfigRepository()).Register(mux)
+	NewParamsHandler(persistence.NewInMemoryProductConfigRepository(), security.NewRBACGuard(nil), nil).Register(mux)
 	return mux
 }
 
@@ -340,7 +341,7 @@ func TestParamsHandler_ListAndGetSystemParams(t *testing.T) {
 
 	// Handler dùng instance riêng nên seed lại vào đúng instance của handler.
 	mux = http.NewServeMux()
-	h := NewParamsHandler(repo)
+	h := NewParamsHandler(repo, security.NewRBACGuard(nil), nil)
 	h.Register(mux)
 
 	code, body := doJSON(t, mux, "GET", "/api/v1/backoffice/params/system", nil)
@@ -384,7 +385,7 @@ func TestParamsHandler_SaveFXRateRejectsNonStringMoney(t *testing.T) {
 		t.Fatalf("seed fx: %v", err)
 	}
 	mux := http.NewServeMux()
-	NewParamsHandler(repo).Register(mux)
+	NewParamsHandler(repo, security.NewRBACGuard(nil), nil).Register(mux)
 
 	// Gửi số JSON thô (không phải chuỗi) → struct decode lỗi → 400.
 	req := httptest.NewRequest("PUT", "/api/v1/backoffice/params/currency/USD",
@@ -397,7 +398,7 @@ func TestParamsHandler_SaveFXRateRejectsNonStringMoney(t *testing.T) {
 		t.Fatalf("tiền dạng số thô status = %d, want 400 (body %s)", rr.Code, rr.Body.String())
 	}
 
-	// Gửi chuỗi hợp lệ + version đúng → 200.
+	// Gửi chuỗi hợp lệ + version đúng → 200 (tạo GD 9998 chờ duyệt).
 	cur, err := repo.GetFXRate(ctx, "USD")
 	if err != nil {
 		t.Fatalf("GetFXRate: %v", err)
@@ -409,8 +410,21 @@ func TestParamsHandler_SaveFXRateRejectsNonStringMoney(t *testing.T) {
 		t.Fatalf("tiền dạng chuỗi hợp lệ status = %d, want 200 (body %v)", code, body)
 	}
 	data, _ := body["data"].(map[string]any)
-	if got := data["exchange_rate"]; got != "26000" {
-		t.Fatalf("exchange_rate = %v, muốn giá trị decimal từ PG/chuỗi", got)
+	txID, _ := data["id"].(string)
+	if txID == "" {
+		t.Fatalf("want approval transaction id, got empty")
+	}
+	// Duyệt giao dịch bởi người khác (checker-1) để cập nhật vào repo.
+	appCode, _ := doJSONAs(t, mux, "POST", "/api/v1/backoffice/params/approvals/"+txID+"/approve", nil, "checker-1")
+	if appCode != http.StatusOK {
+		t.Fatalf("approve status = %d, want 200", appCode)
+	}
+	afterFX, err := repo.GetFXRate(ctx, "USD")
+	if err != nil {
+		t.Fatalf("GetFXRate after approve: %v", err)
+	}
+	if got := afterFX.ExchangeRate.String(); got != "26000" {
+		t.Fatalf("exchange_rate = %v, muốn 26000", got)
 	}
 
 	// Thiếu `version_id` ⇒ 400 rõ ràng, KHÔNG phải 409 khó hiểu do khoá lạc quan.
@@ -437,7 +451,7 @@ func TestParamsHandler_StaleVersionConflicts(t *testing.T) {
 		t.Fatalf("seed: %v", err)
 	}
 	mux := http.NewServeMux()
-	NewParamsHandler(repo).Register(mux)
+	NewParamsHandler(repo, security.NewRBACGuard(nil), nil).Register(mux)
 
 	// version_id = 99 (stale) ⇒ 409.
 	code, body := doJSON(t, mux, "PUT", "/api/v1/backoffice/params/system/TAX", map[string]any{
@@ -455,7 +469,7 @@ func TestParamsHandler_StaleVersionConflicts(t *testing.T) {
 		t.Fatalf("sau 409 dữ liệu bị ghi đè: %q, want 0.10", after.ParamValue)
 	}
 
-	// version_id = 1 (đúng) ⇒ 200 và giá trị mới thắng.
+	// version_id = 1 (đúng) ⇒ 200 và sinh GD 9998 PENDING. Sau khi checker duyệt thì giá trị mới thắng.
 	code, body = doJSON(t, mux, "PUT", "/api/v1/backoffice/params/system/TAX", map[string]any{
 		"param_value": "0.20", "version_id": 1,
 	})
@@ -463,8 +477,17 @@ func TestParamsHandler_StaleVersionConflicts(t *testing.T) {
 		t.Fatalf("version đúng status = %d, want 200 (body %v)", code, body)
 	}
 	data, _ := body["data"].(map[string]any)
-	if data["param_value"] != "0.20" {
-		t.Fatalf("param_value = %v, want 0.20", data["param_value"])
+	txID, _ := data["id"].(string)
+	if data["trans_code"] != "9998" || data["status"] != "PENDING" {
+		t.Fatalf("approval tx = %v, want 9998 PENDING", data)
+	}
+	code, _ = doJSONAs(t, mux, "POST", "/api/v1/backoffice/params/approvals/"+txID+"/approve", nil, "checker-1")
+	if code != http.StatusOK {
+		t.Fatalf("checker approve status = %d, want 200", code)
+	}
+	after, err = repo.GetSystemParam(ctx, "TAX")
+	if err != nil || after.ParamValue != "0.20" {
+		t.Fatalf("sau duyệt: %+v err=%v, want 0.20", after, err)
 	}
 }
 
@@ -474,9 +497,9 @@ func TestParamsHandler_StaleVersionConflicts(t *testing.T) {
 func TestParamsHandler_CreateVsUpdateContract(t *testing.T) {
 	repo := persistence.NewInMemoryProductConfigRepository()
 	mux := http.NewServeMux()
-	NewParamsHandler(repo).Register(mux)
+	NewParamsHandler(repo, security.NewRBACGuard(nil), nil).Register(mux)
 
-	// Chưa có bản ghi + không gửi version_id => 201 Created (tạo mới).
+	// Chưa có bản ghi + không gửi version_id => 201 Created (tạo mới GD 9999).
 	code, body := doJSON(t, mux, "PUT", "/api/v1/backoffice/params/system/NEW_ONE", map[string]any{
 		"param_value": "1.0000", "data_type": "PERCENT", "category": "SYSTEM",
 	})
@@ -484,8 +507,14 @@ func TestParamsHandler_CreateVsUpdateContract(t *testing.T) {
 		t.Fatalf("tạo mới status = %d, want 201 (body %v)", code, body)
 	}
 	data, _ := body["data"].(map[string]any)
-	if got := data["param_value"]; got != "1.0000" {
-		t.Fatalf("param_value = %v, want 1.0000", got)
+	txID, _ := data["id"].(string)
+	if got := data["trans_code"]; got != "9999" {
+		t.Fatalf("trans_code = %v, want 9999", got)
+	}
+	// Duyệt tạo mới GD 9999
+	code, _ = doJSONAs(t, mux, "POST", "/api/v1/backoffice/params/approvals/"+txID+"/approve", nil, "checker-1")
+	if code != http.StatusOK {
+		t.Fatalf("checker approve 9999 status = %d, want 200", code)
 	}
 	// Dòng mới phải có version_id = 1.
 	created, err := repo.GetSystemParam(t.Context(), "NEW_ONE")
@@ -504,12 +533,18 @@ func TestParamsHandler_CreateVsUpdateContract(t *testing.T) {
 		t.Fatalf("sửa mà thiếu version_id status = %d, want 400 (body %v)", code, body)
 	}
 
-	// Có version_id đúng => 200 và giá trị mới thắng.
+	// Có version_id đúng => 200 (GD 9998) và sau khi duyệt giá trị mới thắng.
 	code, body = doJSON(t, mux, "PUT", "/api/v1/backoffice/params/system/NEW_ONE", map[string]any{
 		"param_value": "2.0000", "version_id": created.VersionID,
 	})
 	if code != http.StatusOK {
 		t.Fatalf("sửa hợp lệ status = %d, want 200 (body %v)", code, body)
+	}
+	editData, _ := body["data"].(map[string]any)
+	editTxID, _ := editData["id"].(string)
+	code, _ = doJSONAs(t, mux, "POST", "/api/v1/backoffice/params/approvals/"+editTxID+"/approve", nil, "checker-1")
+	if code != http.StatusOK {
+		t.Fatalf("checker approve 9998 status = %d, want 200", code)
 	}
 	after, err := repo.GetSystemParam(t.Context(), "NEW_ONE")
 	if err != nil || after.ParamValue != "2.0000" {
@@ -526,7 +561,7 @@ func TestParamsHandler_CreateVsUpdateContract(t *testing.T) {
 func TestParamsHandler_UnblockedAggregatesHaveRealRoutes(t *testing.T) {
 	repo := persistence.NewInMemoryProductConfigRepository()
 	mux := http.NewServeMux()
-	NewParamsHandler(repo).Register(mux)
+	NewParamsHandler(repo, security.NewRBACGuard(nil), nil).Register(mux)
 
 	// Ghi trước để route trả dữ liệu thật, không phải mảng rỗng — trả 200 với
 	// `[]` rỗng vẫn đúng nhưng không chứng minh được đường đọc chạy tới dữ liệu.
@@ -587,81 +622,140 @@ func TestParamsHandler_UnblockedAggregatesHaveRealRoutes(t *testing.T) {
 	}
 }
 
-// AC-1 của 09-27: `PUT` tạo mới trả 201, sửa trả 200, version lệch ⇒ 409,
-// và ngưỡng ký quỹ là **chuỗi** (Rule #1) + thứ tự ngưỡng bị chặn ở biên.
+// AC-1 của 09-47: `PUT` account-types là SUBMIT lane — KHÔNG ghi bảng. Tạo
+// mới submit GD 9999 (201), sửa submit GD 9998 (200), version lệch ⇒ 409, và
+// ngưỡng ký quỹ là **chuỗi** (Rule #1) + thứ tự ngưỡng bị chặn ở biên.
 func TestParamsHandler_AccountTypeWriteContract(t *testing.T) {
 	repo := persistence.NewInMemoryProductConfigRepository()
 	mux := http.NewServeMux()
-	NewParamsHandler(repo).Register(mux)
+	NewParamsHandler(repo, security.NewRBACGuard(nil), nil).Register(mux)
 	const path = "/api/v1/backoffice/params/account-types/AT27"
+	ctx := t.Context()
 
-	// Tạo mới (không version_id) ⇒ 201.
+	// Tạo mới (không version_id) ⇒ 201 với GD 9999 PENDING.
 	code, body := doJSON(t, mux, "PUT", path, map[string]any{
-		"account_type_name":      "Ký quỹ 09-27",
-		"maintenance_margin_pct": "80.00",
-		"call_margin_pct":        "70.00",
-		"force_close_pct":        "50.00",
+		"account_type_name":      "Ky quy 09-47",
+		"maintenance_margin_pct": "80",
+		"call_margin_pct":        "70",
+		"force_close_pct":        "50",
 	})
 	if code != http.StatusCreated {
-		t.Fatalf("tạo mới = %d, want 201 (%v)", code, body)
+		t.Fatalf("submit tao moi = %d, want 201 (%v)", code, body)
 	}
 	envelopeOK(t, body)
-	created, _ := body["data"].(map[string]any)
-	ver, _ := created["version_id"].(float64)
-	if ver != 1 {
-		t.Fatalf("version_id dòng mới = %v, cần 1", created["version_id"])
+	tx, _ := body["data"].(map[string]any)
+	if got, _ := tx["trans_code"].(string); got != "9999" {
+		t.Fatalf("trans_code = %q, want 9999", got)
 	}
-	// Ngưỡng phải ra CHUỖI, không phải số JSON.
-	for _, f := range []string{"maintenance_margin_pct", "call_margin_pct", "force_close_pct"} {
-		v, ok := created[f].(string)
-		if !ok {
-			t.Fatalf("%s phải là chuỗi decimal, thực tế %T (%v)", f, created[f], created[f])
-		}
-		if v != "80" && v != "80.00" && v != "70" && v != "70.00" && v != "50" && v != "50.00" {
-			t.Errorf("%s = %q, mất chữ số là hỏng ngưỡng", f, v)
-		}
+	if got, _ := tx["status"].(string); got != "PENDING" {
+		t.Fatalf("status = %q, want PENDING", got)
 	}
-
-	// Version lệch ⇒ 409 (không ghi đè). Giá trị phải **vẫn hợp lệ về thứ tự
-	// ngưỡng** — nếu không, kiểm tra thứ tự ở biên sẽ trả 400 trước và che mất
-	// kết luận của kiểm tra optimistic lock.
-	code, body = doJSON(t, mux, "PUT", path, map[string]any{
-		"maintenance_margin_pct": "85.00", "version_id": 99,
-	})
-	if code != http.StatusConflict {
-		t.Errorf("version lệch = %d, want 409 (%v)", code, body)
+	if got, _ := tx["maker_id"].(string); got != "admin-1" {
+		t.Fatalf("maker_id = %q, want admin-1 (actor)", got)
 	}
-	after, err := repo.GetAccountType(t.Context(), "AT27")
-	if err != nil || after.MaintenanceMarginPct.String() != "80" {
-		t.Errorf("bản stale không được ghi đè: %+v err=%v", after, err)
+	// BẢNG chưa đổi — dòng chỉ sống trong approval_transactions.
+	if _, err := repo.GetAccountType(ctx, "AT27"); err == nil {
+		t.Fatalf("submit KHÔNG được ghi bảng account_types")
 	}
 
-	// Version đúng ⇒ 200 và giá trị mới thắng.
+	// Version lệch trên dòng CHƯA TỒN TẠI ⇒ không phải 409 (chưa có gì để lệch):
+	// isNew ⇒ D8 chặn trùng PENDING cho cùng mã ⇒ 400.
 	code, body = doJSON(t, mux, "PUT", path, map[string]any{
-		"maintenance_margin_pct": "82.50", "version_id": 1,
-	})
-	if code != http.StatusOK {
-		t.Fatalf("sửa hợp lệ = %d, want 200 (%v)", code, body)
-	}
-	if final, err := repo.GetAccountType(t.Context(), "AT27"); err != nil ||
-		final.MaintenanceMarginPct.String() != "82.5" {
-		t.Errorf("giá trị mới phải thắng: %+v err=%v", final, err)
-	}
-
-	// Thứ tự ngưỡng sai ⇒ 400 ở biên.
-	code, body = doJSON(t, mux, "PUT", path, map[string]any{
-		"maintenance_margin_pct": "60.00", "call_margin_pct": "70.00",
-		"force_close_pct": "50.00", "version_id": 2,
+		"account_type_name":      "Ky quy 09-47",
+		"maintenance_margin_pct": "85",
+		"call_margin_pct":        "70",
+		"force_close_pct":        "50",
+		"version_id":             99,
 	})
 	if code != http.StatusBadRequest {
-		t.Errorf("thứ tự ngưỡng sai = %d, want 400 (%v)", code, body)
+		t.Errorf("trung PENDING dong moi = %d, want 400 D8 (%v)", code, body)
 	}
 
-	// Số dạng float JSON ⇒ 400.
+	// Version đúng (dòng chưa có ⇒ submit lần nữa vẫn isNew) — D8 chặn trùng
+	// PENDING cho cùng mã ⇒ 400. Kiểm điều đó trước khi đi tiếp.
+	code, body = doJSON(t, mux, "PUT", path, map[string]any{
+		"account_type_name":      "Ky quy 09-47",
+		"maintenance_margin_pct": "82",
+		"call_margin_pct":        "70",
+		"force_close_pct":        "50",
+	})
+	if code != http.StatusBadRequest {
+		t.Errorf("submit trung PENDING = %d, want 400 D8 (%v)", code, body)
+	}
+
+	// Thứ tự ngưỡng sai ⇒ 400 ở biên (trước cả D8).
+	code, body = doJSON(t, mux, "PUT", path, map[string]any{
+		"maintenance_margin_pct": "60", "call_margin_pct": "70",
+		"force_close_pct": "50",
+	})
+	if code != http.StatusBadRequest {
+		t.Errorf("thu tu nguong sai = %d, want 400 (%v)", code, body)
+	}
+
+	// Số dạng float JSON ⇒ 400 (Rule #1).
 	code, _ = doJSON(t, mux, "PUT", path, map[string]any{
-		"maintenance_margin_pct": 80.5, "version_id": 2,
+		"maintenance_margin_pct": 80.5,
 	})
 	if code != http.StatusBadRequest {
 		t.Errorf("float JSON = %d, want 400 (Rule #1)", code)
+	}
+
+	// % không nguyên ⇒ 400 (D6).
+	code, body = doJSON(t, mux, "PUT", path, map[string]any{
+		"maintenance_margin_pct": "80.5", "call_margin_pct": "70",
+		"force_close_pct": "50",
+	})
+	if code != http.StatusBadRequest {
+		t.Errorf("phan le %% = %d, want 400 D6 (%v)", code, body)
+	}
+
+	// Cặp tính chất/loại sai (D4) ⇒ 400: COMPLIANCE chỉ cho MARGIN_M.
+	code, body = doJSON(t, mux, "PUT", path, map[string]any{
+		"account_type_name": "Ky quy 09-47", "account_category": "TRADING_T",
+		"nature": "COMPLIANCE",
+	})
+	if code != http.StatusBadRequest {
+		t.Errorf("cap D4 sai = %d, want 400 (%v)", code, body)
+	}
+
+	// Rổ không tồn tại (AC-4) ⇒ 400.
+	code, body = doJSON(t, mux, "PUT", path, map[string]any{
+		"account_type_name": "Ky quy 09-47", "margin_basket_id": "KHONGCO",
+	})
+	if code != http.StatusBadRequest {
+		t.Errorf("ro khong ton tai = %d, want 400 (%v)", code, body)
+	}
+
+	// Duyệt GD 9999 đầu tiên bằng checker KHÁC maker ⇒ 200, bảng mới ghi.
+	pending, err := repo.ListPendingApprovalTransactions(ctx)
+	if err != nil || len(pending) != 1 {
+		t.Fatalf("can 1 GD PENDING, co %d err=%v", len(pending), err)
+	}
+	code, body = doJSONAs(t, mux, "POST",
+		"/api/v1/backoffice/params/approvals/"+pending[0].ID+"/approve", nil, "checker-1")
+	if code != http.StatusOK {
+		t.Fatalf("duyet = %d, want 200 (%v)", code, body)
+	}
+	final, err := repo.GetAccountType(ctx, "AT27")
+	if err != nil {
+		t.Fatalf("duyet xong phai co dong AT27: %v", err)
+	}
+	if final.MaintenanceMarginPct.String() != "80" {
+		t.Errorf("nguong sau duyet = %s, want 80", final.MaintenanceMarginPct)
+	}
+	if final.Status != "ACTIVE" || final.CheckerID != "checker-1" {
+		t.Errorf("sau duyet: status=%s checker=%s", final.Status, final.CheckerID)
+	}
+
+	// Giờ dòng đã có version 1 ⇒ submit sửa 9998 với version lệch vẫn 409.
+	code, body = doJSON(t, mux, "PUT", path, map[string]any{
+		"account_type_name":      "Ky quy 09-47 v2",
+		"maintenance_margin_pct": "85",
+		"call_margin_pct":        "70",
+		"force_close_pct":        "50",
+		"version_id":             99,
+	})
+	if code != http.StatusConflict {
+		t.Errorf("version lech sau duyet = %d, want 409 (%v)", code, body)
 	}
 }

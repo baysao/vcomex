@@ -3,8 +3,12 @@ package http
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/csv"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -15,7 +19,9 @@ import (
 
 	"fcom-trading-platform/internal/domain/entity"
 	"fcom-trading-platform/internal/infrastructure/persistence"
+	"fcom-trading-platform/internal/infrastructure/security"
 	appsec "fcom-trading-platform/internal/security"
+	"fcom-trading-platform/internal/usecase/param"
 )
 
 // Mã lỗi nghiệp vụ theo convention `ERR_<MIEN>_NNN`.
@@ -48,12 +54,44 @@ const (
 // Để các màn `params/commodities` và `params/account-types` lên dữ liệu thật,
 // phải gỡ blocker ở `09-27` trước.
 type ParamsHandler struct {
-	repo persistence.ProductConfigRepository
+	repo  persistence.ProductConfigRepository
+	guard *security.RBACGuard
+	// pcs: luồng duyệt GD 9999/9998/9997 cho account-types (09-47). `nil` ⇒
+	// tự dựng từ repo+guard trong constructor để 9 site test chỉ cần truyền `nil`.
+	pcs *param.ProductConfigService
 }
 
-// NewParamsHandler khởi tạo handler với ProductConfigRepository.
-func NewParamsHandler(repo persistence.ProductConfigRepository) *ParamsHandler {
-	return &ParamsHandler{repo: repo}
+// NewParamsHandler khởi tạo handler với ProductConfigRepository + RBAC guard
+// (09-46). `guard` KHÔNG được nil: `actionGated` fail-closed từ chối ghi khi
+// guard vắng mặt. `svc` nil ⇒ dựng `ProductConfigService` từ repo+guard.
+func NewParamsHandler(repo persistence.ProductConfigRepository, guard *security.RBACGuard, svc *param.ProductConfigService) *ParamsHandler {
+	if svc == nil {
+		svc = param.NewProductConfigService(repo, guard)
+	}
+	return &ParamsHandler{repo: repo, guard: guard, pcs: svc}
+}
+
+// actionGated bọc route ghi `params/*` bằng role-gate 09-46 với action chỉ
+// định. Vi phạm ⇒ 403 `ERR_PARAMS_005` + SEV-1 WORM (qua `SetAuditLogger`).
+func (h *ParamsHandler) actionGated(action string, fn http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if h.guard == nil {
+			WriteError(w, http.StatusForbidden, ErrCodeParamsForbidden, "params guard chưa được cấu hình")
+			return
+		}
+		if err := h.guard.Enforce(actorFrom(r), action, "params"); err != nil {
+			WriteError(w, http.StatusForbidden, ErrCodeParamsForbidden, err.Error())
+			return
+		}
+		fn(w, r)
+	}
+}
+
+// writeGated = actionGated(ActionUpdate): 7 aggregate params cũ (09-25→09-44)
+// giữ gate CHECKER/ADMIN ghi thẳng. Account-types 09-47 dùng gate khác
+// (ActionCreate cho submit, ActionApprove cho duyệt).
+func (h *ParamsHandler) writeGated(fn http.HandlerFunc) http.HandlerFunc {
+	return h.actionGated(security.ActionUpdate, fn)
 }
 
 // Register gắn route tham số vào mux. Segment literal trước wildcard.
@@ -63,18 +101,16 @@ func (h *ParamsHandler) Register(mux *http.ServeMux) {
 	// (ServeMux 1.22+ tự ưu tiên literal, thứ tự ở đây chỉ để đọc rõ ý).
 	mux.HandleFunc("GET /api/v1/backoffice/params/system/export", h.ExportSystemParamsCSV)
 	mux.HandleFunc("GET /api/v1/backoffice/params/system/{key}", h.GetSystemParam)
-	mux.HandleFunc("PUT /api/v1/backoffice/params/system/{key}", h.SaveSystemParam)
-	// 09-34: DELETE = XOÁ VẬT LÝ (không còn vòng duyệt của tham số hệ thống).
-	mux.HandleFunc("DELETE /api/v1/backoffice/params/system/{key}", h.DeleteSystemParam)
-	// 09-34: gỡ route `POST /system/{key}/approve` — gỡ luôn maker-checker.
+	mux.HandleFunc("PUT /api/v1/backoffice/params/system/{key}", h.actionGated(security.ActionCreate, h.SaveSystemParam))
+	mux.HandleFunc("DELETE /api/v1/backoffice/params/system/{key}", h.actionGated(security.ActionCreate, h.DeleteSystemParam))
 
 	mux.HandleFunc("GET /api/v1/backoffice/params/currency", h.ListFXRates)
 	// 09-33: literal `/currency/export` đứng TRƯỚC wildcard `/currency/{code}`
 	// (ServeMux 1.22+ tự ưu tiên literal, thứ tự ở đây chỉ để đọc rõ ý).
 	mux.HandleFunc("GET /api/v1/backoffice/params/currency/export", h.ExportFXRatesCSV)
 	mux.HandleFunc("GET /api/v1/backoffice/params/currency/{code}", h.GetFXRate)
-	mux.HandleFunc("PUT /api/v1/backoffice/params/currency/{code}", h.SaveFXRate)
-	mux.HandleFunc("DELETE /api/v1/backoffice/params/currency/{code}", h.DeleteFXRate)
+	mux.HandleFunc("PUT /api/v1/backoffice/params/currency/{code}", h.actionGated(security.ActionCreate, h.SaveFXRate))
+	mux.HandleFunc("DELETE /api/v1/backoffice/params/currency/{code}", h.actionGated(security.ActionCreate, h.DeleteFXRate))
 
 	mux.HandleFunc("GET /api/v1/backoffice/params/members", h.ListTradingMembers)
 	// 09-36: literal `/members/export` đứng TRƯỚC wildcard `/members/{code}`
@@ -82,22 +118,43 @@ func (h *ParamsHandler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/backoffice/params/members/export", h.ExportTradingMembersCSV)
 	// Khoá đường dẫn là **Mã thành viên** (`member_code`), không phải cột `id`.
 	mux.HandleFunc("GET /api/v1/backoffice/params/members/{code}", h.GetTradingMember)
-	mux.HandleFunc("PUT /api/v1/backoffice/params/members/{code}", h.SaveTradingMember)
-	mux.HandleFunc("DELETE /api/v1/backoffice/params/members/{code}", h.DeleteTradingMember)
+	mux.HandleFunc("PUT /api/v1/backoffice/params/members/{code}", h.actionGated(security.ActionCreate, h.SaveTradingMember))
+	mux.HandleFunc("DELETE /api/v1/backoffice/params/members/{code}", h.actionGated(security.ActionCreate, h.DeleteTradingMember))
 
 	mux.HandleFunc("GET /api/v1/backoffice/params/margin-baskets", h.ListMarginBaskets)
+	// 09-41: literal `/margin-baskets/export` va `/margin-baskets/next-code` phai
+	// truoc wildcard `/{id}` (ServeMux 1.22+ uu tien literal, thu tu o day de doc).
+	mux.HandleFunc("GET /api/v1/backoffice/params/margin-baskets/export", h.ExportMarginBasketsCSV)
+	mux.HandleFunc("GET /api/v1/backoffice/params/margin-baskets/next-code", h.NextMarginBasketCode)
 	mux.HandleFunc("GET /api/v1/backoffice/params/margin-baskets/{id}", h.GetMarginBasket)
-	mux.HandleFunc("PUT /api/v1/backoffice/params/margin-baskets/{id}", h.SaveMarginBasket)
+	mux.HandleFunc("PUT /api/v1/backoffice/params/margin-baskets/{id}", h.writeGated(h.SaveMarginBasket))
+	mux.HandleFunc("DELETE /api/v1/backoffice/params/margin-baskets/{id}", h.writeGated(h.DeleteMarginBasket))
+	mux.HandleFunc("GET /api/v1/backoffice/params/margin-basket-items/export", h.ExportMarginBasketItemsCSV)
 
 	mux.HandleFunc("GET /api/v1/backoffice/params/limit-baskets", h.ListLimitBaskets)
+	// 09-42: literal `/export` va `/next-code` phai truoc wildcard `/{id}`.
+	mux.HandleFunc("GET /api/v1/backoffice/params/limit-baskets/export", h.ExportLimitBasketsCSV)
+	mux.HandleFunc("GET /api/v1/backoffice/params/limit-baskets/next-code", h.NextLimitBasketCode)
 	mux.HandleFunc("GET /api/v1/backoffice/params/limit-baskets/{id}", h.GetLimitBasket)
-	mux.HandleFunc("PUT /api/v1/backoffice/params/limit-baskets/{id}", h.SaveLimitBasket)
+	mux.HandleFunc("PUT /api/v1/backoffice/params/limit-baskets/{id}", h.writeGated(h.SaveLimitBasket))
+	mux.HandleFunc("DELETE /api/v1/backoffice/params/limit-baskets/{id}", h.writeGated(h.DeleteLimitBasket))
+	mux.HandleFunc("GET /api/v1/backoffice/params/limit-basket-items/export", h.ExportLimitBasketItemsCSV)
 
 	mux.HandleFunc("GET /api/v1/backoffice/params/fees", h.ListFeeSchedules)
+	// 09-44: literal `/export` va `/next-code` phai truoc wildcard `/{id}`.
+	mux.HandleFunc("GET /api/v1/backoffice/params/fees/export", h.ExportFeeSchedulesCSV)
+	mux.HandleFunc("GET /api/v1/backoffice/params/fees/next-code", h.NextFeeCode)
 	mux.HandleFunc("GET /api/v1/backoffice/params/fees/{id}", h.GetFeeSchedule)
-	mux.HandleFunc("PUT /api/v1/backoffice/params/fees/{id}", h.SaveFeeSchedule)
+	mux.HandleFunc("PUT /api/v1/backoffice/params/fees/{id}", h.writeGated(h.SaveFeeSchedule))
+	mux.HandleFunc("DELETE /api/v1/backoffice/params/fees/{id}", h.writeGated(h.DeleteFeeSchedule))
+	mux.HandleFunc("GET /api/v1/backoffice/params/fee-details/export", h.ExportFeeDetailsCSV)
 
 	mux.HandleFunc("GET /api/v1/backoffice/params/approvals", h.ListPendingApprovals)
+	// 09-47: duyệt/từ chối GD 9999/9998/9997 — gate ActionApprove (min rank 2,
+	// CHECKER trở lên). SoD (Maker ≠ Checker) enforced trong ProductConfigService
+	// qua RBACGuard.EnforceSoD (log SEV-1).
+	mux.HandleFunc("POST /api/v1/backoffice/params/approvals/{id}/approve", h.actionGated(security.ActionApprove, h.ApproveApprovalTransaction))
+	mux.HandleFunc("POST /api/v1/backoffice/params/approvals/{id}/reject", h.actionGated(security.ActionApprove, h.RejectApprovalTransaction))
 
 	// 09-27 Task 5: 3 aggregate đã gỡ blocker (migration `09_27_…` thêm cột bộ
 	// `09_09`). Đường ghi dùng **PUT** theo khoá nghiệp vụ, giống 7 aggregate
@@ -107,19 +164,25 @@ func (h *ParamsHandler) Register(mux *http.ServeMux) {
 	// (ServeMux 1.22+ tự ưu tiên literal; thứ tự ở đây chỉ để đọc rõ ý).
 	mux.HandleFunc("GET /api/v1/backoffice/params/commodities/export", h.ExportCommoditiesCSV)
 	mux.HandleFunc("GET /api/v1/backoffice/params/commodities/{code}", h.GetCommodity)
-	mux.HandleFunc("PUT /api/v1/backoffice/params/commodities/{code}", h.SaveCommodity)
-	mux.HandleFunc("DELETE /api/v1/backoffice/params/commodities/{code}", h.DeleteCommodity)
+	mux.HandleFunc("PUT /api/v1/backoffice/params/commodities/{code}", h.writeGated(h.SaveCommodity))
+	mux.HandleFunc("DELETE /api/v1/backoffice/params/commodities/{code}", h.writeGated(h.DeleteCommodity))
 
 	mux.HandleFunc("GET /api/v1/backoffice/params/contracts", h.ListContracts)
 	// 09-39: literal `/contracts/export` đứng TRƯỚC wildcard `/contracts/{code}`.
 	mux.HandleFunc("GET /api/v1/backoffice/params/contracts/export", h.ExportContractsCSV)
 	mux.HandleFunc("GET /api/v1/backoffice/params/contracts/{code}", h.GetContract)
-	mux.HandleFunc("PUT /api/v1/backoffice/params/contracts/{code}", h.SaveContract)
-	mux.HandleFunc("DELETE /api/v1/backoffice/params/contracts/{code}", h.DeleteContract)
+	mux.HandleFunc("PUT /api/v1/backoffice/params/contracts/{code}", h.writeGated(h.SaveContract))
+	mux.HandleFunc("DELETE /api/v1/backoffice/params/contracts/{code}", h.writeGated(h.DeleteContract))
 
 	mux.HandleFunc("GET /api/v1/backoffice/params/account-types", h.ListAccountTypes)
+	// 09-47: literal `/account-types/next-code` đứng TRƯỚC wildcard `/{code}`.
+	mux.HandleFunc("GET /api/v1/backoffice/params/account-types/next-code", h.NextAccountTypeCode)
 	mux.HandleFunc("GET /api/v1/backoffice/params/account-types/{code}", h.GetAccountType)
-	mux.HandleFunc("PUT /api/v1/backoffice/params/account-types/{code}", h.SaveAccountType)
+	// 09-47: PUT = SUBMIT GD 9999/9998 (không ghi `account_types` — duyệt mới
+	// ghi). Gate ActionCreate (min rank 1) để MAKER submit được; duyệt/từ chối
+	// qua POST /approvals/{id}/* với ActionApprove.
+	mux.HandleFunc("PUT /api/v1/backoffice/params/account-types/{code}", h.actionGated(security.ActionCreate, h.SaveAccountType))
+	mux.HandleFunc("DELETE /api/v1/backoffice/params/account-types/{code}", h.actionGated(security.ActionCreate, h.DeleteAccountType))
 }
 
 // ── Commodities / Contracts / Account types (09-27) ──────────────────────────
@@ -1138,6 +1201,20 @@ func (h *ParamsHandler) GetAccountType(w http.ResponseWriter, r *http.Request) {
 	WriteSuccess(w, a)
 }
 
+// ── Enum account_types (09-47 D4/D5) ─────────────────────────────────────────
+//
+// Từ vựng enum **UN_SUFFIXED**: đúng hằng `entity.NatureSystem/NatureCompliance/
+// NatureNormal` + seed DB (`NORMAL`). Màn 09-46 cũ dùng `NORMAL_N`/`COMPLIANCE_C`/
+// `SYSTEM_S` là từ vựng chết — sửa row legacy suffix ⇒ 400 buộc chọn lại.
+// Guard `params_enum_guard_test.go` so tập Go ↔ TS; validation D4/D5 dùng CHÍNH
+// các map này (không khai báo lại).
+var (
+	accountTypeNatures    = map[string]bool{"SYSTEM": true, "COMPLIANCE": true, "NORMAL": true}
+	accountTypeCategories = map[string]bool{"MARGIN_M": true, "TRADING_T": true}
+	accountTypeSubtypes   = map[string]bool{"STANDARD": true, "LME": true, "SPREAD": true, "NANO": true}
+	accountTypeStatuses   = map[string]bool{"ACTIVE": true, "INACTIVE": true}
+)
+
 type saveAccountTypeRequest struct {
 	AccountTypeName      string `json:"account_type_name"`
 	AccountCategory      string `json:"account_category"`
@@ -1149,10 +1226,13 @@ type saveAccountTypeRequest struct {
 	ForceClosePct        string `json:"force_close_pct"`
 	ApplicableSubtype    string `json:"applicable_subtype"`
 	Status               string `json:"status"`
-	MakerID              string `json:"maker_id"`
 	VersionID            int64  `json:"version_id"`
 }
 
+// SaveAccountType là **SUBMIT lane** (09-47): KHÔNG ghi bảng `account_types`.
+// Nó chỉ dựng + validate dữ liệu rồi tạo GD 9999 (tạo mới) / 9998 (chỉnh sửa)
+// ở `approval_transactions`. Bảng chính chỉ đổi khi CHECKER duyệt qua
+// `POST /approvals/{id}/approve` (D2).
 func (h *ParamsHandler) SaveAccountType(w http.ResponseWriter, r *http.Request) {
 	code := strings.TrimSpace(r.PathValue("code"))
 	if err := appsec.ValidateID(code); err != nil {
@@ -1173,10 +1253,10 @@ func (h *ParamsHandler) SaveAccountType(w http.ResponseWriter, r *http.Request) 
 			AccountTypeCode:      code,
 			AccountTypeName:      code,
 			AccountCategory:      "MARGIN_M",
-			Nature:               "NORMAL_N",
-			MaintenanceMarginPct: decimal.RequireFromString("80.00"),
-			CallMarginPct:        decimal.RequireFromString("70.00"),
-			ForceClosePct:        decimal.RequireFromString("50.00"),
+			Nature:               "NORMAL",
+			MaintenanceMarginPct: decimal.RequireFromString("80"),
+			CallMarginPct:        decimal.RequireFromString("70"),
+			ForceClosePct:        decimal.RequireFromString("50"),
 			ApplicableSubtype:    "STANDARD",
 			Status:               "ACTIVE",
 		}
@@ -1187,6 +1267,22 @@ func (h *ParamsHandler) SaveAccountType(w http.ResponseWriter, r *http.Request) 
 	isNew := accType.VersionID == 0
 	if !requireVersion(w, isNew, req.VersionID) {
 		return
+	}
+	// 09-47: 409 EXPLICIT ở submit — `requireVersion` chỉ bắt `version_id` thiều,
+	// còn lệch phiên bản phải 409 rõ ràng (submit lane không còn rơi xuống khóa
+	// lạc quan của repo vì KHÔNG ghi bảng).
+	if !isNew && req.VersionID != accType.VersionID {
+		WriteError(w, http.StatusConflict, ErrCodeParamsConflict,
+			"version_id lệch: bản ghi đã thay đổi từ khi bạn đọc, vui lòng tải lại")
+		return
+	}
+	// Snapshot CŨ (D2) — chụp SAU khi load, TRƯỚC khi apply req. Dòng mới thì
+	// oldData = nil (không có gì để so sánh).
+	var oldData any
+	if !isNew {
+		if b, merr := json.Marshal(accType); merr == nil {
+			oldData = json.RawMessage(b)
+		}
 	}
 	if req.AccountTypeName != "" {
 		accType.AccountTypeName = strings.TrimSpace(req.AccountTypeName)
@@ -1209,8 +1305,12 @@ func (h *ParamsHandler) SaveAccountType(w http.ResponseWriter, r *http.Request) 
 	if req.Status != "" {
 		accType.Status = strings.TrimSpace(req.Status)
 	}
-	if req.MakerID != "" {
-		accType.MakerID = strings.TrimSpace(req.MakerID)
+	// 09-47: `maker_id` = NGƯỜI VỪA SUBMIT (header), không nhận từ body (giả
+	// mạo dấu vết được). `checker_id` reset: checker do DUYET ghi, không phải
+	// do submit — và bản ghi legacy có thể đang mang checker cũ.
+	accType.CheckerID = ""
+	if actor := actorFrom(r).UserID; actor != "" {
+		accType.MakerID = actor
 	}
 
 	// Ngưỡng ký quỹ là **số tài chính** (Rule #1): chỉ nhận chuỗi decimal.
@@ -1234,25 +1334,240 @@ func (h *ParamsHandler) SaveAccountType(w http.ResponseWriter, r *http.Request) 
 		*f.dst = d
 	}
 
+	// D6: % phải NGUYÊN trong [0,100] — spec user "co the 0-100 nguyen".
+	for _, f := range []struct {
+		label string
+		d     decimal.Decimal
+	}{
+		{"maintenance_margin_pct", accType.MaintenanceMarginPct},
+		{"call_margin_pct", accType.CallMarginPct},
+		{"force_close_pct", accType.ForceClosePct},
+	} {
+		if f.d.LessThan(decimal.Zero) || f.d.GreaterThan(decimal.NewFromInt(100)) {
+			paramsBadRequest(w, f.label+" phải trong khoảng 0-100")
+			return
+		}
+		if !f.d.Truncate(0).Equal(f.d) {
+			paramsBadRequest(w, f.label+" phải là số nguyên (0-100)")
+			return
+		}
+	}
+
 	// Thứ tự ngưỡng là bất biến nghiệp vụ: duy trì ≥ gọi ký quỹ ≥ buộc đóng.
-	// Kiểm ở BIÊN để trả 400 rõ ràng thay vì đẩy xuống tầng dưới (giống
-	// `AccountTypeConfig.Validate`, nhưng lỗi 400 + thông điệp cụ thể hơn).
 	if accType.MaintenanceMarginPct.LessThan(accType.CallMarginPct) ||
 		accType.CallMarginPct.LessThan(accType.ForceClosePct) {
 		paramsBadRequest(w, "thứ tự ngưỡng sai: maintenance_margin_pct phải ≥ call_margin_pct ≥ force_close_pct")
 		return
 	}
 
+	// D4/D5: validate enum TRƯỚC khi kiểm cặp (thông điệp lỗi rõ ràng hơn).
+	if !accountTypeNatures[accType.Nature] {
+		paramsBadRequest(w, "tính chất không hợp lệ: phải là SYSTEM, COMPLIANCE hoặc NORMAL")
+		return
+	}
+	if !accountTypeCategories[accType.AccountCategory] {
+		paramsBadRequest(w, "loại tài khoản không hợp lệ: phải là MARGIN_M hoặc TRADING_T")
+		return
+	}
+	if !accountTypeSubtypes[accType.ApplicableSubtype] {
+		paramsBadRequest(w, "loại sản phẩm không hợp lệ: phải là STANDARD, LME, SPREAD hoặc NANO")
+		return
+	}
+	if !accountTypeStatuses[accType.Status] {
+		paramsBadRequest(w, "trạng thái không hợp lệ: phải là ACTIVE hoặc INACTIVE")
+		return
+	}
+	// D4: cặp (tính chất, loại tài khoản) — COMPLIANCE chỉ cho MARGIN_M;
+	// SYSTEM/NORMAL chỉ cho TRADING_T.
+	// Chỉ kiểm khi NGƯỜI DÙNG chỉ định đủ cặp: dòng mới chưa đặt gì thì mặc định
+	// mk() là MARGIN_M+NORMAL (chưa hợp lệ D4) — gỡ được khi họ chọn lại trên form.
+	if req.Nature != "" && req.AccountCategory != "" {
+		switch accType.Nature {
+		case "COMPLIANCE":
+			if accType.AccountCategory != "MARGIN_M" {
+				paramsBadRequest(w, "tính chất COMPLIANCE chỉ dùng cho loại tài khoản MARGIN_M (Ky quy)")
+				return
+			}
+		case "SYSTEM", "NORMAL":
+			if accType.AccountCategory != "TRADING_T" {
+				paramsBadRequest(w, "tính chất SYSTEM/NORMAL chỉ dùng cho loại tài khoản TRADING_T (Giao dich)")
+				return
+			}
+		}
+	}
+
+	// AC-4: rổ tham chiếu phải TỒN TẠI trước khi submit.
+	if accType.MarginBasketID != "" {
+		if _, err := h.repo.GetMarginBasket(r.Context(), accType.MarginBasketID); err != nil {
+			paramsBadRequest(w, "margin_basket_id không tồn tại: "+accType.MarginBasketID)
+			return
+		}
+	}
+	if accType.LimitBasketID != "" {
+		if _, err := h.repo.GetLimitBasket(r.Context(), accType.LimitBasketID); err != nil {
+			paramsBadRequest(w, "limit_basket_id không tồn tại: "+accType.LimitBasketID)
+			return
+		}
+	}
+
+	// 09-47: 409 EXPLICIT cho dòng ĐÃ TỒN TẠI — chạy TRƯỚC D8 để client đang giữ
+	// version cũ được báo "tải lại" (409) thay vì báo trùng PENDING (400) gây
+	// nhầm. Dòng mới thì isNew ⇒ bỏ qua nhánh này.
+	if !isNew && req.VersionID != accType.VersionID {
+		WriteError(w, http.StatusConflict, ErrCodeParamsConflict,
+			"version_id lệch: bản ghi đã thay đổi từ khi bạn đọc, vui lòng tải lại")
+		return
+	}
+
+	// D8: chặn trùng yêu cầu PENDING cho cùng mã — chỉ với dòng MỚI (dòng đã tồn
+	// tại đã bung 409 phía trên nếu lệch version; nếu trùng PENDING mà version
+	// vẫn khớp thì vẫn chặn để không có 2 GD song song cho 1 mã).
+	if err := h.ensureNoPendingAccountType(r.Context(), code); err != nil {
+		writeParamsDomainError(w, err)
+		return
+	}
+
 	accType.VersionID = req.VersionID
-	if err := h.repo.SaveAccountType(r.Context(), accType); err != nil {
+	transCode := entity.TransCodeEdit
+	if isNew {
+		transCode = entity.TransCodeAdd
+	}
+	tx, err := h.pcs.SubmitApprovalTransaction(
+		r.Context(), transCode, "ACCOUNT_TYPE", code, oldData, accType, actorFrom(r))
+	if err != nil {
 		writeParamsDomainError(w, err)
 		return
 	}
 	if isNew {
-		WriteCreated(w, accType)
+		WriteCreated(w, tx)
 		return
 	}
-	WriteSuccess(w, accType)
+	WriteSuccess(w, tx)
+}
+
+// DeleteAccountType = SUBMIT GD 9997 (09-47 D9). KHÔNG xóa vật lý:
+// `sub_accounts.account_type_id` FK chặn xóa dòng đã gắn tài khoản. Duyệt xong
+// ⇒ service set `status = INACTIVE`.
+func (h *ParamsHandler) DeleteAccountType(w http.ResponseWriter, r *http.Request) {
+	code := strings.TrimSpace(r.PathValue("code"))
+	if err := appsec.ValidateID(code); err != nil {
+		paramsBadRequest(w, "account_type_code không hợp lệ: "+err.Error())
+		return
+	}
+	accType, err := h.repo.GetAccountType(r.Context(), code)
+	if err != nil {
+		writeParamsDomainError(w, err)
+		return
+	}
+	if err := h.ensureNoPendingAccountType(r.Context(), code); err != nil {
+		writeParamsDomainError(w, err)
+		return
+	}
+	// GD 9997: oldData + newData đều là snapshot hiện tại — duyệt sẽ set
+	// INACTIVE lên chính bản ghi này.
+	tx, err := h.pcs.SubmitApprovalTransaction(
+		r.Context(), entity.TransCodeDelete, "ACCOUNT_TYPE", code, accType, accType, actorFrom(r))
+	if err != nil {
+		writeParamsDomainError(w, err)
+		return
+	}
+	WriteSuccess(w, tx)
+}
+
+// ApproveApprovalTransaction duyệt GD 9999/9998/9997. Gate ActionApprove đã
+// bọc ở route; SoD (Maker ≠ Checker) do service enforce qua RBACGuard.
+func (h *ParamsHandler) ApproveApprovalTransaction(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(r.PathValue("id"))
+	if err := h.pcs.ApproveTransaction(r.Context(), id, actorFrom(r)); err != nil {
+		writeApprovalDomainError(w, err)
+		return
+	}
+	tx, rerr := h.repo.GetApprovalTransaction(r.Context(), id)
+	if rerr != nil {
+		writeParamsDomainError(w, rerr)
+		return
+	}
+	WriteSuccess(w, tx)
+}
+
+// RejectApprovalTransaction từ chối GD. `reason` BẮT BUỘC (không rỗng) để hàng
+// đợi có dấu vết vì sao bị chặn.
+func (h *ParamsHandler) RejectApprovalTransaction(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(r.PathValue("id"))
+	var req struct {
+		Reason string `json:"reason"`
+	}
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	if strings.TrimSpace(req.Reason) == "" {
+		paramsBadRequest(w, "reason là bắt buộc khi từ chối yêu cầu")
+		return
+	}
+	if err := h.pcs.RejectTransaction(r.Context(), id, strings.TrimSpace(req.Reason), actorFrom(r)); err != nil {
+		writeApprovalDomainError(w, err)
+		return
+	}
+	tx, rerr := h.repo.GetApprovalTransaction(r.Context(), id)
+	if rerr != nil {
+		writeParamsDomainError(w, rerr)
+		return
+	}
+	WriteSuccess(w, tx)
+}
+
+// ensureNoPending chặn submit trùng: chỉ 1 GD PENDING cho 1 mã của 1 aggregate.
+func (h *ParamsHandler) ensureNoPending(ctx context.Context, entityType, entityID string) error {
+	list, err := h.repo.ListPendingApprovalTransactions(ctx)
+	if err != nil {
+		return err
+	}
+	for _, tx := range list {
+		if tx.EntityType == entityType && tx.EntityID == entityID {
+			return fmt.Errorf("%w (GD %s)", ErrParamsPendingDuplicate, tx.ID)
+		}
+	}
+	return nil
+}
+
+// ensureNoPendingAccountType chặn submit trùng (D8): chỉ 1 GD PENDING cho 1 mã.
+func (h *ParamsHandler) ensureNoPendingAccountType(ctx context.Context, code string) error {
+	return h.ensureNoPending(ctx, "ACCOUNT_TYPE", code)
+}
+
+// NextAccountTypeCode sinh mã tiếp theo (khuôn NextFeeCode 09-44): số lớn nhất
+// +1, pad 4 chữ số.
+func (h *ParamsHandler) NextAccountTypeCode(w http.ResponseWriter, r *http.Request) {
+	list, err := h.repo.ListAccountTypes(r.Context())
+	if err != nil {
+		writeParamsDomainError(w, err)
+		return
+	}
+	max := 0
+	for _, a := range list {
+		if n, cerr := strconv.Atoi(strings.TrimSpace(a.AccountTypeCode)); cerr == nil && n > max {
+			max = n
+		}
+	}
+	code := strconv.Itoa(max + 1)
+	for len(code) < 4 {
+		code = "0" + code
+	}
+	WriteSuccess(w, map[string]string{"code": code})
+}
+
+// writeApprovalDomainError dịch lỗi service approve/reject sang HTTP.
+func writeApprovalDomainError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, param.ErrSoDViolation):
+		WriteError(w, http.StatusForbidden, ErrCodeParamsForbidden, err.Error())
+	case errors.Is(err, param.ErrTxNotFound):
+		WriteError(w, http.StatusNotFound, ErrCodeParamsNotFound, err.Error())
+	case errors.Is(err, param.ErrAlreadyDecided):
+		paramsBadRequest(w, err.Error())
+	default:
+		writeParamsDomainError(w, err)
+	}
 }
 
 // ── System parameters ────────────────────────────────────────────────────────
@@ -1280,7 +1595,6 @@ type saveSystemParamRequest struct {
 	Description string `json:"description"`
 	DataType    string `json:"data_type"`
 	Category    string `json:"category"`
-	MakerID     string `json:"maker_id"`
 	VersionID   int64  `json:"version_id"`
 }
 
@@ -1289,7 +1603,7 @@ func (h *ParamsHandler) SaveSystemParam(w http.ResponseWriter, r *http.Request) 
 	if !decodeBody(w, r, &req) {
 		return
 	}
-	key := r.PathValue("key")
+	key := strings.TrimSpace(r.PathValue("key"))
 	if err := appsec.ValidateID(key); err != nil {
 		paramsBadRequest(w, "param_key không hợp lệ: "+err.Error())
 		return
@@ -1308,6 +1622,17 @@ func (h *ParamsHandler) SaveSystemParam(w http.ResponseWriter, r *http.Request) 
 	if !requireVersion(w, isNew, req.VersionID) {
 		return
 	}
+	if !isNew && req.VersionID != p.VersionID {
+		WriteError(w, http.StatusConflict, ErrCodeParamsConflict,
+			"version_id lệch: bản ghi đã thay đổi từ khi bạn đọc, vui lòng tải lại")
+		return
+	}
+	var oldData any
+	if !isNew {
+		if b, merr := json.Marshal(p); merr == nil {
+			oldData = json.RawMessage(b)
+		}
+	}
 	p.ParamValue = strings.TrimSpace(req.ParamValue)
 	if req.Description != "" {
 		p.Description = req.Description
@@ -1318,44 +1643,41 @@ func (h *ParamsHandler) SaveSystemParam(w http.ResponseWriter, r *http.Request) 
 	if req.Category != "" {
 		p.Category = req.Category
 	}
-	if req.MakerID != "" {
-		p.MakerID = req.MakerID
-	}
-	// 09-34: gỡ trạng thái maker-checker ⇒ tạo/sửa ghi thẳng giá trị ĐANG HIỆU
-	// LỰC, không còn "chờ duyệt". `checker_id` bị xoá vì không ai làm checker
-	// nữa (bản ghi cũ có thể mang checker của lần duyệt trước).
 	p.CheckerID = ""
-	// Maker = NGƯỞI VỪA GHI, kến cả khi SỪA (ghi đè maker cũ), trừ khi client chỉ
-	// định rõ. Không còn bưục duyệt nên đây là dấu vết người sửa duy nhất bên
-	// cạnh `version_id` (khóa lạc quan).
-	if req.MakerID == "" {
-		if actor := actorFrom(r).UserID; actor != "" {
-			p.MakerID = actor
-		}
+	if actor := actorFrom(r).UserID; actor != "" {
+		p.MakerID = actor
 	}
 	p.VersionID = req.VersionID
-	if err := h.repo.SaveSystemParam(r.Context(), p); err != nil {
+
+	if err := h.ensureNoPending(r.Context(), "SYSTEM_PARAM", key); err != nil {
+		writeParamsDomainError(w, err)
+		return
+	}
+
+	transCode := entity.TransCodeEdit
+	if isNew {
+		transCode = entity.TransCodeAdd
+	}
+	tx, err := h.pcs.SubmitApprovalTransaction(
+		r.Context(), transCode, "SYSTEM_PARAM", key, oldData, p, actorFrom(r))
+	if err != nil {
 		writeParamsDomainError(w, err)
 		return
 	}
 	if isNew {
-		WriteCreated(w, p)
+		WriteCreated(w, tx)
 		return
 	}
-	WriteSuccess(w, p)
+	WriteSuccess(w, tx)
 }
 
 type deleteSystemParamRequest struct {
 	VersionID int64 `json:"version_id"`
 }
 
-// DeleteSystemParam xoá VḭT LÝ tham số (09-34): không còn vòng duyệt
-// nêwa đổ tham số hệ thống ⇒ xoá là xoá thật, không phải “yếu cầu xoá”.
-//
-// Khoá lạc quan: `version_id` phải là version của bản ghi vừa đọc ⇒ sai ⇒ 409,
-// không có dòng ⇒ 404. Thứ tự: ValidateID → requireVersion → Get → Delete.
+// DeleteSystemParam = SUBMIT GD 9997 (09-50): không xoá ngay, duyệt mới xoá.
 func (h *ParamsHandler) DeleteSystemParam(w http.ResponseWriter, r *http.Request) {
-	key := r.PathValue("key")
+	key := strings.TrimSpace(r.PathValue("key"))
 	if err := appsec.ValidateID(key); err != nil {
 		paramsBadRequest(w, "param_key không hợp lệ: "+err.Error())
 		return
@@ -1372,11 +1694,22 @@ func (h *ParamsHandler) DeleteSystemParam(w http.ResponseWriter, r *http.Request
 		writeParamsDomainError(w, err)
 		return
 	}
-	if err := h.repo.DeleteSystemParam(r.Context(), key, req.VersionID); err != nil {
+	if req.VersionID != p.VersionID {
+		WriteError(w, http.StatusConflict, ErrCodeParamsConflict,
+			"version_id lệch: bản ghi đã thay đổi từ khi bạn đọc, vui lòng tải lại")
+		return
+	}
+	if err := h.ensureNoPending(r.Context(), "SYSTEM_PARAM", key); err != nil {
 		writeParamsDomainError(w, err)
 		return
 	}
-	WriteSuccess(w, p)
+	tx, err := h.pcs.SubmitApprovalTransaction(
+		r.Context(), entity.TransCodeDelete, "SYSTEM_PARAM", key, p, p, actorFrom(r))
+	if err != nil {
+		writeParamsDomainError(w, err)
+		return
+	}
+	WriteSuccess(w, tx)
 }
 
 // ExportSystemParamsCSV kết xuất toàn bộ tham số hệ thống ra CSV.
@@ -1439,7 +1772,6 @@ type saveFXRateRequest struct {
 	BuyRate       string `json:"buy_rate"`
 	SellRate      string `json:"sell_rate"`
 	Status        string `json:"status"`
-	MakerID       string `json:"maker_id"`
 	VersionID     int64  `json:"version_id"`
 	EffectiveDate string `json:"effective_date"`
 }
@@ -1459,7 +1791,7 @@ const maxFXCurrencyCodeLen = 10
 //   - mọi tỷ giá phải > 0 (bảng `exchange_rates` legacy có CHECK > 0, bảng này
 //     không có ⇒ tỷ giá 0 lọt vào tính ký quỹ).
 func (h *ParamsHandler) SaveFXRate(w http.ResponseWriter, r *http.Request) {
-	code := r.PathValue("code")
+	code := strings.TrimSpace(r.PathValue("code"))
 	if err := appsec.ValidateID(code); err != nil {
 		paramsBadRequest(w, "currency_code không hợp lệ: "+err.Error())
 		return
@@ -1481,6 +1813,17 @@ func (h *ParamsHandler) SaveFXRate(w http.ResponseWriter, r *http.Request) {
 	isNew := rate.VersionID == 0
 	if !requireVersion(w, isNew, req.VersionID) {
 		return
+	}
+	if !isNew && req.VersionID != rate.VersionID {
+		WriteError(w, http.StatusConflict, ErrCodeParamsConflict,
+			"version_id lệch: bản ghi đã thay đổi từ khi bạn đọc, vui lòng tải lại")
+		return
+	}
+	var oldData any
+	if !isNew {
+		if b, merr := json.Marshal(rate); merr == nil {
+			oldData = json.RawMessage(b)
+		}
 	}
 	for _, f := range []struct {
 		label string
@@ -1512,35 +1855,41 @@ func (h *ParamsHandler) SaveFXRate(w http.ResponseWriter, r *http.Request) {
 	if req.Status != "" {
 		rate.Status = req.Status
 	}
-	if req.MakerID != "" {
-		rate.MakerID = req.MakerID
+	rate.CheckerID = ""
+	if actor := actorFrom(r).UserID; actor != "" {
+		rate.MakerID = actor
+	}
+	rate.VersionID = req.VersionID
+
+	if err := h.ensureNoPending(r.Context(), "FX_RATE", code); err != nil {
+		writeParamsDomainError(w, err)
+		return
 	}
 
-	rate.VersionID = req.VersionID
-	if err := h.repo.SaveFXRate(r.Context(), rate); err != nil {
+	transCode := entity.TransCodeEdit
+	if isNew {
+		transCode = entity.TransCodeAdd
+	}
+	tx, err := h.pcs.SubmitApprovalTransaction(
+		r.Context(), transCode, "FX_RATE", code, oldData, rate, actorFrom(r))
+	if err != nil {
 		writeParamsDomainError(w, err)
 		return
 	}
 	if isNew {
-		WriteCreated(w, rate)
+		WriteCreated(w, tx)
 		return
 	}
-	WriteSuccess(w, rate)
+	WriteSuccess(w, tx)
 }
 
 type deleteFXRateRequest struct {
 	VersionID int64 `json:"version_id"`
 }
 
-// DeleteFXRate xoá vật lý dòng tỷ giá (09-33). Khoá lạc quan: `version_id` phải
-// là version của bản ghi vừa đọc ⇒ sai ⇒ 409, không có dòng ⇒ 404.
-//
-// KHÔNG có bước duyệt như `system_parameters`: tỷ giá có hiệu lực tức thì cho
-// tính ký quỹ (`product_config_service.go:160` đọc thẳng dòng này) ⇒ trạng
-// thái "chờ duyệt" sẽ là nói dối. Muốn maker-checker cho FX phải có mô hình
-// effective-date — plan riêng.
+// DeleteFXRate = SUBMIT GD 9997 (09-50): không xoá ngay, duyệt mới xoá.
 func (h *ParamsHandler) DeleteFXRate(w http.ResponseWriter, r *http.Request) {
-	code := r.PathValue("code")
+	code := strings.TrimSpace(r.PathValue("code"))
 	if err := appsec.ValidateID(code); err != nil {
 		paramsBadRequest(w, "currency_code không hợp lệ: "+err.Error())
 		return
@@ -1561,11 +1910,22 @@ func (h *ParamsHandler) DeleteFXRate(w http.ResponseWriter, r *http.Request) {
 		writeParamsDomainError(w, err)
 		return
 	}
-	if err := h.repo.DeleteFXRate(r.Context(), code, req.VersionID); err != nil {
+	if req.VersionID != rate.VersionID {
+		WriteError(w, http.StatusConflict, ErrCodeParamsConflict,
+			"version_id lệch: bản ghi đã thay đổi từ khi bạn đọc, vui lòng tải lại")
+		return
+	}
+	if err := h.ensureNoPending(r.Context(), "FX_RATE", code); err != nil {
 		writeParamsDomainError(w, err)
 		return
 	}
-	WriteSuccess(w, rate)
+	tx, err := h.pcs.SubmitApprovalTransaction(
+		r.Context(), entity.TransCodeDelete, "FX_RATE", code, rate, rate, actorFrom(r))
+	if err != nil {
+		writeParamsDomainError(w, err)
+		return
+	}
+	WriteSuccess(w, tx)
 }
 
 // ExportFXRatesCSV kết xuất toàn bộ tỷ giá ra CSV (09-33).
@@ -1785,6 +2145,17 @@ func (h *ParamsHandler) SaveTradingMember(w http.ResponseWriter, r *http.Request
 	if !requireVersion(w, isNew, req.VersionID) {
 		return
 	}
+	if !isNew && req.VersionID != m.VersionID {
+		WriteError(w, http.StatusConflict, ErrCodeParamsConflict,
+			"version_id lệch: bản ghi đã thay đổi từ khi bạn đọc, vui lòng tải lại")
+		return
+	}
+	var oldData any
+	if !isNew {
+		if b, merr := json.Marshal(m); merr == nil {
+			oldData = json.RawMessage(b)
+		}
+	}
 	m.MemberCode = code
 	if memberType != "" {
 		m.MemberType = memberType
@@ -1804,27 +2175,35 @@ func (h *ParamsHandler) SaveTradingMember(w http.ResponseWriter, r *http.Request
 	if website != "" {
 		m.Website = website
 	}
-	// 09-36: `maker_id` = người vừa ghi (từ token/header), KHÔNG lấy từ body
-	// (client kiểm soát được ⇒ mất vết người sửa). Không có bước duyệt nên
-	// `checker_id`/`approved_at` để rỗng (đúng như `params/system` 09-34).
 	m.CheckerID = ""
 	if actor := actorFrom(r).UserID; actor != "" {
 		m.MakerID = actor
 	}
-
 	m.VersionID = req.VersionID
-	if err := h.repo.SaveTradingMember(r.Context(), m); err != nil {
+
+	if err := h.ensureNoPending(r.Context(), "TRADING_MEMBER", code); err != nil {
+		writeParamsDomainError(w, err)
+		return
+	}
+
+	transCode := entity.TransCodeEdit
+	if isNew {
+		transCode = entity.TransCodeAdd
+	}
+	tx, err := h.pcs.SubmitApprovalTransaction(
+		r.Context(), transCode, "TRADING_MEMBER", code, oldData, m, actorFrom(r))
+	if err != nil {
 		writeParamsDomainError(w, err)
 		return
 	}
 	if isNew {
-		WriteCreated(w, m)
+		WriteCreated(w, tx)
 		return
 	}
-	WriteSuccess(w, m)
+	WriteSuccess(w, tx)
 }
 
-// DeleteTradingMember xoá vật lý dòng thành viên (09-36) — mirror DeleteFXRate.
+// DeleteTradingMember = SUBMIT GD 9997 (09-50): không xoá ngay, duyệt mới xoá.
 func (h *ParamsHandler) DeleteTradingMember(w http.ResponseWriter, r *http.Request) {
 	code := strings.TrimSpace(r.PathValue("code"))
 	if err := appsec.ValidateID(code); err != nil {
@@ -1847,11 +2226,22 @@ func (h *ParamsHandler) DeleteTradingMember(w http.ResponseWriter, r *http.Reque
 		writeParamsDomainError(w, err)
 		return
 	}
-	if err := h.repo.DeleteTradingMember(r.Context(), code, req.VersionID); err != nil {
+	if req.VersionID != member.VersionID {
+		WriteError(w, http.StatusConflict, ErrCodeParamsConflict,
+			"version_id lệch: bản ghi đã thay đổi từ khi bạn đọc, vui lòng tải lại")
+		return
+	}
+	if err := h.ensureNoPending(r.Context(), "TRADING_MEMBER", code); err != nil {
 		writeParamsDomainError(w, err)
 		return
 	}
-	WriteSuccess(w, member)
+	tx, err := h.pcs.SubmitApprovalTransaction(
+		r.Context(), entity.TransCodeDelete, "TRADING_MEMBER", code, member, member, actorFrom(r))
+	if err != nil {
+		writeParamsDomainError(w, err)
+		return
+	}
+	WriteSuccess(w, tx)
 }
 
 // ExportTradingMembersCSV kết xuất toàn bộ thành viên ra CSV (09-36).
@@ -1898,6 +2288,56 @@ func (h *ParamsHandler) ExportTradingMembersCSV(w http.ResponseWriter, r *http.R
 
 // ── Margin ratio baskets ─────────────────────────────────────────────────────
 
+// ── 09-41: Rổ hệ số ký quỹ (margin_ratio_baskets) ───────────────────────────
+//
+// Mã rổ = 4 chữ số sinh bằng nút @ (server bảo đảm **không trùng**). Trạng thái
+// duyệt **read-only** (client không gửi) ⇒ server giữ giá trị đang lưu; rổ mới
+// => "PENDING" (P - Chờ duyệt). Dòng "Hợp đồng ký quỹ" (`items`) ghi **qua
+// PUT của rổ** (mảng đầy đủ) — xem D6 trong plan 09-41.
+const (
+	// maxMarginBasketNameLen - cột `basket_name` VARCHAR(255).
+	maxMarginBasketNameLen = 255
+	// maxMarginBasketDescriptionLen - cột `description` VARCHAR(500) (migration 09_34).
+	maxMarginBasketDescriptionLen = 500
+	// maxMarginRatioPct - cột NUMERIC(5,2) ⇒ tối đa 999 (đặc tả: tối đa 3 số).
+	maxMarginRatioPct = 999
+)
+
+// marginBasketNatures - 3 tính chất rổ (đặc tả; default DB 'NORMAL').
+var marginBasketNatures = map[string]bool{"SYSTEM": true, "COMPLIANCE": true, "NORMAL": true}
+
+// marginBasketStatuses - 2 trạng thái (đặc tả; default DB 'ACTIVE').
+var marginBasketStatuses = map[string]bool{"ACTIVE": true, "EXPIRED": true}
+
+// marginBasketCodeRE - mã rổ 4 chữ số (nút @ sinh, ví dụ 0019).
+var marginBasketCodeRE = regexp.MustCompile(`^[0-9]{4}$`)
+
+type saveMarginBasketRequest struct {
+	BasketCode  string `json:"basket_code"`
+	BasketName  string `json:"basket_name"`
+	Description string `json:"description"`
+	Nature      string `json:"nature"`
+	// Ngày ISO `YYYY-MM-DD` (client hiển thị DD/MM/YYYY).
+	EffectiveDate string `json:"effective_date"`
+	ExpiryDate    string `json:"expiry_date"`
+	Status        string `json:"status"`
+	// 09-46: bỏ `approval_status` khỏi body — "Trạng thái duyệt" là sự thật giả
+	// (không có đường duyệt, Fact 09-46 #10). Client cũ gửi field này vẫn 2xx:
+	// `encoding/json` bỏ field lạ. Cột DB giữ nguyên (không migration).
+	// Items = con trỏ: nil = client KHÔNG gửi ⇒ giữ nguyên items đang lưu
+	// (form tab 1 không sửa items — gửi mảng rỗng sẽ XOÁ SẠCH items, đúng lỗi
+	// tiềm ẩn của 09-39/09-40 đã ghi).
+	Items     *[]saveMarginBasketItemRequest `json:"items"`
+	VersionID int64                          `json:"version_id"`
+}
+
+type saveMarginBasketItemRequest struct {
+	// `id` khong nhan tu client - server sinh (xem SaveMarginBasket).
+	ContractCode             string `json:"contract_code"`
+	IndividualMarginRatioPct string `json:"individual_margin_ratio_pct"`
+	CorporateMarginRatioPct  string `json:"corporate_margin_ratio_pct"`
+}
+
 func (h *ParamsHandler) ListMarginBaskets(w http.ResponseWriter, r *http.Request) {
 	list, err := h.repo.ListMarginBaskets(r.Context())
 	if err != nil {
@@ -1916,16 +2356,6 @@ func (h *ParamsHandler) GetMarginBasket(w http.ResponseWriter, r *http.Request) 
 	WriteSuccess(w, b)
 }
 
-type saveMarginBasketRequest struct {
-	BasketCode     string `json:"basket_code"`
-	BasketName     string `json:"basket_name"`
-	Nature         string `json:"nature"`
-	Status         string `json:"status"`
-	ApprovalStatus string `json:"approval_status"`
-	MakerID        string `json:"maker_id"`
-	VersionID      int64  `json:"version_id"`
-}
-
 func (h *ParamsHandler) SaveMarginBasket(w http.ResponseWriter, r *http.Request) {
 	var req saveMarginBasketRequest
 	if !decodeBody(w, r, &req) {
@@ -1933,6 +2363,7 @@ func (h *ParamsHandler) SaveMarginBasket(w http.ResponseWriter, r *http.Request)
 	}
 	bid := r.PathValue("id")
 	b, ok := loadOrNew(w, r, bid, h.repo.GetMarginBasket, func() *entity.MarginRatioBasket {
+		// 09-41: rổ mới ⇒ trạng thái duyệt "P - Chờ duyệt" (ảnh đặc tả).
 		return &entity.MarginRatioBasket{ID: bid, Status: "ACTIVE", ApprovalStatus: "ACTIVE"}
 	})
 	if !ok {
@@ -1942,23 +2373,94 @@ func (h *ParamsHandler) SaveMarginBasket(w http.ResponseWriter, r *http.Request)
 	if !requireVersion(w, isNew, req.VersionID) {
 		return
 	}
+	before := *b
+
+	// ── merge (giữ pattern cũ: chỉ ghi khi client gửi giá trị khác rỗng) ──
 	if req.BasketCode != "" {
-		b.BasketCode = req.BasketCode
+		b.BasketCode = strings.TrimSpace(req.BasketCode)
 	}
 	if req.BasketName != "" {
-		b.BasketName = req.BasketName
+		b.BasketName = strings.TrimSpace(req.BasketName)
 	}
+	b.Description = strings.TrimSpace(req.Description)
 	if req.Nature != "" {
-		b.Nature = req.Nature
+		b.Nature = strings.TrimSpace(req.Nature)
 	}
 	if req.Status != "" {
-		b.Status = req.Status
+		b.Status = strings.TrimSpace(req.Status)
 	}
-	if req.ApprovalStatus != "" {
-		b.ApprovalStatus = req.ApprovalStatus
+	// Ngày: ISO `YYYY-MM-DD` (client hiển thị DD/MM/YYYY).
+	if raw := strings.TrimSpace(req.EffectiveDate); raw != "" {
+		d, perr := time.Parse("2006-01-02", raw)
+		if perr != nil {
+			paramsBadRequest(w, "Ngày hiệu lực phải là ngày YYYY-MM-DD")
+			return
+		}
+		b.EffectiveDate = &d
 	}
-	if req.MakerID != "" {
-		b.MakerID = req.MakerID
+	if raw := strings.TrimSpace(req.ExpiryDate); raw != "" {
+		d, perr := time.Parse("2006-01-02", raw)
+		if perr != nil {
+			paramsBadRequest(w, "Ngày hết hạn phải là ngày YYYY-MM-DD")
+			return
+		}
+		b.ExpiryDate = &d
+	}
+	// 09-42: `basket_code` phải KHỚP mã trong đường dẫn (id của rổ = mã rổ,
+	// D5) — nếu lệch thì `id` dòng hạn mức (prefix = mã rổ) sẽ lệch với
+	// `basket_id` => mất ý nghĩa khi đọc bảng.
+	if code := strings.TrimSpace(req.BasketCode); code != "" && code != bid {
+		paramsBadRequest(w, "Mã rổ không khớp với mã trong đường dẫn")
+		return
+	}
+	// Items: chỉ thay khi client GỬI key `items` (con trỏ khác nil).
+	if req.Items != nil {
+		items := make([]entity.MarginRatioBasketItem, 0, len(*req.Items))
+		seen := map[string]bool{}
+		for i, it := range *req.Items {
+			code := strings.TrimSpace(it.ContractCode)
+			if code == "" {
+				paramsBadRequest(w, "Dòng "+itoa(i+1)+": mã hợp đồng là bắt buộc")
+				return
+			}
+			if seen[code] {
+				paramsBadRequest(w, "Dòng "+itoa(i+1)+": mã hợp đồng bị lặp trong rổ: "+code)
+				return
+			}
+			seen[code] = true
+			ind, ierr := decimal.NewFromString(strings.TrimSpace(it.IndividualMarginRatioPct))
+			if ierr != nil {
+				paramsBadRequest(w, "Dòng "+itoa(i+1)+": hệ số ký quỹ cá nhân phải là số")
+				return
+			}
+			corp, cerr := decimal.NewFromString(strings.TrimSpace(it.CorporateMarginRatioPct))
+			if cerr != nil {
+				paramsBadRequest(w, "Dòng "+itoa(i+1)+": hệ số ký quỹ tổ chức phải là số")
+				return
+			}
+			// 09-41: `id` item do SERVER sinh (`<mã rổ>-<mã hợp đồng>`) - client
+			// khong gửi id => khong lo trung PK (23505). Dai <= 4 + 1 + 30 = 35 <= 50.
+			id := b.BasketCode + "-" + code
+			items = append(items, entity.MarginRatioBasketItem{
+				ID:                       id,
+				BasketID:                 b.ID,
+				ContractCode:             code,
+				IndividualMarginRatioPct: ind,
+				CorporateMarginRatioPct:  corp,
+			})
+		}
+		b.Items = items
+	}
+	// 09-41: `maker_id` = NGƯỜI VỪA GHI (từ token), không lấy từ body.
+	b.CheckerID = ""
+	if actor := actorFrom(r).UserID; actor != "" {
+		b.MakerID = actor
+	}
+
+	// ── validate nghiệp vụ (chỉ trường đã đổi) ──
+	if msg := h.validateMarginBasket(r.Context(), b, before, isNew); msg != "" {
+		paramsBadRequest(w, msg)
+		return
 	}
 
 	b.VersionID = req.VersionID
@@ -1973,7 +2475,335 @@ func (h *ParamsHandler) SaveMarginBasket(w http.ResponseWriter, r *http.Request)
 	WriteSuccess(w, b)
 }
 
-// ── Position limit baskets ──────────────────────────────────────────────────
+// validateMarginBasket kiểm nghiệp vụ rổ hệ số ký quỹ (09-41).
+//
+// Quy tắc: **chỉ kiểm trường ĐÃ ĐỔI** so với dòng đang lưu (giống 09-39) ⇒
+// dòng cũ không bị chặn oan; khi TẠO thì mọi trường là "đã đổi" ⇒ kiểm hết.
+// Trả về chuỗi lỗi (rỗng = hợp lệ).
+func (h *ParamsHandler) validateMarginBasket(ctx context.Context, b *entity.MarginRatioBasket, before entity.MarginRatioBasket, isNew bool) string {
+	changed := map[string]bool{
+		"basket_code":    b.BasketCode != before.BasketCode,
+		"basket_name":    b.BasketName != before.BasketName,
+		"description":    b.Description != before.Description,
+		"nature":         b.Nature != before.Nature,
+		"effective_date": !sameContractDate(b.EffectiveDate, before.EffectiveDate),
+		"expiry_date":    !sameContractDate(b.ExpiryDate, before.ExpiryDate),
+		"status":         b.Status != before.Status,
+	}
+	if isNew {
+		for k := range changed {
+			changed[k] = true
+		}
+	}
+	anyChanged := func(keys ...string) bool {
+		for _, k := range keys {
+			if changed[k] {
+				return true
+			}
+		}
+		return false
+	}
+
+	if anyChanged("basket_code") {
+		if b.BasketCode == "" {
+			return "Mã rổ là bắt buộc"
+		}
+		if !marginBasketCodeRE.MatchString(b.BasketCode) {
+			return "Mã rổ phải gồm 4 chữ số (ví dụ 0019)"
+		}
+	}
+	if anyChanged("basket_name") {
+		if b.BasketName == "" {
+			return "Tên rổ là bắt buộc"
+		}
+	}
+	if len([]rune(b.BasketName)) > maxMarginBasketNameLen {
+		return "Tên rổ tối đa 255 ký tự"
+	}
+	if len([]rune(b.Description)) > maxMarginBasketDescriptionLen {
+		return "Diễn giải tên rổ chứng khoán tối đa 500 ký tự"
+	}
+	if anyChanged("nature") && !marginBasketNatures[b.Nature] {
+		return "Tính chất rổ không hợp lệ (SYSTEM | COMPLIANCE | NORMAL)"
+	}
+	if anyChanged("status") && !marginBasketStatuses[b.Status] {
+		return "Trạng thái rổ không hợp lệ (ACTIVE | EXPIRED)"
+	}
+	if b.EffectiveDate == nil {
+		return "Ngày hiệu lực là bắt buộc"
+	}
+	if b.ExpiryDate != nil {
+		if !b.ExpiryDate.After(*b.EffectiveDate) {
+			return "Ngày hết hạn phải sau ngày hiệu lực"
+		}
+		// So theo phần ngày (YYYY-MM-DD) de ">= hom nay" dung ca khi het han
+		// = hom nay (so sanh thoi diem se loai).
+		if b.ExpiryDate.Format("2006-01-02") < time.Now().Format("2006-01-02") {
+			return "Ngày hết hạn không được nhỏ hơn ngày hiện tại của hệ thống"
+		}
+	}
+	// Dòng hợp đồng ký quỹ: mã hợp đồng phải tồn tại (cột KHÔNG có FK ⇒
+	// validate ở server) + hệ số là số nguyên dương tối đa 3 số.
+	for i, it := range b.Items {
+		if _, err := h.repo.GetContract(ctx, it.ContractCode); err != nil {
+			return "Dòng " + itoa(i+1) + ": mã hợp đồng không tồn tại: " + it.ContractCode
+		}
+		for _, f := range []struct {
+			label string
+			val   decimal.Decimal
+		}{
+			{"hệ số ký quỹ cá nhân", it.IndividualMarginRatioPct},
+			{"hệ số ký quỹ tổ chức", it.CorporateMarginRatioPct},
+		} {
+			if f.val.Sign() <= 0 {
+				return "Dòng " + itoa(i+1) + ": " + f.label + " phải là số nguyên dương"
+			}
+			if f.val.GreaterThan(decimal.NewFromInt(maxMarginRatioPct)) {
+				return "Dòng " + itoa(i+1) + ": " + f.label + " tối đa 3 số"
+			}
+			if !f.val.Equal(f.val.Truncate(0)) {
+				return "Dòng " + itoa(i+1) + ": " + f.label + " phải là số nguyên"
+			}
+		}
+	}
+	return ""
+}
+
+// DeleteMarginBasket xoá vật lý một rổ hệ số ký quỹ (09-41) — version-guard.
+//
+// Rổ còn dòng "Hợp đồng ký quỹ" ⇒ **409** (FK `margin_ratio_basket_items.basket_id`
+// NO ACTION ⇒ để xoá sẽ lỗi 500).
+func (h *ParamsHandler) DeleteMarginBasket(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(r.PathValue("id"))
+	if err := appsec.ValidateID(id); err != nil {
+		paramsBadRequest(w, "Mã rổ không hợp lệ: "+err.Error())
+		return
+	}
+	var req deleteMemberRequest
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	if !requireVersion(w, false, req.VersionID) {
+		return
+	}
+	b, err := h.repo.GetMarginBasket(r.Context(), id)
+	if err != nil {
+		writeParamsDomainError(w, err)
+		return
+	}
+	if len(b.Items) > 0 {
+		WriteError(w, http.StatusConflict, ErrCodeParamsConflict,
+			"Rổ "+id+" còn "+itoa(len(b.Items))+" dòng hợp đồng ký quỹ — không xoá được")
+		return
+	}
+	// 09-41: `account_types.margin_basket_id` trỏ tới rổ (FK SET NULL theo DDL
+	// 09_27) ⇒ xoá rổ sẽ **SET NULL im lặng** (mất liên hệ) ⇒ chặn 409.
+	types, terr := h.repo.ListAccountTypes(r.Context())
+	if terr != nil {
+		writeParamsDomainError(w, terr)
+		return
+	}
+	for _, at := range types {
+		if at.MarginBasketID == id {
+			WriteError(w, http.StatusConflict, ErrCodeParamsConflict,
+				"Rổ "+id+" đang được dùng bởi loại tài khoản "+at.AccountTypeCode+" — không xoá được")
+			return
+		}
+	}
+	if err := h.repo.DeleteMarginBasket(r.Context(), id, req.VersionID); err != nil {
+		writeParamsDomainError(w, err)
+		return
+	}
+	WriteSuccess(w, b)
+}
+
+// NextMarginBasketCode sinh mã rổ 4 chữ số kế tiếp **không trùng** (09-41).
+//
+// Server đảm bảo "không trùng trong hệ thống" (client tự chọn thì race) ⇒
+// UNIQUE `basket_code` là backstop ⇒ 409 khi trùng.
+func (h *ParamsHandler) NextMarginBasketCode(w http.ResponseWriter, r *http.Request) {
+	list, err := h.repo.ListMarginBaskets(r.Context())
+	if err != nil {
+		writeParamsDomainError(w, err)
+		return
+	}
+	max := 0
+	for _, b := range list {
+		if n, cerr := strconv.Atoi(strings.TrimSpace(b.BasketCode)); cerr == nil && n > max {
+			max = n
+		}
+	}
+	code := strconv.Itoa(max + 1)
+	for len(code) < 4 {
+		code = "0" + code
+	}
+	WriteSuccess(w, map[string]string{"code": code})
+}
+
+// ExportMarginBasketsCSV kết xuất toàn bộ rổ hệ số ký quỹ ra CSV (09-41).
+func (h *ParamsHandler) ExportMarginBasketsCSV(w http.ResponseWriter, r *http.Request) {
+	list, err := h.repo.ListMarginBaskets(r.Context())
+	if err != nil {
+		writeParamsDomainError(w, err)
+		return
+	}
+	rows := make([][]string, 0, len(list))
+	for _, b := range list {
+		rows = append(rows, []string{
+			b.BasketCode,
+			b.BasketName,
+			b.Description,
+			marginBasketNatureLabel(b.Nature),
+			formatMarginDate(b.EffectiveDate),
+			formatMarginDate(b.ExpiryDate),
+			marginBasketStatusLabel(b.Status),
+			marginBasketApprovalLabel(b.ApprovalStatus),
+		})
+	}
+	writeMarginCSV(w, "ro-he-so-ky-quy.csv",
+		[]string{"Mã rổ", "Tên rổ", "Diễn giải tên rổ chứng khoán", "Tính chất rổ",
+			"Ngày hiệu lực", "Ngày hết hạn", "Trạng thái", "Trạng thái duyệt"}, rows)
+}
+
+// ExportMarginBasketItemsCSV kết xuất danh sách hợp đồng ký quỹ ra CSV (09-41).
+//
+// Nguồn: items của mọi rổ (repo đã nạp items kèm list) ⇒ không cần API join mới.
+func (h *ParamsHandler) ExportMarginBasketItemsCSV(w http.ResponseWriter, r *http.Request) {
+	list, err := h.repo.ListMarginBaskets(r.Context())
+	if err != nil {
+		writeParamsDomainError(w, err)
+		return
+	}
+	rows := make([][]string, 0)
+	for _, b := range list {
+		for _, it := range b.Items {
+			rows = append(rows, []string{
+				b.BasketCode,
+				it.ContractCode,
+				it.IndividualMarginRatioPct.StringFixed(2),
+				it.CorporateMarginRatioPct.StringFixed(2),
+			})
+		}
+	}
+	writeMarginCSV(w, "hop-dong-ky-quy.csv",
+		[]string{"Mã rổ", "Mã Hợp đồng", "Hệ số ký quỹ cá nhân (%)", "Hệ số ký quỹ tổ chức (%)"}, rows)
+}
+
+// writeMarginCSV ghi CSV: BOM UTF-8 + header + rows (09-41).
+func writeMarginCSV(w http.ResponseWriter, filename string, header []string, rows [][]string) {
+	var buf bytes.Buffer
+	buf.Write([]byte{0xEF, 0xBB, 0xBF}) // BOM UTF-8 cho Excel
+	cw := csv.NewWriter(&buf)
+	_ = cw.Write(header)
+	for _, row := range rows {
+		_ = cw.Write(row)
+	}
+	cw.Flush()
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="`+filename+`"`)
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(buf.Bytes())
+}
+
+// formatMarginDate trả ngày DD/MM/YYYY (đúng định dạng UI), rỗng = không có.
+func formatMarginDate(t *time.Time) string {
+	if t == nil {
+		return ""
+	}
+	return t.Format("02/01/2006")
+}
+
+// marginBasketNatureLabel dịch tính chất rổ sang nhãn tiếng Việt.
+func marginBasketNatureLabel(v string) string {
+	switch v {
+	case "SYSTEM":
+		return "Hệ thống"
+	case "COMPLIANCE":
+		return "Tuân thủ"
+	case "NORMAL":
+		return "Sản phẩm"
+	default:
+		return v
+	}
+}
+
+// marginBasketStatusLabel dịch trạng thái rổ sang nhãn tiếng Việt.
+func marginBasketStatusLabel(v string) string {
+	switch v {
+	case "ACTIVE":
+		return "Hoạt động"
+	case "EXPIRED":
+		return "Hết hiệu lực"
+	default:
+		return v
+	}
+}
+
+// marginBasketApprovalLabel dịch trạng thái duyệt sang nhãn (A/P theo đặc tả).
+func marginBasketApprovalLabel(v string) string {
+	switch v {
+	case "ACTIVE":
+		return "A - Hoạt động"
+	case "PENDING":
+		return "P - Chờ duyệt"
+	default:
+		return v
+	}
+}
+
+// ── 09-42: Rổ hạn mức vị thế (position_limit_baskets) ───────────────────────
+//
+// Mã rổ = 4 chữ số sinh bằng nút @ (server bảo đảm **không trùng**). Trạng thái
+// duyệt **read-only** (client không gửi) ⇒ server giữ giá trị đang lưu; rổ mới
+// => "PENDING" (P - Chờ duyệt). Dòng "Hợp đồng hạn mức" (`items`) ghi **qua
+// PUT của rổ** (mảng đầy đủ) — pattern 09-41 (D6 của plan 09-42).
+const (
+	// maxLimitBasketNameLen - cột `basket_name` VARCHAR(255).
+	maxLimitBasketNameLen = 255
+	// maxLimitBasketDescriptionLen - cột `description` VARCHAR(500) (migration 09_35).
+	maxLimitBasketDescriptionLen = 500
+	// maxLimitInt - cột `individual_limit`/`corporate_limit` INT ⇒ tối đa 2147483647.
+	maxLimitInt = 2147483647
+	// maxLimitBasketItemIDLen - cột `position_limit_basket_items.id` VARCHAR(50).
+	maxLimitBasketItemIDLen = 50
+)
+
+// positionLimitNatures - 3 tính chất rổ (đặc tả; default DB 'NORMAL').
+var positionLimitNatures = map[string]bool{"SYSTEM": true, "COMPLIANCE": true, "NORMAL": true}
+
+// positionLimitStatuses - 2 trạng thái (đặc tả; default DB 'ACTIVE').
+var positionLimitStatuses = map[string]bool{"ACTIVE": true, "EXPIRED": true}
+
+// positionLimitRefTypes - 2 loại tham chiếu (comment DDL 09_09).
+var positionLimitRefTypes = map[string]bool{"COMMODITY": true, "CONTRACT": true}
+
+// limitBasketCodeRE - mã rổ 4 chữ số (nút @ sinh, ví dụ 0019).
+var limitBasketCodeRE = regexp.MustCompile(`^[0-9]{4}$`)
+
+type saveLimitBasketRequest struct {
+	BasketCode  string `json:"basket_code"`
+	BasketName  string `json:"basket_name"`
+	Description string `json:"description"`
+	Nature      string `json:"nature"`
+	// Ngày ISO `YYYY-MM-DD` (client hiển thị DD/MM/YYYY).
+	EffectiveDate string `json:"effective_date"`
+	ExpiryDate    string `json:"expiry_date"`
+	Status        string `json:"status"`
+	// 09-46: bỏ `approval_status` khỏi body — "Trạng thái duyệt" là sự thật giả
+	// (không có đường duyệt). Client cũ gửi field này vẫn 2xx (json bỏ field lạ).
+	// Items = con trỏ: nil = client KHÔNG gửi ⇒ giữ nguyên items đang lưu
+	// (form tab 1 không sửa items — gửi mảng rỗng sẽ XOÁ SẠCH items).
+	Items     *[]saveLimitBasketItemRequest `json:"items"`
+	VersionID int64                         `json:"version_id"`
+}
+
+type saveLimitBasketItemRequest struct {
+	// `id` không nhận từ client - server sinh (xem SaveLimitBasket).
+	RefType         string `json:"ref_type"`
+	RefCode         string `json:"ref_code"`
+	IndividualLimit string `json:"individual_limit"`
+	CorporateLimit  string `json:"corporate_limit"`
+}
 
 func (h *ParamsHandler) ListLimitBaskets(w http.ResponseWriter, r *http.Request) {
 	list, err := h.repo.ListLimitBaskets(r.Context())
@@ -1993,16 +2823,6 @@ func (h *ParamsHandler) GetLimitBasket(w http.ResponseWriter, r *http.Request) {
 	WriteSuccess(w, b)
 }
 
-type saveLimitBasketRequest struct {
-	BasketCode     string `json:"basket_code"`
-	BasketName     string `json:"basket_name"`
-	Nature         string `json:"nature"`
-	Status         string `json:"status"`
-	ApprovalStatus string `json:"approval_status"`
-	MakerID        string `json:"maker_id"`
-	VersionID      int64  `json:"version_id"`
-}
-
 func (h *ParamsHandler) SaveLimitBasket(w http.ResponseWriter, r *http.Request) {
 	var req saveLimitBasketRequest
 	if !decodeBody(w, r, &req) {
@@ -2010,6 +2830,7 @@ func (h *ParamsHandler) SaveLimitBasket(w http.ResponseWriter, r *http.Request) 
 	}
 	bid := r.PathValue("id")
 	b, ok := loadOrNew(w, r, bid, h.repo.GetLimitBasket, func() *entity.PositionLimitBasket {
+		// 09-42: rổ mới ⇒ trạng thái duyệt "P - Chờ duyệt" (đặc tả D7).
 		return &entity.PositionLimitBasket{ID: bid, Status: "ACTIVE", ApprovalStatus: "ACTIVE"}
 	})
 	if !ok {
@@ -2019,23 +2840,104 @@ func (h *ParamsHandler) SaveLimitBasket(w http.ResponseWriter, r *http.Request) 
 	if !requireVersion(w, isNew, req.VersionID) {
 		return
 	}
+	before := *b
+
+	// ── merge (giữ pattern cũ: chỉ ghi khi client gửi giá trị khác rỗng) ──
 	if req.BasketCode != "" {
-		b.BasketCode = req.BasketCode
+		b.BasketCode = strings.TrimSpace(req.BasketCode)
 	}
 	if req.BasketName != "" {
-		b.BasketName = req.BasketName
+		b.BasketName = strings.TrimSpace(req.BasketName)
 	}
+	b.Description = strings.TrimSpace(req.Description)
 	if req.Nature != "" {
-		b.Nature = req.Nature
+		b.Nature = strings.TrimSpace(req.Nature)
 	}
 	if req.Status != "" {
-		b.Status = req.Status
+		b.Status = strings.TrimSpace(req.Status)
 	}
-	if req.ApprovalStatus != "" {
-		b.ApprovalStatus = req.ApprovalStatus
+	// Ngày: ISO `YYYY-MM-DD` (client hiển thị DD/MM/YYYY).
+	if raw := strings.TrimSpace(req.EffectiveDate); raw != "" {
+		d, perr := time.Parse("2006-01-02", raw)
+		if perr != nil {
+			paramsBadRequest(w, "Ngày hiệu lực phải là ngày YYYY-MM-DD")
+			return
+		}
+		b.EffectiveDate = &d
 	}
-	if req.MakerID != "" {
-		b.MakerID = req.MakerID
+	if raw := strings.TrimSpace(req.ExpiryDate); raw != "" {
+		d, perr := time.Parse("2006-01-02", raw)
+		if perr != nil {
+			paramsBadRequest(w, "Ngày hết hạn phải là ngày YYYY-MM-DD")
+			return
+		}
+		b.ExpiryDate = &d
+	}
+	// Items: chỉ thay khi client GỬI key `items` (con trỏ khác nil).
+	if req.Items != nil {
+		items := make([]entity.PositionLimitBasketItem, 0, len(*req.Items))
+		seen := map[string]bool{}
+		for i, it := range *req.Items {
+			refType := strings.TrimSpace(strings.ToUpper(it.RefType))
+			if refType == "" {
+				paramsBadRequest(w, "Dòng "+itoa(i+1)+": loại tham chiếu là bắt buộc")
+				return
+			}
+			if !positionLimitRefTypes[refType] {
+				paramsBadRequest(w, "Dòng "+itoa(i+1)+": loại tham chiếu không hợp lệ (COMMODITY | CONTRACT)")
+				return
+			}
+			refCode := strings.TrimSpace(it.RefCode)
+			if refCode == "" {
+				paramsBadRequest(w, "Dòng "+itoa(i+1)+": mã tham chiếu là bắt buộc")
+				return
+			}
+			key := refType + "|" + refCode
+			if seen[key] {
+				paramsBadRequest(w, "Dòng "+itoa(i+1)+": mã tham chiếu bị lặp trong rổ: "+refCode)
+				return
+			}
+			seen[key] = true
+			ind, ierr := parseLimitInt(it.IndividualLimit)
+			if ierr != "" {
+				paramsBadRequest(w, "Dòng "+itoa(i+1)+": hạn mức cá nhân "+ierr)
+				return
+			}
+			corp, cerr := parseLimitInt(it.CorporateLimit)
+			if cerr != "" {
+				paramsBadRequest(w, "Dòng "+itoa(i+1)+": hạn mức tổ chức "+cerr)
+				return
+			}
+			// 09-42: `id` do SERVER sinh, deterministic (<ma ro>-<LOAI>-<ma tham chieu>)
+			// => khong lo trung PK (23505). Dai <= 4 + 1 + 9 + 1 + 30 = 45 <= 50,
+			// NHUNG ngan sach do phu thuoc do dai cot cua bang nguon (commodities/
+			// contracts) => guard do dai (doi 500 cua PG thanh 400 ERR_PARAMS_001).
+			id := limitBasketItemID(b.BasketCode, refType, refCode)
+			if len([]rune(id)) > maxLimitBasketItemIDLen {
+				paramsBadRequest(w, "Dòng "+itoa(i+1)+": mã tham chiếu quá dài (mã tham chiếu tối đa 35 ký tự)")
+				return
+			}
+			items = append(items, entity.PositionLimitBasketItem{
+				ID:              id,
+				BasketID:        b.ID,
+				RefType:         refType,
+				RefCode:         refCode,
+				IndividualLimit: ind,
+				CorporateLimit:  corp,
+			})
+		}
+		b.Items = items
+	}
+	// 09-42: `maker_id` = NGƯỜI VỪA GHI (từ token), không lấy từ body.
+	b.CheckerID = ""
+	if actor := actorFrom(r).UserID; actor != "" {
+		b.MakerID = actor
+	}
+
+	// ── validate nghiệp vụ (chỉ trường đã đổi) ──
+	if msg := h.validateLimitBasket(r.Context(), b, before, isNew); msg != "" {
+		paramsBadRequest(w, msg)
+		return
 	}
 
 	b.VersionID = req.VersionID
@@ -2050,7 +2952,405 @@ func (h *ParamsHandler) SaveLimitBasket(w http.ResponseWriter, r *http.Request) 
 	WriteSuccess(w, b)
 }
 
-// ── Fee schedules ────────────────────────────────────────────────────────────
+// validateLimitBasket kiểm nghiệp vụ rổ hạn mức (09-42).
+//
+// Quy tắc: **chỉ kiểm trường ĐÃ ĐỔI** so với dòng đang lưu (giống 09-39) ⇒
+// dòng cũ không bị chặn oan; khi TẠO thì mọi trường là "đã đổi" ⇒ kiểm hết.
+// Trả về chuỗi lỗi (rỗng = hợp lệ).
+func (h *ParamsHandler) validateLimitBasket(ctx context.Context, b *entity.PositionLimitBasket, before entity.PositionLimitBasket, isNew bool) string {
+	changed := map[string]bool{
+		"basket_code":    b.BasketCode != before.BasketCode,
+		"basket_name":    b.BasketName != before.BasketName,
+		"description":    b.Description != before.Description,
+		"nature":         b.Nature != before.Nature,
+		"effective_date": !sameContractDate(b.EffectiveDate, before.EffectiveDate),
+		"expiry_date":    !sameContractDate(b.ExpiryDate, before.ExpiryDate),
+		"status":         b.Status != before.Status,
+	}
+	if isNew {
+		for k := range changed {
+			changed[k] = true
+		}
+	}
+	anyChanged := func(keys ...string) bool {
+		for _, k := range keys {
+			if changed[k] {
+				return true
+			}
+		}
+		return false
+	}
+
+	if anyChanged("basket_code") {
+		if b.BasketCode == "" {
+			return "Mã rổ là bắt buộc"
+		}
+		if !limitBasketCodeRE.MatchString(b.BasketCode) {
+			return "Mã rổ phải gồm 4 chữ số (ví dụ 0019)"
+		}
+	}
+	if anyChanged("basket_name") {
+		if b.BasketName == "" {
+			return "Tên rổ là bắt buộc"
+		}
+	}
+	if len([]rune(b.BasketName)) > maxLimitBasketNameLen {
+		return "Tên rổ tối đa 255 ký tự"
+	}
+	if len([]rune(b.Description)) > maxLimitBasketDescriptionLen {
+		return "Diễn giải tên rổ chứng khoán tối đa 500 ký tự"
+	}
+	if anyChanged("nature") && !positionLimitNatures[b.Nature] {
+		return "Tính chất rổ không hợp lệ (SYSTEM | COMPLIANCE | NORMAL)"
+	}
+	if anyChanged("status") && !positionLimitStatuses[b.Status] {
+		return "Trạng thái rổ không hợp lệ (ACTIVE | EXPIRED)"
+	}
+	if b.EffectiveDate == nil {
+		return "Ngày hiệu lực là bắt buộc"
+	}
+	if b.ExpiryDate != nil {
+		if !b.ExpiryDate.After(*b.EffectiveDate) {
+			return "Ngày hết hạn phải sau ngày hiệu lực"
+		}
+		// So theo phần ngày (YYYY-MM-DD) de ">= hom nay" dung ca khi het han
+		// = hom nay (so sanh thoi diem se loai).
+		if b.ExpiryDate.Format("2006-01-02") < time.Now().Format("2006-01-02") {
+			return "Ngày hết hạn không được nhỏ hơn ngày hiện tại của hệ thống"
+		}
+	}
+	// Dòng hạn mức: mã tham chiếu phải tồn tại theo loại (cột KHÔNG có FK ⇒
+	// validate ở server) + hạn mức là số nguyên dương.
+	for i, it := range b.Items {
+		switch it.RefType {
+		case "COMMODITY":
+			if _, err := h.repo.GetCommodity(ctx, it.RefCode); err != nil {
+				return "Dòng " + itoa(i+1) + ": mã hàng hóa không tồn tại: " + it.RefCode
+			}
+		case "CONTRACT":
+			if _, err := h.repo.GetContract(ctx, it.RefCode); err != nil {
+				return "Dòng " + itoa(i+1) + ": mã hợp đồng không tồn tại: " + it.RefCode
+			}
+		default:
+			return "Dòng " + itoa(i+1) + ": loại tham chiếu không hợp lệ (COMMODITY | CONTRACT)"
+		}
+		for _, f := range []struct {
+			label string
+			val   int
+		}{
+			{"hạn mức cá nhân", it.IndividualLimit},
+			{"hạn mức tổ chức", it.CorporateLimit},
+		} {
+			if f.val <= 0 {
+				return "Dòng " + itoa(i+1) + ": " + f.label + " phải là số nguyên dương"
+			}
+		}
+	}
+	return ""
+}
+
+// parseLimitInt đọc hạn mức (client gửi **chuỗi**) ⇒ int hợp lệ (> 0, ≤ INT max).
+// Trả chuỗi lỗi (rỗng = hợp lệ).
+func parseLimitInt(raw string) (int, string) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return 0, "là bắt buộc"
+	}
+	for _, c := range s {
+		if c < '0' || c > '9' {
+			return 0, "phải là số nguyên dương"
+		}
+	}
+	n, err := strconv.Atoi(s)
+	if err != nil || n <= 0 {
+		return 0, "phải là số nguyên dương"
+	}
+	if n > maxLimitInt {
+		return 0, "vượt giới hạn số nguyên (tối đa 2147483647)"
+	}
+	return n, ""
+}
+
+// limitBasketItemID sinh `id` cho dòng hạn mức (09-42) — **server sinh**, client
+// không gửi ⇒ không lo trùng PK (23505). Dạng `<mã rổ>-<LOẠI>-<mã tham chiếu>`:
+// dài tối đa 4 + 1 + 9 + 1 + 30 = 45 ≤ 50 (cột `id` VARCHAR(50)).
+func limitBasketItemID(basketCode, refType, refCode string) string {
+	return basketCode + "-" + refType + "-" + refCode
+}
+
+// DeleteLimitBasket xoá vật lý một rổ hạn mức (09-42) — version-guard.
+//
+// Rổ còn dòng "Hợp đồng hạn mức" ⇒ **409** (FK `position_limit_basket_items.
+// basket_id` NO ACTION ở dev DB nhưng DDL 09_09 khai CASCADE ⇒ chặn ở tầng app).
+func (h *ParamsHandler) DeleteLimitBasket(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(r.PathValue("id"))
+	if err := appsec.ValidateID(id); err != nil {
+		paramsBadRequest(w, "Mã rổ không hợp lệ: "+err.Error())
+		return
+	}
+	var req deleteMemberRequest
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	if !requireVersion(w, false, req.VersionID) {
+		return
+	}
+	b, err := h.repo.GetLimitBasket(r.Context(), id)
+	if err != nil {
+		writeParamsDomainError(w, err)
+		return
+	}
+	if len(b.Items) > 0 {
+		WriteError(w, http.StatusConflict, ErrCodeParamsConflict,
+			"Rổ "+id+" còn "+itoa(len(b.Items))+" dòng hạn mức — không xoá được")
+		return
+	}
+	// 09-42: `account_types.limit_basket_id` trỏ tới rổ (FK SET NULL theo DDL
+	// 09_27) ⇒ xoá rổ sẽ **SET NULL im lặng** (mất liên hệ) ⇒ chặn 409.
+	types, terr := h.repo.ListAccountTypes(r.Context())
+	if terr != nil {
+		writeParamsDomainError(w, terr)
+		return
+	}
+	for _, at := range types {
+		if at.LimitBasketID == id {
+			WriteError(w, http.StatusConflict, ErrCodeParamsConflict,
+				"Rổ "+id+" đang được dùng bởi loại tài khoản "+at.AccountTypeCode+" — không xoá được")
+			return
+		}
+	}
+	if err := h.repo.DeleteLimitBasket(r.Context(), id, req.VersionID); err != nil {
+		writeParamsDomainError(w, err)
+		return
+	}
+	WriteSuccess(w, b)
+}
+
+// NextLimitBasketCode sinh mã rổ 4 chữ số kế tiếp **không trùng** (09-42).
+//
+// Server đảm bảo "không trùng trong hệ thống" (client tự chọn thì race) ⇒
+// UNIQUE `basket_code` là backstop ⇒ 409 khi trùng.
+func (h *ParamsHandler) NextLimitBasketCode(w http.ResponseWriter, r *http.Request) {
+	list, err := h.repo.ListLimitBaskets(r.Context())
+	if err != nil {
+		writeParamsDomainError(w, err)
+		return
+	}
+	max := 0
+	for _, b := range list {
+		if n, cerr := strconv.Atoi(strings.TrimSpace(b.BasketCode)); cerr == nil && n > max {
+			max = n
+		}
+	}
+	code := strconv.Itoa(max + 1)
+	for len(code) < 4 {
+		code = "0" + code
+	}
+	WriteSuccess(w, map[string]string{"code": code})
+}
+
+// ExportLimitBasketsCSV kết xuất toàn bộ rổ hạn mức ra CSV (09-42).
+func (h *ParamsHandler) ExportLimitBasketsCSV(w http.ResponseWriter, r *http.Request) {
+	list, err := h.repo.ListLimitBaskets(r.Context())
+	if err != nil {
+		writeParamsDomainError(w, err)
+		return
+	}
+	rows := make([][]string, 0, len(list))
+	for _, b := range list {
+		rows = append(rows, []string{
+			b.BasketCode,
+			b.BasketName,
+			b.Description,
+			limitBasketNatureLabel(b.Nature),
+			formatLimitDate(b.EffectiveDate),
+			formatLimitDate(b.ExpiryDate),
+			limitBasketStatusLabel(b.Status),
+			limitBasketApprovalLabel(b.ApprovalStatus),
+		})
+	}
+	writeLimitCSV(w, "ro-han-muc.csv",
+		[]string{"Mã rổ", "Tên rổ", "Diễn giải tên rổ chứng khoán", "Tính chất rổ",
+			"Ngày hiệu lực", "Ngày hết hạn", "Trạng thái", "Trạng thái duyệt"}, rows)
+}
+
+// ExportLimitBasketItemsCSV kết xuất danh sách hợp đồng hạn mức ra CSV (09-42).
+//
+// Nguồn: items của mọi rổ (repo đã nạp items kèm list) ⇒ không cần API join mới.
+func (h *ParamsHandler) ExportLimitBasketItemsCSV(w http.ResponseWriter, r *http.Request) {
+	list, err := h.repo.ListLimitBaskets(r.Context())
+	if err != nil {
+		writeParamsDomainError(w, err)
+		return
+	}
+	rows := make([][]string, 0)
+	for _, b := range list {
+		for _, it := range b.Items {
+			rows = append(rows, []string{
+				b.BasketCode,
+				b.BasketName,
+				limitBasketRefTypeLabel(it.RefType),
+				it.RefCode,
+				strconv.Itoa(it.IndividualLimit),
+				strconv.Itoa(it.CorporateLimit),
+			})
+		}
+	}
+	writeLimitCSV(w, "hop-dong-han-muc.csv",
+		[]string{"Mã rổ", "Tên rổ", "Loại tham chiếu", "Mã tham chiếu",
+			"Hạn mức cá nhân", "Hạn mức tổ chức"}, rows)
+}
+
+// writeLimitCSV ghi CSV: BOM UTF-8 + header + rows (09-42).
+func writeLimitCSV(w http.ResponseWriter, filename string, header []string, rows [][]string) {
+	var buf bytes.Buffer
+	buf.Write([]byte{0xEF, 0xBB, 0xBF}) // BOM UTF-8 cho Excel
+	cw := csv.NewWriter(&buf)
+	_ = cw.Write(header)
+	for _, row := range rows {
+		_ = cw.Write(row)
+	}
+	cw.Flush()
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="`+filename+`"`)
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(buf.Bytes())
+}
+
+// formatLimitDate trả ngày DD/MM/YYYY (đúng định dạng UI), rỗng = không có.
+func formatLimitDate(t *time.Time) string {
+	if t == nil {
+		return ""
+	}
+	return t.Format("02/01/2006")
+}
+
+// limitBasketNatureLabel dịch tính chất rổ sang nhãn tiếng Việt.
+func limitBasketNatureLabel(v string) string {
+	switch v {
+	case "SYSTEM":
+		return "Hệ thống"
+	case "COMPLIANCE":
+		return "Tuân thủ"
+	case "NORMAL":
+		return "Sản phẩm"
+	default:
+		return v
+	}
+}
+
+// limitBasketStatusLabel dịch trạng thái rổ sang nhãn tiếng Việt.
+func limitBasketStatusLabel(v string) string {
+	switch v {
+	case "ACTIVE":
+		return "Hoạt động"
+	case "EXPIRED":
+		return "Hết hiệu lực"
+	default:
+		return v
+	}
+}
+
+// limitBasketApprovalLabel dịch trạng thái duyệt sang nhãn (A/P theo đặc tả).
+func limitBasketApprovalLabel(v string) string {
+	switch v {
+	case "ACTIVE":
+		return "A - Hoạt động"
+	case "PENDING":
+		return "P - Chờ duyệt"
+	default:
+		return v
+	}
+}
+
+// limitBasketRefTypeLabel dịch loại tham chiếu sang nhãn tiếng Việt.
+func limitBasketRefTypeLabel(v string) string {
+	switch v {
+	case "COMMODITY":
+		return "Theo Hàng hóa"
+	case "CONTRACT":
+		return "Theo Hợp đồng"
+	default:
+		return v
+	}
+}
+
+// ── 09-44: Biểu phí (fee_schedules) + chi tiết ──────────────────────────────
+//
+// Mã biểu phí: nút @ sinh (server bảo đảm **không trùng**) **hoặc** người dùng
+// nhập mã bất kỳ (theo đặc tả) ⇒ ô mã **EDITABLE** (khác 09-41/09-42). Dòng
+// chi tiết (`details`) ghi **qua PUT của biểu phí** (mảng đầy đủ) — pattern
+// 09-41/09-42 (D9 của plan 09-44).
+const (
+	// maxFeeCodeLen - cột `fee_code` VARCHAR(50).
+	maxFeeCodeLen = 50
+	// maxFeeNameLen - cột `fee_name` VARCHAR(255).
+	maxFeeNameLen = 255
+	// maxFeeDecimalScale - cột NUMERIC(18,4) ⇒ chặn > 4 dp (Postgres làm tròn âm thầm).
+	maxFeeDecimalScale = 4
+)
+
+// feeTypes - 3 loại biểu phí (đặc tả; default DB 'TRADING_FEE').
+var feeTypes = map[string]bool{"TRADING_FEE": true, "CASH_INTEREST": true, "IM_INTEREST": true}
+
+// feeNatures - 3 tính chất biểu phí (đặc tả; default DB 'NORMAL').
+var feeNatures = map[string]bool{"SYSTEM": true, "NORMAL": true, "CUSTOMER": true}
+
+// feeScopes - 3 phạm vi áp dụng (đặc tả; default DB 'ALL').
+var feeScopes = map[string]bool{"ALL": true, "COMMODITY": true, "CONTRACT": true}
+
+// feeCalcTypes - 3 loại: Cố định | Lũy tiến | Bậc tháng (2 cái sau "chưa sử dụng").
+var feeCalcTypes = map[string]bool{"FIXED": true, "PROGRESSIVE": true, "TIERED": true}
+
+// feeCalcModes - 3 cách tính: Giá trị cố định | Tỷ lệ phần trăm | Giá trị quy định.
+var feeCalcModes = map[string]bool{"FIXED_VALUE": true, "PERCENT": true, "PRESCRIBED": true}
+
+// feeCalcBases - 2 cách tính theo: Giá trị giao dịch | Số lượng giao dịch.
+var feeCalcBases = map[string]bool{"TRANSACTION_VALUE": true, "TRANSACTION_QTY": true}
+
+// feeStatuses - 2 trạng thái: Hoạt động | Không hoạt động (default DB 'ACTIVE').
+var feeStatuses = map[string]bool{"ACTIVE": true, "INACTIVE": true}
+
+// feeChannels - 6 kênh giao dịch (default DB 'ALL').
+var feeChannels = map[string]bool{"ALL": true, "ONLINE": true, "FLOOR": true, "CALL_CENTER": true, "MOBILE": true, "OPEN_API": true}
+
+// feeOrderSides - 3 loại lệnh (default DB 'ALL').
+var feeOrderSides = map[string]bool{"ALL": true, "BUY": true, "SELL": true}
+
+// feeRefTypes - 2 loại tham chiếu của dòng chi tiết (COMMODITY/CONTRACT).
+var feeRefTypes = map[string]bool{"COMMODITY": true, "CONTRACT": true}
+
+type saveFeeScheduleRequest struct {
+	FeeCode   string `json:"fee_code"`
+	FeeName   string `json:"fee_name"`
+	FeeType   string `json:"fee_type"`
+	Nature    string `json:"nature"`
+	Scope     string `json:"scope"`
+	CalcType  string `json:"calc_type"`
+	CalcMode  string `json:"calc_mode"`
+	CalcBasis string `json:"calc_basis"`
+	Channel   string `json:"channel"`
+	OrderSide string `json:"order_side"`
+	Status    string `json:"status"`
+	VersionID int64  `json:"version_id"`
+	MinFee    string `json:"min_fee"`
+	MaxFee    string `json:"max_fee"`
+	FeeValue  string `json:"fee_value"`
+	// Ngày ISO `YYYY-MM-DD` (client hiển thị DD/MM/YYYY).
+	EffectiveDate string `json:"effective_date"`
+	ExpiryDate    string `json:"expiry_date"`
+	// Details = con trỏ: nil = client KHÔNG gửi ⇒ giữ nguyên chi tiết đang lưu
+	// (form tab 1 không sửa chi tiết — gửi mảng rỗng sẽ XOÁ SẠCH chi tiết).
+	Details *[]feeDetailInput `json:"details"`
+}
+
+// feeDetailInput là dòng chi tiết của biểu phí; `fee_value` là CHUỖI decimal
+// (Rule #1) vì đây là tiền/biểu phí. `id` KHÔNG nhận từ client - server sinh.
+type feeDetailInput struct {
+	RefType  string `json:"ref_type"`
+	RefCode  string `json:"ref_code"`
+	FeeValue string `json:"fee_value"`
+}
 
 func (h *ParamsHandler) ListFeeSchedules(w http.ResponseWriter, r *http.Request) {
 	list, err := h.repo.ListFeeSchedules(r.Context())
@@ -2070,34 +3370,6 @@ func (h *ParamsHandler) GetFeeSchedule(w http.ResponseWriter, r *http.Request) {
 	WriteSuccess(w, f)
 }
 
-type saveFeeScheduleRequest struct {
-	FeeCode   string           `json:"fee_code"`
-	FeeName   string           `json:"fee_name"`
-	FeeType   string           `json:"fee_type"`
-	Nature    string           `json:"nature"`
-	Scope     string           `json:"scope"`
-	CalcType  string           `json:"calc_type"`
-	CalcBasis string           `json:"calc_basis"`
-	Channel   string           `json:"channel"`
-	OrderSide string           `json:"order_side"`
-	Status    string           `json:"status"`
-	MakerID   string           `json:"maker_id"`
-	VersionID int64            `json:"version_id"`
-	MinFee    string           `json:"min_fee"`
-	MaxFee    string           `json:"max_fee"`
-	FeeValue  string           `json:"fee_value"`
-	Items     []feeDetailInput `json:"details"`
-}
-
-// feeDetailInput là dòng chi tiết của biểu phí; `fee_value` là CHUỖI decimal
-// (Rule #1) vì đây là tiền/biểu phí.
-type feeDetailInput struct {
-	ID       string `json:"id"`
-	RefType  string `json:"ref_type"`
-	RefCode  string `json:"ref_code"`
-	FeeValue string `json:"fee_value"`
-}
-
 func (h *ParamsHandler) SaveFeeSchedule(w http.ResponseWriter, r *http.Request) {
 	var req saveFeeScheduleRequest
 	if !decodeBody(w, r, &req) {
@@ -2105,7 +3377,13 @@ func (h *ParamsHandler) SaveFeeSchedule(w http.ResponseWriter, r *http.Request) 
 	}
 	fid := r.PathValue("id")
 	f, ok := loadOrNew(w, r, fid, h.repo.GetFeeSchedule, func() *entity.FeeScheduleConfig {
-		return &entity.FeeScheduleConfig{ID: fid, Status: "ACTIVE", CalcType: "FIXED", CalcBasis: "TRANSACTION_QTY"}
+		// 09-44: rổ mới ⇒ set TƯỜNG MINH theo default của DB (Facts #1) vì INSERT
+		// liệt kê đủ cột ⇒ default của DB KHÔNG bao giờ được dùng.
+		return &entity.FeeScheduleConfig{
+			ID: fid, Status: "ACTIVE", FeeType: "TRADING_FEE", Nature: "NORMAL",
+			Scope: "ALL", CalcType: "FIXED", CalcMode: "FIXED_VALUE",
+			CalcBasis: "TRANSACTION_QTY", Channel: "ALL", OrderSide: "ALL",
+		}
 	})
 	if !ok {
 		return
@@ -2114,38 +3392,71 @@ func (h *ParamsHandler) SaveFeeSchedule(w http.ResponseWriter, r *http.Request) 
 	if !requireVersion(w, isNew, req.VersionID) {
 		return
 	}
+	before := *f
+
+	// ── merge (giữ pattern cũ: chỉ ghi khi client gửi giá trị khác rỗng) ──
 	if req.FeeCode != "" {
-		f.FeeCode = req.FeeCode
+		f.FeeCode = strings.TrimSpace(req.FeeCode)
 	}
 	if req.FeeName != "" {
-		f.FeeName = req.FeeName
+		f.FeeName = strings.TrimSpace(req.FeeName)
 	}
 	if req.FeeType != "" {
-		f.FeeType = req.FeeType
+		f.FeeType = strings.TrimSpace(req.FeeType)
 	}
 	if req.Nature != "" {
-		f.Nature = req.Nature
+		f.Nature = strings.TrimSpace(req.Nature)
 	}
 	if req.Scope != "" {
-		f.Scope = req.Scope
+		f.Scope = strings.TrimSpace(req.Scope)
 	}
 	if req.CalcType != "" {
-		f.CalcType = req.CalcType
+		f.CalcType = strings.TrimSpace(req.CalcType)
+	}
+	if req.CalcMode != "" {
+		f.CalcMode = strings.TrimSpace(req.CalcMode)
 	}
 	if req.CalcBasis != "" {
-		f.CalcBasis = req.CalcBasis
+		f.CalcBasis = strings.TrimSpace(req.CalcBasis)
 	}
 	if req.Channel != "" {
-		f.Channel = req.Channel
+		f.Channel = strings.TrimSpace(req.Channel)
 	}
 	if req.OrderSide != "" {
-		f.OrderSide = req.OrderSide
+		f.OrderSide = strings.TrimSpace(req.OrderSide)
 	}
 	if req.Status != "" {
-		f.Status = req.Status
+		f.Status = strings.TrimSpace(req.Status)
 	}
-	if req.MakerID != "" {
-		f.MakerID = req.MakerID
+	// Ngày: ISO `YYYY-MM-DD` (client hiển thị DD/MM/YYYY).
+	if raw := strings.TrimSpace(req.EffectiveDate); raw != "" {
+		d, perr := time.Parse("2006-01-02", raw)
+		if perr != nil {
+			paramsBadRequest(w, "Ngày hiệu lực phải là ngày YYYY-MM-DD")
+			return
+		}
+		f.EffectiveDate = &d
+	}
+	if raw := strings.TrimSpace(req.ExpiryDate); raw != "" {
+		d, perr := time.Parse("2006-01-02", raw)
+		if perr != nil {
+			paramsBadRequest(w, "Ngày hết hạn phải là ngày YYYY-MM-DD")
+			return
+		}
+		f.ExpiryDate = &d
+	}
+
+	// 09-44: mã biểu phí là **khoá của dòng** (id = mã trong đường dẫn) ⇒ không
+	// được đổi sau khi tạo (giống 09-41/09-42) ⇒ lệch ⇒ 400.
+	if code := strings.TrimSpace(req.FeeCode); code != "" && code != fid {
+		paramsBadRequest(w, "Mã biểu phí không khớp với mã trong đường dẫn")
+		return
+	}
+	// 09-44: mã tự do nhưng **không** được chứa ký tự điều khiển (NUL ⇒ PG
+	// từ chối VARCHAR ⇒ lỗi thô 500).
+	if strings.ContainsFunc(f.FeeCode, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
+		paramsBadRequest(w, "Mã biểu phí không được chứa ký tự điều khiển")
+		return
 	}
 
 	// Mọi ô tiền parse bằng chuỗi; `dec` báo lỗi kèm tên trường để UI biết
@@ -2159,6 +3470,10 @@ func (h *ParamsHandler) SaveFeeSchedule(w http.ResponseWriter, r *http.Request) 
 			paramsBadRequest(w, label+" phải là số thập phân dạng chuỗi, ví dụ \"0.0300\"")
 			return false
 		}
+		if d.Exponent() < -maxFeeDecimalScale {
+			paramsBadRequest(w, label+" tối đa 4 chữ số thập phân (cột NUMERIC(18,4))")
+			return false
+		}
 		*dst = d
 		return true
 	}
@@ -2169,27 +3484,58 @@ func (h *ParamsHandler) SaveFeeSchedule(w http.ResponseWriter, r *http.Request) 
 	}
 
 	// `details` chỉ thay khi client gửi kèm (nil = giữ nguyên danh sách cũ).
-	if req.Items != nil {
-		details := make([]entity.FeeScheduleItem, 0, len(req.Items))
-		for i, it := range req.Items {
-			var v decimal.Decimal
-			if it.FeeValue != "" {
-				d, perr := decimal.NewFromString(it.FeeValue)
-				if perr != nil {
-					paramsBadRequest(w, "details["+itoa(i)+"].fee_value phải là số thập phân dạng chuỗi")
-					return
-				}
-				v = d
+	if req.Details != nil {
+		details := make([]entity.FeeScheduleItem, 0, len(*req.Details))
+		seen := map[string]bool{}
+		for i, it := range *req.Details {
+			refType := strings.TrimSpace(strings.ToUpper(it.RefType))
+			if !feeRefTypes[refType] {
+				paramsBadRequest(w, "Dòng "+itoa(i+1)+": loại tham chiếu không hợp lệ (COMMODITY | CONTRACT)")
+				return
 			}
+			refCode := strings.TrimSpace(it.RefCode)
+			if refCode == "" {
+				paramsBadRequest(w, "Dòng "+itoa(i+1)+": mã tham chiếu là bắt buộc")
+				return
+			}
+			key := refType + "|" + refCode
+			if seen[key] {
+				paramsBadRequest(w, "Dòng "+itoa(i+1)+": mã tham chiếu bị lặp trong biểu phí: "+refCode)
+				return
+			}
+			seen[key] = true
+			d, perr := decimal.NewFromString(strings.TrimSpace(it.FeeValue))
+			if perr != nil {
+				paramsBadRequest(w, "Dòng "+itoa(i+1)+": giá trị phải là số thập phân dạng chuỗi")
+				return
+			}
+			if d.Exponent() < -maxFeeDecimalScale {
+				paramsBadRequest(w, "Dòng "+itoa(i+1)+": giá trị tối đa 4 chữ số thập phân (cột NUMERIC(18,4))")
+				return
+			}
+			// 09-44: `id` dòng chi tiết do SERVER sinh - client không gửi ⇒
+			// không lo trùng PK (23505 do `id=''`).
 			details = append(details, entity.FeeScheduleItem{
-				ID:            it.ID,
+				ID:            feeDetailID(f.ID, refType, refCode),
 				FeeScheduleID: f.ID,
-				RefType:       it.RefType,
-				RefCode:       it.RefCode,
-				FeeValue:      v,
+				RefType:       refType,
+				RefCode:       refCode,
+				FeeValue:      d,
 			})
 		}
 		f.Details = details
+	}
+
+	// 09-44: `maker_id` = NGƯỜI VỪA GHI (từ token), không lấy từ body.
+	f.CheckerID = ""
+	if actor := actorFrom(r).UserID; actor != "" {
+		f.MakerID = actor
+	}
+
+	// ── validate nghiệp vụ (chỉ trường đã đổi) ──
+	if msg := h.validateFeeSchedule(r.Context(), f, before, isNew); msg != "" {
+		paramsBadRequest(w, msg)
+		return
 	}
 
 	f.VersionID = req.VersionID
@@ -2202,6 +3548,361 @@ func (h *ParamsHandler) SaveFeeSchedule(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	WriteSuccess(w, f)
+}
+
+// validateFeeSchedule kiểm nghiệp vụ biểu phí (09-44).
+//
+// Quy tắc: **chỉ kiểm trường ĐÃ ĐỔI** so với dòng đang lưu (giống 09-39) ⇒
+// dòng cũ không bị chặn oan; khi TẠO thì mọi trường là "đã đổi" ⇒ kiểm hết.
+// Trả về chuỗi lỗi (rỗng = hợp lệ).
+func (h *ParamsHandler) validateFeeSchedule(ctx context.Context, f *entity.FeeScheduleConfig, before entity.FeeScheduleConfig, isNew bool) string {
+	changed := map[string]bool{
+		"fee_code":       f.FeeCode != before.FeeCode,
+		"fee_name":       f.FeeName != before.FeeName,
+		"fee_type":       f.FeeType != before.FeeType,
+		"nature":         f.Nature != before.Nature,
+		"scope":          f.Scope != before.Scope,
+		"calc_type":      f.CalcType != before.CalcType,
+		"calc_mode":      f.CalcMode != before.CalcMode,
+		"calc_basis":     f.CalcBasis != before.CalcBasis,
+		"channel":        f.Channel != before.Channel,
+		"order_side":     f.OrderSide != before.OrderSide,
+		"status":         f.Status != before.Status,
+		"min_fee":        !f.MinFee.Equal(before.MinFee),
+		"max_fee":        !f.MaxFee.Equal(before.MaxFee),
+		"fee_value":      !f.FeeValue.Equal(before.FeeValue),
+		"effective_date": !sameContractDate(f.EffectiveDate, before.EffectiveDate),
+		"expiry_date":    !sameContractDate(f.ExpiryDate, before.ExpiryDate),
+	}
+	if isNew {
+		for k := range changed {
+			changed[k] = true
+		}
+	}
+	anyChanged := func(keys ...string) bool {
+		for _, k := range keys {
+			if changed[k] {
+				return true
+			}
+		}
+		return false
+	}
+
+	if anyChanged("fee_code") {
+		if f.FeeCode == "" {
+			return "Mã biểu phí là bắt buộc"
+		}
+		if len([]rune(f.FeeCode)) > maxFeeCodeLen {
+			return "Mã biểu phí tối đa 50 ký tự"
+		}
+	}
+	if anyChanged("fee_name") {
+		if f.FeeName == "" {
+			return "Tên biểu phí là bắt buộc"
+		}
+	}
+	if len([]rune(f.FeeName)) > maxFeeNameLen {
+		return "Tên biểu phí tối đa 255 ký tự"
+	}
+	if anyChanged("fee_type") && !feeTypes[f.FeeType] {
+		return "Loại biểu phí không hợp lệ (TRADING_FEE | CASH_INTEREST | IM_INTEREST)"
+	}
+	if anyChanged("nature") && !feeNatures[f.Nature] {
+		return "Tính chất biểu phí không hợp lệ (SYSTEM | NORMAL | CUSTOMER)"
+	}
+	if anyChanged("scope") && !feeScopes[f.Scope] {
+		return "Phạm vi áp dụng không hợp lệ (ALL | COMMODITY | CONTRACT)"
+	}
+	if anyChanged("calc_type") && !feeCalcTypes[f.CalcType] {
+		return "Loại không hợp lệ (FIXED | PROGRESSIVE | TIERED)"
+	}
+	if anyChanged("calc_mode") && !feeCalcModes[f.CalcMode] {
+		return "Cách tính không hợp lệ (FIXED_VALUE | PERCENT | PRESCRIBED)"
+	}
+	if anyChanged("calc_basis") && !feeCalcBases[f.CalcBasis] {
+		return "Tính theo không hợp lệ (TRANSACTION_VALUE | TRANSACTION_QTY)"
+	}
+	if anyChanged("status") && !feeStatuses[f.Status] {
+		return "Trạng thái biểu phí không hợp lệ (ACTIVE | INACTIVE)"
+	}
+	if anyChanged("channel") && !feeChannels[f.Channel] {
+		return "Kênh giao dịch không hợp lệ (ALL | ONLINE | FLOOR | CALL_CENTER | MOBILE | OPEN_API)"
+	}
+	if anyChanged("order_side") && !feeOrderSides[f.OrderSide] {
+		return "Loại lệnh không hợp lệ (ALL | BUY | SELL)"
+	}
+	if f.MinFee.Sign() < 0 {
+		return "Giá trị tối thiểu không được nhỏ hơn 0"
+	}
+	if f.MaxFee.Sign() < 0 {
+		return "Giá trị tối đa không được nhỏ hơn 0"
+	}
+	if f.MaxFee.Sign() > 0 && f.MinFee.Sign() > 0 && f.MaxFee.LessThan(f.MinFee) {
+		return "Giá trị tối đa phải lớn hơn hoặc bằng giá trị tối thiểu"
+	}
+	if f.FeeValue.Sign() < 0 {
+		return "Giá trị quy định không được nhỏ hơn 0"
+	}
+	if f.EffectiveDate == nil {
+		return "Ngày hiệu lực là bắt buộc"
+	}
+	// Đặc tả: ngày hiệu lực phải **lớn hơn hoặc bằng** ngày hệ thống.
+	if f.EffectiveDate.Format("2006-01-02") < time.Now().Format("2006-01-02") {
+		return "Ngày hiệu lực không được nhỏ hơn ngày hiện tại của hệ thống"
+	}
+	if f.ExpiryDate != nil {
+		if !f.ExpiryDate.After(*f.EffectiveDate) && f.ExpiryDate.Format("2006-01-02") != f.EffectiveDate.Format("2006-01-02") {
+			return "Ngày hết hạn phải lớn hơn hoặc bằng ngày hiệu lực"
+		}
+	}
+	// Dòng chi tiết: mã tham chiếu phải tồn tại theo loại (cột KHÔNG có FK ⇒
+	// validate ở server) + giá trị > 0.
+	for i, d := range f.Details {
+		switch d.RefType {
+		case "COMMODITY":
+			if _, err := h.repo.GetCommodity(ctx, d.RefCode); err != nil {
+				return "Dòng " + itoa(i+1) + ": mã hàng hóa không tồn tại: " + d.RefCode
+			}
+		case "CONTRACT":
+			if _, err := h.repo.GetContract(ctx, d.RefCode); err != nil {
+				return "Dòng " + itoa(i+1) + ": mã hợp đồng không tồn tại: " + d.RefCode
+			}
+		default:
+			return "Dòng " + itoa(i+1) + ": loại tham chiếu không hợp lệ (COMMODITY | CONTRACT)"
+		}
+		if d.FeeValue.Sign() <= 0 {
+			return "Dòng " + itoa(i+1) + ": giá trị phải là số nguyên dương"
+		}
+	}
+	return ""
+}
+
+// feeDetailID sinh `id` cho dòng chi tiết biểu phí (09-44).
+//
+// Cột `fee_schedule_details.id` VARCHAR(50) PK **toàn cục**, NOT NULL, không
+// default. Mã biểu phí là mã **tự do** (≤50) + `ref_code` (≤50) ⇒ composite có
+// thể dài 111 > 50 ⇒ dùng **digest 32 hex** (cố định ⇒ luôn ≤ 50, không phụ
+// thuộc độ dài mã ⇒ vẫn nhập được mã dài theo đặc tả).
+//
+// Ba điểm (arena 09-44):
+//   - hash **PK cha** (`f.ID`) chứ không phải `fee_code` (mã có thể đổi) ⇒ id
+//     **bất biến** khi đổi tên biểu phí;
+//   - cắt **16 byte** (32 hex) — cắt 64 ký tự sẽ vượt cột ⇒ lỗi 22001;
+//   - join bằng `\x00` ⇒ framing **không mơ hồ** (`X`+`COMMODITY`+`CONTRACT-Y`
+//     không trùng `X-COMMODITY`+`CONTRACT`+`Y`) ⇒ chặn 23505 do dựng id thủ công.
+func feeDetailID(feeScheduleID, refType, refCode string) string {
+	sum := sha256.Sum256([]byte(feeScheduleID + "\x00" + refType + "\x00" + refCode))
+	return hex.EncodeToString(sum[:16])
+}
+
+// DeleteFeeSchedule xoá vật lý một biểu phí (09-44) — version-guard.
+//
+// Biểu phí còn dòng chi tiết ⇒ **409** (FK `fee_schedule_details.fee_schedule_id`
+// NO ACTION ở dev DB nhưng DDL 09_09 khai CASCADE ⇒ chặn ở tầng app).
+func (h *ParamsHandler) DeleteFeeSchedule(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(r.PathValue("id"))
+	if err := appsec.ValidateID(id); err != nil {
+		paramsBadRequest(w, "Mã biểu phí không hợp lệ: "+err.Error())
+		return
+	}
+	var req deleteMemberRequest
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	if !requireVersion(w, false, req.VersionID) {
+		return
+	}
+	f, err := h.repo.GetFeeSchedule(r.Context(), id)
+	if err != nil {
+		writeParamsDomainError(w, err)
+		return
+	}
+	if len(f.Details) > 0 {
+		WriteError(w, http.StatusConflict, ErrCodeParamsConflict,
+			"Biểu phí "+id+" còn "+itoa(len(f.Details))+" dòng chi tiết — không xoá được")
+		return
+	}
+	if err := h.repo.DeleteFeeSchedule(r.Context(), id, req.VersionID); err != nil {
+		writeParamsDomainError(w, err)
+		return
+	}
+	WriteSuccess(w, f)
+}
+
+// NextFeeCode sinh mã biểu phí 4 chữ số kế tiếp **không trùng** (09-44).
+//
+// Server đảm bảo "không trùng trong hệ thống" (client tự chọn thì race) ⇒
+// UNIQUE `fee_code` là backstop ⇒ 409 khi trùng. Mã không phải số bị bỏ qua.
+func (h *ParamsHandler) NextFeeCode(w http.ResponseWriter, r *http.Request) {
+	list, err := h.repo.ListFeeSchedules(r.Context())
+	if err != nil {
+		writeParamsDomainError(w, err)
+		return
+	}
+	max := 0
+	for _, f := range list {
+		if n, cerr := strconv.Atoi(strings.TrimSpace(f.FeeCode)); cerr == nil && n > max {
+			max = n
+		}
+	}
+	code := strconv.Itoa(max + 1)
+	for len(code) < 4 {
+		code = "0" + code
+	}
+	WriteSuccess(w, map[string]string{"code": code})
+}
+
+// ExportFeeSchedulesCSV kết xuất toàn bộ biểu phí ra CSV (09-44).
+func (h *ParamsHandler) ExportFeeSchedulesCSV(w http.ResponseWriter, r *http.Request) {
+	list, err := h.repo.ListFeeSchedules(r.Context())
+	if err != nil {
+		writeParamsDomainError(w, err)
+		return
+	}
+	rows := make([][]string, 0, len(list))
+	for _, f := range list {
+		rows = append(rows, []string{
+			f.FeeCode,
+			f.FeeName,
+			feeTypeLabel(f.FeeType),
+			feeNatureLabel(f.Nature),
+			feeScopeLabel(f.Scope),
+			f.MinFee.StringFixed(maxFeeDecimalScale),
+			f.MaxFee.StringFixed(maxFeeDecimalScale),
+			feeCalcTypeLabel(f.CalcType),
+			feeCalcModeLabel(f.CalcMode),
+			f.FeeValue.StringFixed(maxFeeDecimalScale),
+			feeStatusLabel(f.Status),
+			formatLimitDate(f.EffectiveDate),
+			formatLimitDate(f.ExpiryDate),
+		})
+	}
+	writeLimitCSV(w, "bieu-phi.csv",
+		[]string{"Mã biểu phí", "Tên biểu phí", "Loại biểu phí", "Tính chất",
+			"Phạm vi áp dụng", "Giá trị tối thiểu", "Giá trị tối đa", "Loại",
+			"Cách tính", "Giá trị quy định", "Trạng thái",
+			"Ngày hiệu lực", "Ngày hết hạn"}, rows)
+}
+
+// ExportFeeDetailsCSV kết xuất danh sách chi tiết biểu phí ra CSV (09-44).
+//
+// Nguồn: details của mọi biểu phí (repo đã nạp details kèm list) ⇒ không cần
+// API join mới.
+func (h *ParamsHandler) ExportFeeDetailsCSV(w http.ResponseWriter, r *http.Request) {
+	list, err := h.repo.ListFeeSchedules(r.Context())
+	if err != nil {
+		writeParamsDomainError(w, err)
+		return
+	}
+	rows := make([][]string, 0)
+	for _, f := range list {
+		for _, d := range f.Details {
+			rows = append(rows, []string{
+				f.FeeCode,
+				f.FeeName,
+				feeRefTypeLabel(d.RefType),
+				d.RefCode,
+				d.FeeValue.StringFixed(maxFeeDecimalScale),
+			})
+		}
+	}
+	writeLimitCSV(w, "chi-tiet-bieu-phi.csv",
+		[]string{"Mã biểu phí", "Tên biểu phí", "Loại tham chiếu", "Mã tham chiếu",
+			"Giá trị"}, rows)
+}
+
+// feeTypeLabel dịch loại biểu phí sang nhãn tiếng Việt.
+func feeTypeLabel(v string) string {
+	switch v {
+	case "TRADING_FEE":
+		return "Phí giao dịch"
+	case "CASH_INTEREST":
+		return "Lãi tiền gửi (Cash on hand)"
+	case "IM_INTEREST":
+		return "Lãi tiền gửi (IM)"
+	default:
+		return v
+	}
+}
+
+// feeNatureLabel dịch tính chất biểu phí sang nhãn tiếng Việt.
+func feeNatureLabel(v string) string {
+	switch v {
+	case "SYSTEM":
+		return "Hệ thống"
+	case "NORMAL":
+		return "Sản phẩm"
+	case "CUSTOMER":
+		return "Khách hàng"
+	default:
+		return v
+	}
+}
+
+// feeScopeLabel dịch phạm vi áp dụng sang nhãn tiếng Việt.
+func feeScopeLabel(v string) string {
+	switch v {
+	case "ALL":
+		return "Toàn bộ"
+	case "COMMODITY":
+		return "Theo mã hàng hóa"
+	case "CONTRACT":
+		return "Theo mã hợp đồng"
+	default:
+		return v
+	}
+}
+
+// feeCalcTypeLabel dịch loại biểu phí sang nhãn tiếng Việt.
+func feeCalcTypeLabel(v string) string {
+	switch v {
+	case "FIXED":
+		return "Cố định"
+	case "PROGRESSIVE":
+		return "Lũy tiến"
+	case "TIERED":
+		return "Bậc tháng"
+	default:
+		return v
+	}
+}
+
+// feeCalcModeLabel dịch cách tính sang nhãn tiếng Việt.
+func feeCalcModeLabel(v string) string {
+	switch v {
+	case "FIXED_VALUE":
+		return "Giá trị cố định"
+	case "PERCENT":
+		return "Tỷ lệ phần trăm"
+	case "PRESCRIBED":
+		return "Giá trị quy định"
+	default:
+		return v
+	}
+}
+
+// feeStatusLabel dịch trạng thái biểu phí sang nhãn tiếng Việt.
+func feeStatusLabel(v string) string {
+	switch v {
+	case "ACTIVE":
+		return "Hoạt động"
+	case "INACTIVE":
+		return "Không hoạt động"
+	default:
+		return v
+	}
+}
+
+// feeRefTypeLabel dịch loại tham chiếu của dòng chi tiết sang nhãn tiếng Việt.
+func feeRefTypeLabel(v string) string {
+	switch v {
+	case "COMMODITY":
+		return "Theo Hàng hóa"
+	case "CONTRACT":
+		return "Theo Hợp đồng"
+	default:
+		return v
+	}
 }
 
 // ── Approval queue ───────────────────────────────────────────────────────────
@@ -2250,6 +3951,9 @@ func loadOrNew[T any](
 // requireVersion chặn GHI MÙ: bản ghi đã tồn tại thì bắt buộc phải gửi
 // `version_id` của bản vừa đọc. Bản MỚI thì không có version nào để lệch nên
 // miễn — `Save*` sẽ tự đặt version 1.
+// ErrParamsPendingDuplicate — submit trùng yêu cầu PENDING cho cùng mã → 400 (D8)
+var ErrParamsPendingDuplicate = errors.New("đã có yêu cầu chờ duyệt cho mã này — chờ CHECKER duyệt hoặc từ chối trước khi submit lại")
+
 func requireVersion(w http.ResponseWriter, isNew bool, versionID int64) bool {
 	if !isNew && versionID == 0 {
 		paramsBadRequest(w, "version_id là bắt buộc: gửi version_id của bản ghi vừa đọc để chống ghi đè mù")
@@ -2282,6 +3986,10 @@ func writeParamsDomainError(w http.ResponseWriter, err error) {
 		// 409: khoá tự nhiên (mã) đã tồn tại — trùng UNIQUE ở DB (23505).
 		// Trước đây rơi vào nhánh default ⇒ 500 (09-36 reflect).
 		WriteError(w, http.StatusConflict, ErrCodeParamsConflict, msg)
+	case errors.Is(err, ErrParamsPendingDuplicate):
+		// 400: submit trùng yêu cầu PENDING cho cùng mã (D8 09-47) — cần 400
+		// rõ ràng để UI hiện "đã có GD chờ duyệt", không phải 500.
+		WriteError(w, http.StatusBadRequest, ErrCodeParamsValidation, msg)
 	default:
 		WriteError(w, http.StatusInternalServerError, CodeInternalError,
 			"lỗi nội bộ, vui lòng báo lại mã trace_id")

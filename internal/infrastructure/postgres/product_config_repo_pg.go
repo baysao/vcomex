@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/shopspring/decimal"
 
@@ -940,16 +941,29 @@ RETURNING version_id`
 
 // ── 6. Margin ratio baskets (3) + items ───────────────────────────────────────
 
-const marginBasketColumns = `id, basket_code, basket_name, nature, effective_date, expiry_date,
+const marginBasketColumns = `id, basket_code, basket_name, description, nature, effective_date, expiry_date,
 	status, approval_status, maker_id, checker_id, version_id`
 
 func scanMarginBasket(row pgx.Row) (*entity.MarginRatioBasket, error) {
 	b := &entity.MarginRatioBasket{}
-	err := row.Scan(&b.ID, &b.BasketCode, &b.BasketName, &b.Nature, &b.EffectiveDate, &b.ExpiryDate,
-		&b.Status, &b.ApprovalStatus, &b.MakerID, &b.CheckerID, &b.VersionID)
+	// 09-41: `effective_date`/`expiry_date`/`maker_id`/`checker_id` la cot
+	// **NULLable** trong DB, ma entity khai `time.Time`/`string` (khong con tro)
+	// => quet NULL vao la loi ("cannot scan NULL into *string") => 500. Bang nay
+	// co **0 dong** nen duong doc chua bao gio duoc kiem chung => phai quet qua
+	// con tro roi deref ve zero value (lesson 09-25/09-26, LRN-2026-0016).
+	// `description` (migration 09_34) cung NULLABLE => quet qua con tro.
+	var effective, expiry *time.Time
+	var maker, checker, description *string
+	err := row.Scan(&b.ID, &b.BasketCode, &b.BasketName, &description, &b.Nature,
+		&effective, &expiry, &b.Status, &b.ApprovalStatus, &maker, &checker, &b.VersionID)
 	if err != nil {
 		return nil, err
 	}
+	b.Description = derefString(description)
+	b.EffectiveDate = effective
+	b.ExpiryDate = expiry
+	b.MakerID = derefString(maker)
+	b.CheckerID = derefString(checker)
 	return b, nil
 }
 
@@ -1015,24 +1029,32 @@ func (r *PgProductConfigRepository) ListMarginBaskets(ctx context.Context) ([]en
 func (r *PgProductConfigRepository) SaveMarginBasket(ctx context.Context, basket *entity.MarginRatioBasket) error {
 	const q = `
 INSERT INTO margin_ratio_baskets (` + marginBasketColumns + `)
-VALUES ($1,$2,$3,$4,COALESCE($5,now()),$6,$7,$8,$9,$10,1)
+VALUES ($1,$2,$3,$4,$5,COALESCE($6,now()),$7,$8,$9,$10,$11,1)
 ON CONFLICT (id) DO UPDATE SET
 	basket_code=EXCLUDED.basket_code, basket_name=EXCLUDED.basket_name,
+	description=EXCLUDED.description,
 	nature=EXCLUDED.nature, effective_date=EXCLUDED.effective_date,
 	expiry_date=EXCLUDED.expiry_date, status=EXCLUDED.status,
 	approval_status=EXCLUDED.approval_status, maker_id=EXCLUDED.maker_id,
 	checker_id=EXCLUDED.checker_id, version_id=margin_ratio_baskets.version_id+1
-WHERE margin_ratio_baskets.version_id = $11
+WHERE margin_ratio_baskets.version_id = $12
 RETURNING version_id`
 	err := inTx(ctx, r.pool, func(tx pgx.Tx) error {
 		next, err := upsertVersioned(ctx, tx, q, basket.ID, basket.BasketCode, basket.BasketName,
-			basket.Nature, nullTime(basket.EffectiveDate), basket.ExpiryDate,
+			basket.Description, basket.Nature, nullTime2(basket.EffectiveDate), basket.ExpiryDate,
 			basket.Status, basket.ApprovalStatus, basket.MakerID, basket.CheckerID, basket.VersionID)
 		if err != nil {
 			return err
 		}
 		basket.VersionID = next
-		// Item la con cua header: thay toan bo (RAM khong co hanh vi nay).
+		// Item la con cua header: thay toan bo - **chi khi `Items != nil`**.
+		// 09-41: `nil` = "khong dung items" (client khong gui key `items`), con
+		// mang rong = "xoá het items". Nếu khong phan biet nay, nhanh duyet
+		// (`internal/usecase/param/product_config_service.go:197` goi
+		// `SaveMarginBasket` voi Items=nil) se **XOÁ SACH items** cua moi ro.
+		if basket.Items == nil {
+			return nil
+		}
 		if _, err := tx.Exec(ctx, `DELETE FROM margin_ratio_basket_items WHERE basket_id = $1`, basket.ID); err != nil {
 			return err
 		}
@@ -1047,21 +1069,62 @@ RETURNING version_id`
 		}
 		return nil
 	})
+	// 09-41: `basket_code` UNIQUE (DDL 09_09) ⇒ trùng mã rổ khác ⇒ 23505.
+	// Trả sentinel chung ⇒ HTTP 409 ERR_PARAMS_003 (không phải 500).
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+		return persistence.ErrDuplicateKey
+	}
 	return err
+}
+
+// DeleteMarginBasket xoá vật lý một rổ hệ số ký quỹ (09-41).
+//
+// `margin_ratio_basket_items.basket_id` là FK NO ACTION ⇒ xoá rổ còn dòng con
+// sẽ lỗi FK (23503) ⇒ map sang `ErrReferenced` ⇒ **409** (không phải 500).
+func (r *PgProductConfigRepository) DeleteMarginBasket(ctx context.Context, id string, versionID int64) error {
+	tag, err := r.pool.Exec(ctx,
+		`DELETE FROM margin_ratio_baskets WHERE id = $1 AND version_id = $2`, id, versionID)
+	if err != nil {
+		if isForeignKeyViolation(err) {
+			return persistence.ErrReferenced
+		}
+		return err
+	}
+	if tag.RowsAffected() > 0 {
+		return nil
+	}
+	if _, err := r.GetMarginBasket(ctx, id); err != nil {
+		return err
+	}
+	return persistence.ErrOptimisticLocking
 }
 
 // ── 7. Position limit baskets (3) + items ─────────────────────────────────────
 
-const limitBasketColumns = `id, basket_code, basket_name, nature, effective_date, expiry_date,
+const limitBasketColumns = `id, basket_code, basket_name, description, nature, effective_date, expiry_date,
 	status, approval_status, maker_id, checker_id, version_id`
 
 func scanLimitBasket(row pgx.Row) (*entity.PositionLimitBasket, error) {
 	b := &entity.PositionLimitBasket{}
-	err := row.Scan(&b.ID, &b.BasketCode, &b.BasketName, &b.Nature, &b.EffectiveDate, &b.ExpiryDate,
-		&b.Status, &b.ApprovalStatus, &b.MakerID, &b.CheckerID, &b.VersionID)
+	// 09-42: `effective_date`/`expiry_date`/`maker_id`/`checker_id`/
+	// `description` la cot **NULLable** trong DB, ma entity khai `time.Time`/
+	// `string` (khong con tro) => quet NULL vao la loi ("cannot scan NULL into
+	// *string") => 500. Bang nay co **0 dong** nen duong doc chua bao gio duoc
+	// kiem chung => phai quet qua con tro roi deref ve zero value (lesson
+	// 09-25/09-26/09-41, LRN-2026-0016).
+	var effective, expiry *time.Time
+	var maker, checker, description *string
+	err := row.Scan(&b.ID, &b.BasketCode, &b.BasketName, &description, &b.Nature,
+		&effective, &expiry, &b.Status, &b.ApprovalStatus, &maker, &checker, &b.VersionID)
 	if err != nil {
 		return nil, err
 	}
+	b.Description = derefString(description)
+	b.EffectiveDate = effective
+	b.ExpiryDate = expiry
+	b.MakerID = derefString(maker)
+	b.CheckerID = derefString(checker)
 	return b, nil
 }
 
@@ -1126,23 +1189,32 @@ func (r *PgProductConfigRepository) ListLimitBaskets(ctx context.Context) ([]ent
 func (r *PgProductConfigRepository) SaveLimitBasket(ctx context.Context, basket *entity.PositionLimitBasket) error {
 	const q = `
 INSERT INTO position_limit_baskets (` + limitBasketColumns + `)
-VALUES ($1,$2,$3,$4,COALESCE($5,now()),$6,$7,$8,$9,$10,1)
+VALUES ($1,$2,$3,$4,$5,COALESCE($6,now()),$7,$8,$9,$10,$11,1)
 ON CONFLICT (id) DO UPDATE SET
 	basket_code=EXCLUDED.basket_code, basket_name=EXCLUDED.basket_name,
+	description=EXCLUDED.description,
 	nature=EXCLUDED.nature, effective_date=EXCLUDED.effective_date,
 	expiry_date=EXCLUDED.expiry_date, status=EXCLUDED.status,
 	approval_status=EXCLUDED.approval_status, maker_id=EXCLUDED.maker_id,
 	checker_id=EXCLUDED.checker_id, version_id=position_limit_baskets.version_id+1
-WHERE position_limit_baskets.version_id = $11
+WHERE position_limit_baskets.version_id = $12
 RETURNING version_id`
 	err := inTx(ctx, r.pool, func(tx pgx.Tx) error {
 		next, err := upsertVersioned(ctx, tx, q, basket.ID, basket.BasketCode, basket.BasketName,
-			basket.Nature, nullTime(basket.EffectiveDate), basket.ExpiryDate,
+			basket.Description, basket.Nature, nullTime2(basket.EffectiveDate), basket.ExpiryDate,
 			basket.Status, basket.ApprovalStatus, basket.MakerID, basket.CheckerID, basket.VersionID)
 		if err != nil {
 			return err
 		}
 		basket.VersionID = next
+		// Item la con cua header: thay toan bo - **chi khi `Items != nil`**.
+		// 09-42: `nil` = "khong dung items" (client khong gui key `items`), con
+		// mang rong = "xoá het items". Nếu khong phan biet nay, nhanh duyet
+		// (`internal/usecase/param/product_config_service.go:208` goi
+		// `SaveLimitBasket` voi Items=nil) se **XOÁ SACH items** cua moi ro.
+		if basket.Items == nil {
+			return nil
+		}
 		if _, err := tx.Exec(ctx, `DELETE FROM position_limit_basket_items WHERE basket_id = $1`, basket.ID); err != nil {
 			return err
 		}
@@ -1157,24 +1229,93 @@ RETURNING version_id`
 		}
 		return nil
 	})
+	// 09-42: `basket_code` UNIQUE (DDL 09_09) => trùng mã rổ khác => 23505.
+	// Trả sentinel chung => HTTP 409 ERR_PARAMS_003 (không phải 500).
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+		return persistence.ErrDuplicateKey
+	}
 	return err
+}
+
+// DeleteLimitBasket xoá vật lý một rổ hạn mức (09-42).
+//
+// `position_limit_basket_items.basket_id` là FK NO ACTION ở dev DB nhưng DDL
+// 09_09 khai `ON DELETE CASCADE` ⇒ không dựa vào FK (app chặn trước 409);
+// map 23503 => `ErrReferenced` làm backstop.
+func (r *PgProductConfigRepository) DeleteLimitBasket(ctx context.Context, id string, versionID int64) error {
+	tag, err := r.pool.Exec(ctx,
+		`DELETE FROM position_limit_baskets WHERE id = $1 AND version_id = $2`, id, versionID)
+	if err != nil {
+		if isForeignKeyViolation(err) {
+			return persistence.ErrReferenced
+		}
+		return err
+	}
+	if tag.RowsAffected() > 0 {
+		return nil
+	}
+	if _, err := r.GetLimitBasket(ctx, id); err != nil {
+		return err
+	}
+	return persistence.ErrOptimisticLocking
 }
 
 // ── 8. Fee schedules (3) + details ────────────────────────────────────────────
 
 const feeColumns = `id, fee_code, fee_name, fee_type, nature, scope, min_fee, max_fee,
-	calc_type, calc_basis, fee_value, status, effective_date, expiry_date, channel,
+	calc_type, calc_mode, calc_basis, fee_value, status, effective_date, expiry_date, channel,
 	order_side, maker_id, checker_id, version_id`
 
 func scanFeeSchedule(row pgx.Row) (*entity.FeeScheduleConfig, error) {
 	f := &entity.FeeScheduleConfig{}
-	err := row.Scan(&f.ID, &f.FeeCode, &f.FeeName, &f.FeeType, &f.Nature, &f.Scope, &f.MinFee,
-		&f.MaxFee, &f.CalcType, &f.CalcBasis, &f.FeeValue, &f.Status, &f.EffectiveDate,
-		&f.ExpiryDate, &f.Channel, &f.OrderSide, &f.MakerID, &f.CheckerID, &f.VersionID)
+	// 09-44: `min_fee`/`max_fee`/`effective_date`/`expiry_date`/`maker_id`/
+	// `checker_id` la cot **NULLable** trong DB, ma entity khai `decimal.Decimal`/
+	// `time.Time`/`string` (khong con tro) => quet NULL vao la loi ("cannot scan
+	// NULL into Decimal") => 500. Bang nay co **0 dong** nen duong doc chua bao
+	// gio duoc kiem chung => phai quet qua con tro/gia tri NULL-safe roi deref ve
+	// zero value (lesson 09-25/09-26/09-41/09-42, LRN-2026-0016).
+	//
+	// pgx v5 KHONG biet `shopspring/decimal` (khong implement
+	// `pgtype.NumericScanner`) => quet NUMERIC vao `decimal.Decimal` chay qua
+	// `sql.Scanner` => NULL = ERROR. Vay 2 cot NUMERIC nullable quet qua
+	// `pgtype.Numeric` (co `Valid`) roi chuyen sang decimal.
+	var effective, expiry *time.Time
+	var maker, checker *string
+	var minFee, maxFee pgtype.Numeric
+	err := row.Scan(&f.ID, &f.FeeCode, &f.FeeName, &f.FeeType, &f.Nature, &f.Scope, &minFee,
+		&maxFee, &f.CalcType, &f.CalcMode, &f.CalcBasis, &f.FeeValue, &f.Status, &effective,
+		&expiry, &f.Channel, &f.OrderSide, &maker, &checker, &f.VersionID)
 	if err != nil {
 		return nil, err
 	}
+	f.MinFee = pgNumericToDecimal(minFee)
+	f.MaxFee = pgNumericToDecimal(maxFee)
+	f.EffectiveDate = effective
+	f.ExpiryDate = expiry
+	f.MakerID = derefString(maker)
+	f.CheckerID = derefString(checker)
 	return f, nil
+}
+
+// pgNumericToDecimal chuyen NUMERIC (pgx) sang decimal; NULL => zero value.
+func pgNumericToDecimal(n pgtype.Numeric) decimal.Decimal {
+	if !n.Valid {
+		return decimal.Zero
+	}
+	v, verr := n.Value()
+	if verr != nil {
+		return decimal.Zero
+	}
+	s, ok := v.(string)
+	if !ok || s == "" {
+		return decimal.Zero
+	}
+	d, err := decimal.NewFromString(s)
+	if err != nil {
+		return decimal.Zero
+	}
+	return d
 }
 
 func (r *PgProductConfigRepository) loadFeeDetails(ctx context.Context, q queryer, feeID string) ([]entity.FeeScheduleItem, error) {
@@ -1237,27 +1378,37 @@ func (r *PgProductConfigRepository) ListFeeSchedules(ctx context.Context) ([]ent
 func (r *PgProductConfigRepository) SaveFeeSchedule(ctx context.Context, fee *entity.FeeScheduleConfig) error {
 	const q = `
 INSERT INTO fee_schedules (` + feeColumns + `)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,COALESCE($13,now()),$14,$15,$16,$17,$18,1)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,COALESCE($14,now()),$15,$16,$17,$18,$19,1)
 ON CONFLICT (id) DO UPDATE SET
 	fee_code=EXCLUDED.fee_code, fee_name=EXCLUDED.fee_name, fee_type=EXCLUDED.fee_type,
 	nature=EXCLUDED.nature, scope=EXCLUDED.scope, min_fee=EXCLUDED.min_fee,
-	max_fee=EXCLUDED.max_fee, calc_type=EXCLUDED.calc_type, calc_basis=EXCLUDED.calc_basis,
+	max_fee=EXCLUDED.max_fee, calc_type=EXCLUDED.calc_type, calc_mode=EXCLUDED.calc_mode,
+	calc_basis=EXCLUDED.calc_basis,
 	fee_value=EXCLUDED.fee_value, status=EXCLUDED.status,
 	effective_date=EXCLUDED.effective_date, expiry_date=EXCLUDED.expiry_date,
 	channel=EXCLUDED.channel, order_side=EXCLUDED.order_side,
 	maker_id=EXCLUDED.maker_id, checker_id=EXCLUDED.checker_id,
 	version_id=fee_schedules.version_id+1
-WHERE fee_schedules.version_id = $19
+WHERE fee_schedules.version_id = $20
 RETURNING version_id`
 	err := inTx(ctx, r.pool, func(tx pgx.Tx) error {
 		next, err := upsertVersioned(ctx, tx, q, fee.ID, fee.FeeCode, fee.FeeName, fee.FeeType,
-			fee.Nature, fee.Scope, fee.MinFee, fee.MaxFee, fee.CalcType, fee.CalcBasis,
-			fee.FeeValue, fee.Status, nullTime(fee.EffectiveDate), fee.ExpiryDate,
+			fee.Nature, fee.Scope, fee.MinFee, fee.MaxFee, fee.CalcType, fee.CalcMode, fee.CalcBasis,
+			fee.FeeValue, fee.Status, nullTime2(fee.EffectiveDate), fee.ExpiryDate,
 			fee.Channel, fee.OrderSide, fee.MakerID, fee.CheckerID, fee.VersionID)
 		if err != nil {
 			return err
 		}
 		fee.VersionID = next
+		// Chi tiet la con cua header: thay toan bo - **chi khi `Details != nil`**.
+		// 09-44: `nil` = "khong dung details" (client khong gui key `details`), con
+		// mang rong = "xoá het details". Neu khong phan biet nay, nhanh duyet
+		// (`internal/usecase/param/product_config_service.go:219` goi
+		// `SaveFeeSchedule` voi Details=nil) se **XOÁ SACH details** cua moi
+		// bieu phi dang duyet.
+		if fee.Details == nil {
+			return nil
+		}
 		if _, err := tx.Exec(ctx, `DELETE FROM fee_schedule_details WHERE fee_schedule_id = $1`, fee.ID); err != nil {
 			return err
 		}
@@ -1271,7 +1422,36 @@ RETURNING version_id`
 		}
 		return nil
 	})
+	// 09-44: `fee_code` UNIQUE (DDL 09_09) => trùng mã biểu phí khác => 23505.
+	// Trả sentinel chung => HTTP 409 ERR_PARAMS_003 (không phải 500).
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+		return persistence.ErrDuplicateKey
+	}
 	return err
+}
+
+// DeleteFeeSchedule xoá vật lý một biểu phí (09-44).
+//
+// `fee_schedule_details.fee_schedule_id` là FK: DDL 09_09 khai `ON DELETE CASCADE`
+// còn dev DB là NO ACTION ⇒ không dựa vào FK (app chặn 409 trước); map 23503 =>
+// `ErrReferenced` làm backstop.
+func (r *PgProductConfigRepository) DeleteFeeSchedule(ctx context.Context, id string, versionID int64) error {
+	tag, err := r.pool.Exec(ctx,
+		`DELETE FROM fee_schedules WHERE id = $1 AND version_id = $2`, id, versionID)
+	if err != nil {
+		if isForeignKeyViolation(err) {
+			return persistence.ErrReferenced
+		}
+		return err
+	}
+	if tag.RowsAffected() > 0 {
+		return nil
+	}
+	if _, err := r.GetFeeSchedule(ctx, id); err != nil {
+		return err
+	}
+	return persistence.ErrOptimisticLocking
 }
 
 // ── 10. Approval transactions (3) — KHONG co version_id (RAM ghi de thang) ──────

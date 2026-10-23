@@ -7,20 +7,27 @@ import {
   saveTradingMember,
   deleteTradingMember,
   exportTradingMembersCsv,
+  listPendingApprovals,
+  approveTransaction,
+  rejectTransaction,
   errText,
   UsersApiError,
   type TradingMember as MemberDto,
+  type ApprovalTransaction,
 } from '@/lib/paramsApi';
+import { useBackoffice } from '../../context';
 
 /**
  * 09-36 — màn Thành viên kinh doanh – môi giới đọc `trading_members` trên
  * PostgreSQL. 09-37 — **chuẩn hoá style theo FDS v2.0**: bỏ hết inline
  * style/hex ⇒ dùng class house `.bo-*` + token của `web/src/app/globals.css`
  * (spec: `docs/fcom-design-system-guidelines.md`; xem `LRN-2026-0024`).
+ * 09-50 — **Quy trình Duyệt inline (Maker-Checker SoD)**: Maker tạo/sửa/xoá gửi GD
+ * 9999/9998/9997 chờ duyệt; Checker thấy nút Duyệt / Từ chối inline trên từng dòng.
  *
- * Bố cục: 7 cột theo hình (`Thao tác | Mã | Thành viên | Tên công ty | Địa chỉ |
- * Số điện thoại | Website`), ô tìm kiếm dưới mỗi header (lọc client), nút
- * **Thêm mới** + **Kết xuất**, sửa qua modal 7 trường, xoá qua icon thùng rác.
+ * Bố cục: 8 cột (`Thao tác | Mã | Thành viên | Tên công ty | Địa chỉ |
+ * Số điện thoại | Website | Trạng thái`), ô tìm kiếm dưới mỗi header (lọc client),
+ * nút **Thêm mới** + **Kết xuất**, sửa qua modal 7 trường, xoá qua icon thùng rác.
  *
  * Mã thành viên là **chuỗi số** (`member_code`, UNIQUE) ⇒ giữ nguyên chuỗi để
  * không mất số 0 đứng đầu; KHÔNG `Number()`.
@@ -53,6 +60,10 @@ function memberTypeLabel(v: string): string {
   return MEMBER_TYPES.find((t) => t.value === v)?.label ?? v;
 }
 
+function memberStatusLabel(v: string): string {
+  return MEMBER_STATUSES.find((s) => s.value === v)?.label ?? v;
+}
+
 type Message = { text: string; type: 'success' | 'error' | 'warn' };
 
 type Form = {
@@ -68,6 +79,9 @@ type Form = {
 };
 
 export default function MembersPage() {
+  const { currentUserId, currentRole } = useBackoffice();
+  const canAct = currentRole !== 'ROLE_MAKER';
+
   const [rows, setRows] = useState<MemberDto[]>([]);
   const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState<Message | null>(null);
@@ -78,6 +92,7 @@ export default function MembersPage() {
     address: '',
     phone: '',
     website: '',
+    status: '',
   });
 
   const [form, setForm] = useState<Form | null>(null);
@@ -86,18 +101,58 @@ export default function MembersPage() {
   const [deletingCode, setDeletingCode] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
 
+  // 09-50: GD chờ duyệt cho trading members — map entity_id → tx (để hiện badge + nút inline)
+  const [pendingTx, setPendingTx] = useState<Map<string, ApprovalTransaction>>(new Map());
+  const [actingId, setActingId] = useState<string | null>(null);
+  const [rejecting, setRejecting] = useState<ApprovalTransaction | null>(null);
+  const [rejectReason, setRejectReason] = useState('');
+  const [rejectErr, setRejectErr] = useState<string | null>(null);
+  const [submittingReject, setSubmittingReject] = useState(false);
+
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      // KHÔNG setMessage(null) ở đây (09-32): load chạy sau MỌI thao tác —
-      // tự xoá message sẽ làm banner thành công biến mất ngay.
-      setRows(await listTradingMembers(undefined));
+      const [memberRows, txList] = await Promise.all([
+        listTradingMembers(currentUserId || undefined),
+        listPendingApprovals(currentUserId || undefined),
+      ]);
+      const map = new Map<string, ApprovalTransaction>();
+      for (const tx of txList) {
+        if (tx.entity_type === 'TRADING_MEMBER') {
+          map.set(tx.entity_id, tx);
+          if (!memberRows.some((r) => r.member_code === tx.entity_id)) {
+            let parsed: Record<string, unknown> = {};
+            try {
+              parsed = JSON.parse(tx.new_data || '{}') as Record<string, unknown>;
+            } catch {
+              // ignore json parse error
+            }
+            memberRows.unshift({
+              id: tx.entity_id,
+              member_code: tx.entity_id,
+              member_type: String(parsed.member_type || 'TRADING_MEMBER'),
+              company_name: String(parsed.company_name || ''),
+              address: String(parsed.address || ''),
+              phone: String(parsed.phone || ''),
+              website: String(parsed.website || ''),
+              status: 'PENDING',
+              maker_id: tx.maker_id,
+              checker_id: '',
+              created_at: tx.created_at,
+              updated_at: tx.created_at,
+              version_id: '0',
+            });
+          }
+        }
+      }
+      setPendingTx(map);
+      setRows(memberRows);
     } catch (err) {
       setMessage({ text: errText(err), type: 'error' });
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [currentUserId]);
 
   useEffect(() => {
     void load();
@@ -210,22 +265,15 @@ export default function MembersPage() {
         // KHÔNG gửi version_id ⇒ server tạo dòng mới ⇒ 201.
         await saveTradingMember(code, payload, undefined);
         setForm(null);
-        setMessage({ text: `Đã tạo thành viên ${code}.`, type: 'success' });
+        setMessage({ text: `Đã gửi yêu cầu thêm thành viên ${code} (chờ duyệt).`, type: 'success' });
       } else {
         await saveTradingMember(code, { ...payload, version_id: form.versionId! }, undefined);
         setForm(null);
-        setMessage({ text: `Đã cập nhật thành viên ${code}.`, type: 'success' });
+        setMessage({ text: `Đã gửi yêu cầu cập nhật thành viên ${code} (chờ duyệt).`, type: 'success' });
       }
       await load();
     } catch (err) {
-      // FDS §10.3: 409 (optimistic lock) không phải lỗi người dùng ⇒ banner CẢNH
-      // BÁO (vàng), không đỏ; modal giữ mở để người dùng thấy lý do.
       if (err instanceof UsersApiError && err.httpStatus === 409) {
-        // Server gộp HAI nguyên nhân vào cùng mã 409: version lệch (SỬA) và mã
-        // đã tồn tại (TẠO). Phân biệt bằng mode của form:
-        //   TẠO ⇒ lỗi NGƯỜI DÙNG (đỏ, phải đổi mã);
-        //   SỬA ⇒ xung đột phiên bản (vàng) + nạp lại `version_id` để bấm
-        //   "Chấp nhận" lần sau KHÔNG kẹt 409 mãi.
         if (form.mode === 'create') {
           setFormErr({ text: err.message || 'Mã đã tồn tại.', kind: 'error' });
         } else {
@@ -246,12 +294,66 @@ export default function MembersPage() {
     setMessage(null);
     try {
       await deleteTradingMember(r.member_code, r.version_id, undefined);
-      setMessage({ text: `Đã xoá thành viên ${r.member_code}.`, type: 'success' });
+      setMessage({ text: `Đã gửi yêu cầu xoá thành viên ${r.member_code} (chờ duyệt).`, type: 'success' });
       await load();
     } catch (err) {
       reportError(err);
     } finally {
       setDeletingCode(null);
+    }
+  };
+
+  const handleApprove = async (tx: ApprovalTransaction) => {
+    if (!window.confirm(`Duyệt GD ${tx.trans_code} cho thành viên "${tx.entity_id}"?`)) return;
+    setActingId(tx.id);
+    setMessage(null);
+    try {
+      await approveTransaction(tx.id, currentUserId || undefined);
+      setMessage({ text: `Đã duyệt GD ${tx.trans_code} (${tx.entity_id}).`, type: 'success' });
+      await load();
+    } catch (err) {
+      if (err instanceof UsersApiError && err.httpStatus === 403) {
+        setMessage({ text: err.message || 'Bạn không có quyền duyệt yêu cầu này.', type: 'error' });
+      } else if (err instanceof UsersApiError && err.httpStatus === 409) {
+        setMessage({ text: err.message || 'Dữ liệu đã thay đổi, đang tải lại...', type: 'warn' });
+        void load();
+      } else {
+        setMessage({ text: errText(err), type: 'error' });
+      }
+    } finally {
+      setActingId(null);
+    }
+  };
+
+  const openReject = (tx: ApprovalTransaction) => {
+    setRejectErr(null);
+    setRejectReason('');
+    setRejecting(tx);
+  };
+
+  const submitReject = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!rejecting) return;
+    if (!rejectReason.trim()) {
+      setRejectErr('Lý do từ chối là bắt buộc.');
+      return;
+    }
+    setSubmittingReject(true);
+    setRejectErr(null);
+    try {
+      await rejectTransaction(rejecting.id, rejectReason.trim(), currentUserId || undefined);
+      setMessage({ text: `Đã từ chối GD ${rejecting.trans_code} (${rejecting.entity_id}).`, type: 'success' });
+      setRejecting(null);
+      await load();
+    } catch (err) {
+      if (err instanceof UsersApiError && err.httpStatus === 409) {
+        setRejectErr(err.message || 'Dữ liệu đã thay đổi, đang tải lại...');
+        void load();
+      } else {
+        setRejectErr(errText(err));
+      }
+    } finally {
+      setSubmittingReject(false);
     }
   };
 
@@ -274,6 +376,14 @@ export default function MembersPage() {
     }
   };
 
+  const statusText = (code: string, status: string) => {
+    const tx = pendingTx.get(code);
+    if (!tx) return memberStatusLabel(status);
+    if (tx.trans_code === '9997') return 'Chờ duyệt (Xoá)';
+    if (tx.trans_code === '9998') return 'Chờ duyệt (Sửa)';
+    return 'Chờ duyệt (Thêm mới)';
+  };
+
   const needle = (s: string) => s.trim().toLowerCase();
   const filtered = rows.filter(
     (r) =>
@@ -282,11 +392,12 @@ export default function MembersPage() {
       (r.company_name ?? '').toLowerCase().includes(needle(filters.company)) &&
       (r.address ?? '').toLowerCase().includes(needle(filters.address)) &&
       (r.phone ?? '').toLowerCase().includes(needle(filters.phone)) &&
-      (r.website ?? '').toLowerCase().includes(needle(filters.website)),
+      (r.website ?? '').toLowerCase().includes(needle(filters.website)) &&
+      statusText(r.member_code, r.status).toLowerCase().includes(needle(filters.status)),
   );
 
   const filterCell = (
-    field: 'code' | 'memberType' | 'company' | 'address' | 'phone' | 'website',
+    field: 'code' | 'memberType' | 'company' | 'address' | 'phone' | 'website' | 'status',
     label: string,
   ) => (
     <th style={{ padding: '0 16px 8px' }}>
@@ -321,7 +432,7 @@ export default function MembersPage() {
           <h1 className="bo-title">THÀNH VIÊN KINH DOANH - MÔI GIỚI (HDSD 2.2.7)</h1>
           <p className="bo-sub-sm">
             Danh sách thành viên kinh doanh và công ty môi giới được phép tham gia thị trường.{' '}
-            <span className="bo-cur">Mã thành viên là số</span>, có khóa lạc quan khi lưu.
+            <span className="bo-cur">Quy trình Duyệt 2 bước</span> (Maker submit, Checker duyệt inline).
           </p>
         </div>
       </div>
@@ -355,13 +466,14 @@ export default function MembersPage() {
         <table className="bo-table">
           <thead>
             <tr>
-              <th style={{ width: 120 }}>Thao tác</th>
+              <th style={{ width: 180 }}>Thao tác</th>
               <th>Mã</th>
               <th>Thành viên</th>
               <th>Tên công ty</th>
               <th>Địa chỉ</th>
               <th>Số điện thoại</th>
               <th>Website</th>
+              <th>Trạng thái</th>
             </tr>
             <tr>
               <th style={{ padding: '0 16px 8px' }} />
@@ -371,80 +483,116 @@ export default function MembersPage() {
               {filterCell('address', 'địa chỉ')}
               {filterCell('phone', 'số điện thoại')}
               {filterCell('website', 'website')}
+              {filterCell('status', 'trạng thái')}
             </tr>
           </thead>
           <tbody>
             {loading && (
               <tr>
-                <td colSpan={7} className="bo-empty">
+                <td colSpan={8} className="bo-empty">
                   Đang tải dữ liệu từ máy chủ...
                 </td>
               </tr>
             )}
             {!loading && rows.length === 0 && (
               <tr>
-                <td colSpan={7} className="bo-empty">
+                <td colSpan={8} className="bo-empty">
                   Chưa khai báo thành viên nào.
                 </td>
               </tr>
             )}
             {!loading && rows.length > 0 && filtered.length === 0 && (
               <tr>
-                <td colSpan={7} className="bo-empty">
+                <td colSpan={8} className="bo-empty">
                   Không có dòng nào khớp bộ lọc.
                 </td>
               </tr>
             )}
             {!loading &&
-              filtered.map((r) => (
-                <tr key={r.member_code}>
-                  <td>
-                    <div className="bo-row">
-                      <button
-                        onClick={() => openEdit(r)}
-                        aria-label={`Sửa ${r.member_code}`}
-                        title="Sửa"
-                        className="bo-btn is-sm"
-                        style={{ minHeight: 28 }}
-                      >
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                          <path d="M12 20h9" />
-                          <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
-                        </svg>
-                      </button>
-                      <button
-                        onClick={() => void handleDelete(r)}
-                        disabled={deletingCode === r.member_code}
-                        aria-label={`Xoá ${r.member_code}`}
-                        title="Xoá"
-                        className="bo-btn is-sm down"
-                        style={{ minHeight: 28 }}
-                      >
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                          <path d="M3 6h18" />
-                          <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
-                          <path d="M10 11v6" />
-                          <path d="M14 11v6" />
-                        </svg>
-                      </button>
-                    </div>
-                  </td>
-                  <td className="bo-code-primary">{r.member_code}</td>
-                  <td className="muted">{memberTypeLabel(r.member_type)}</td>
-                  <td className="strong">{r.company_name}</td>
-                  <td>{r.address || '—'}</td>
-                  <td>{r.phone || '—'}</td>
-                  <td>
-                    {r.website ? (
-                      <a href={r.website} target="_blank" rel="noreferrer" className="up">
-                        {r.website}
-                      </a>
-                    ) : (
-                      '—'
-                    )}
-                  </td>
-                </tr>
-              ))}
+              filtered.map((r) => {
+                const tx = pendingTx.get(r.member_code);
+                return (
+                  <tr key={r.member_code}>
+                    <td>
+                      <div className="bo-row">
+                        <button
+                          onClick={() => openEdit(r)}
+                          disabled={!!tx}
+                          aria-label={`Sửa ${r.member_code}`}
+                          title={tx ? 'Đang chờ duyệt' : 'Sửa'}
+                          className="bo-btn is-sm"
+                          style={{ minHeight: 28 }}
+                        >
+                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                            <path d="M12 20h9" />
+                            <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
+                          </svg>
+                        </button>
+                        <button
+                          onClick={() => void handleDelete(r)}
+                          disabled={!!tx || deletingCode === r.member_code}
+                          aria-label={`Xoá ${r.member_code}`}
+                          title={tx ? 'Đang chờ duyệt' : 'Xoá'}
+                          className="bo-btn is-sm down"
+                          style={{ minHeight: 28 }}
+                        >
+                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                            <path d="M3 6h18" />
+                            <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+                            <path d="M10 11v6" />
+                            <path d="M14 11v6" />
+                          </svg>
+                        </button>
+                        {canAct && tx && (
+                          <>
+                            <button
+                              onClick={() => void handleApprove(tx)}
+                              disabled={actingId === tx.id}
+                              aria-label={`Duyệt ${tx.entity_id}`}
+                              title="Duyệt"
+                              className="bo-btn is-sm is-primary"
+                              style={{ minHeight: 28 }}
+                            >
+                              Duyệt
+                            </button>
+                            <button
+                              onClick={() => openReject(tx)}
+                              disabled={actingId === tx.id}
+                              aria-label={`Từ chối ${tx.entity_id}`}
+                              title="Từ chối"
+                              className="bo-btn is-sm down"
+                              style={{ minHeight: 28 }}
+                            >
+                              Từ chối
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </td>
+                    <td className="bo-code-primary">{r.member_code}</td>
+                    <td className="muted">{memberTypeLabel(r.member_type)}</td>
+                    <td className="strong">{r.company_name}</td>
+                    <td>{r.address || '—'}</td>
+                    <td>{r.phone || '—'}</td>
+                    <td>
+                      {r.website ? (
+                        <a href={r.website} target="_blank" rel="noreferrer" className="up">
+                          {r.website}
+                        </a>
+                      ) : (
+                        '—'
+                      )}
+                    </td>
+                    <td>
+                      {tx ? (
+                        <span className="bo-pill is-warn">{statusText(r.member_code, r.status)}</span>
+                      ) : (
+                        <span className="bo-pill is-ok">{memberStatusLabel(r.status)}</span>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
           </tbody>
         </table>
       </div>
@@ -595,6 +743,57 @@ export default function MembersPage() {
                 </button>
                 <button type="submit" disabled={submitting} className="bo-btn is-primary is-lg">
                   {submitting ? 'Đang lưu...' : 'Chấp nhận'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {rejecting && (
+        <div className="modal-overlay">
+          <div className="modal-card">
+            <h3 className="bo-h4">
+              Từ chối giao dịch {rejecting.trans_code} ({rejecting.entity_id})
+            </h3>
+            <form onSubmit={submitReject} className="bo-stack-sm">
+              <div>
+                <label htmlFor="reject-reason" className="bo-label">
+                  Lý do từ chối (*)
+                </label>
+                <textarea
+                  id="reject-reason"
+                  className="bo-field"
+                  rows={3}
+                  required
+                  autoFocus
+                  value={rejectReason}
+                  onChange={(e) => setRejectReason(e.target.value)}
+                  placeholder="Nhập lý do từ chối yêu cầu..."
+                />
+              </div>
+
+              {rejectErr && (
+                <div role="alert" className="bo-banner is-err">
+                  {rejectErr}
+                </div>
+              )}
+
+              <div className="bo-row" style={{ justifyContent: 'flex-end' }}>
+                <button
+                  type="button"
+                  onClick={() => setRejecting(null)}
+                  disabled={submittingReject}
+                  className="bo-btn is-ghost"
+                >
+                  Đóng
+                </button>
+                <button
+                  type="submit"
+                  disabled={submittingReject}
+                  className="bo-btn down is-lg"
+                >
+                  {submittingReject ? 'Đang từ chối...' : 'Từ chối'}
                 </button>
               </div>
             </form>

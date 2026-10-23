@@ -107,11 +107,15 @@ type ContractConfig struct {
 
 // MarginRatioBasket đại diện cho Rổ hệ số ký quỹ (HDSD 2.2.9)
 type MarginRatioBasket struct {
-	ID             string                  `db:"id" json:"id"`
-	BasketCode     string                  `db:"basket_code" json:"basket_code"`
-	BasketName     string                  `db:"basket_name" json:"basket_name"`
-	Nature         string                  `db:"nature" json:"nature"` // SYSTEM, COMPLIANCE, NORMAL
-	EffectiveDate  time.Time               `db:"effective_date" json:"effective_date"`
+	ID          string `db:"id" json:"id"`
+	BasketCode  string `db:"basket_code" json:"basket_code"`
+	BasketName  string `db:"basket_name" json:"basket_name"`
+	Description string `db:"description" json:"description"` // 09-41: dien giai ten ro chung khoan
+	Nature      string `db:"nature" json:"nature"`           // SYSTEM, COMPLIANCE, NORMAL
+	// EffectiveDate/ExpiryDate/MakerID/CheckerId la cot NULLABLE trong DB =>
+	// con tro de scan NULL an toan (09-41: bang nay 0 dong nen duong doc chua
+	// duoc kiem chung - xem LRN-2026-0016).
+	EffectiveDate  *time.Time              `db:"effective_date" json:"effective_date,omitempty"`
 	ExpiryDate     *time.Time              `db:"expiry_date" json:"expiry_date,omitempty"`
 	Status         string                  `db:"status" json:"status"`
 	ApprovalStatus string                  `db:"approval_status" json:"approval_status"`
@@ -131,11 +135,15 @@ type MarginRatioBasketItem struct {
 
 // PositionLimitBasket đại diện cho Rổ hạn mức vị thế (HDSD 2.2.10)
 type PositionLimitBasket struct {
-	ID             string                    `db:"id" json:"id"`
-	BasketCode     string                    `db:"basket_code" json:"basket_code"`
-	BasketName     string                    `db:"basket_name" json:"basket_name"`
-	Nature         string                    `db:"nature" json:"nature"` // SYSTEM, COMPLIANCE, NORMAL
-	EffectiveDate  time.Time                 `db:"effective_date" json:"effective_date"`
+	ID          string `db:"id" json:"id"`
+	BasketCode  string `db:"basket_code" json:"basket_code"`
+	BasketName  string `db:"basket_name" json:"basket_name"`
+	Description string `db:"description" json:"description"` // 09-42: dien giai ten ro chung khoan
+	Nature      string `db:"nature" json:"nature"`           // SYSTEM, COMPLIANCE, NORMAL
+	// EffectiveDate/ExpiryDate/MakerID/CheckerID la cot NULLABLE trong DB =>
+	// con tro de scan NULL an toan (09-42: bang nay 0 dong nen duong doc chua
+	// duoc kiem chung - xem LRN-2026-0016).
+	EffectiveDate  *time.Time                `db:"effective_date" json:"effective_date,omitempty"`
 	ExpiryDate     *time.Time                `db:"expiry_date" json:"expiry_date,omitempty"`
 	Status         string                    `db:"status" json:"status"`
 	ApprovalStatus string                    `db:"approval_status" json:"approval_status"`
@@ -156,19 +164,24 @@ type PositionLimitBasketItem struct {
 
 // FeeScheduleConfig đại diện cho Biểu phí giao dịch & Lãi tiền gửi (HDSD 2.2.11)
 type FeeScheduleConfig struct {
-	ID            string            `db:"id" json:"id"`
-	FeeCode       string            `db:"fee_code" json:"fee_code"`
-	FeeName       string            `db:"fee_name" json:"fee_name"`
-	FeeType       string            `db:"fee_type" json:"fee_type"` // TRADING_FEE, CASH_INTEREST, IM_INTEREST
-	Nature        string            `db:"nature" json:"nature"`     // SYSTEM, NORMAL, CUSTOMER
-	Scope         string            `db:"scope" json:"scope"`       // ALL, COMMODITY, CONTRACT
-	MinFee        decimal.Decimal   `db:"min_fee" json:"min_fee"`
-	MaxFee        decimal.Decimal   `db:"max_fee" json:"max_fee"`
-	CalcType      string            `db:"calc_type" json:"calc_type"`   // FIXED, PERCENTAGE
-	CalcBasis     string            `db:"calc_basis" json:"calc_basis"` // TRANSACTION_VALUE, TRANSACTION_QTY
-	FeeValue      decimal.Decimal   `db:"fee_value" json:"fee_value"`
-	Status        string            `db:"status" json:"status"`
-	EffectiveDate time.Time         `db:"effective_date" json:"effective_date"`
+	ID       string          `db:"id" json:"id"`
+	FeeCode  string          `db:"fee_code" json:"fee_code"`
+	FeeName  string          `db:"fee_name" json:"fee_name"`
+	FeeType  string          `db:"fee_type" json:"fee_type"` // TRADING_FEE, CASH_INTEREST, IM_INTEREST
+	Nature   string          `db:"nature" json:"nature"`     // SYSTEM, NORMAL, CUSTOMER
+	Scope    string          `db:"scope" json:"scope"`       // ALL, COMMODITY, CONTRACT
+	MinFee   decimal.Decimal `db:"min_fee" json:"min_fee"`
+	MaxFee   decimal.Decimal `db:"max_fee" json:"max_fee"`
+	CalcType string          `db:"calc_type" json:"calc_type"` // FIXED, PROGRESSIVE, TIERED
+	// CalcMode - "cach tinh" (FIXED_VALUE | PERCENT | PRESCRIBED) - cot moi 09_36.
+	CalcMode  string          `db:"calc_mode" json:"calc_mode"`
+	CalcBasis string          `db:"calc_basis" json:"calc_basis"` // TRANSACTION_VALUE, TRANSACTION_QTY
+	FeeValue  decimal.Decimal `db:"fee_value" json:"fee_value"`
+	Status    string          `db:"status" json:"status"`
+	// EffectiveDate/ExpiryDate/MakerID/CheckerID la cot NULLABLE trong DB =>
+	// con tro de scan NULL an toan (09-44: bang nay 0 dong nen duong doc chua
+	// duoc kiem chung - xem LRN-2026-0016).
+	EffectiveDate *time.Time        `db:"effective_date" json:"effective_date,omitempty"`
 	ExpiryDate    *time.Time        `db:"expiry_date" json:"expiry_date,omitempty"`
 	Channel       string            `db:"channel" json:"channel"`       // ALL, ONLINE, FLOOR...
 	OrderSide     string            `db:"order_side" json:"order_side"` // ALL, BUY, SELL

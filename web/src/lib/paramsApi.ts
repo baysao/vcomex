@@ -84,12 +84,16 @@ export interface MarginRatioBasket {
   id: string;
   basket_code: string;
   basket_name: string;
+  /** 09-41: "diễn giải tên rổ chứng khoán" (cột mới 09_34). */
+  description?: string;
   nature: string;
-  effective_date: string;
+  /** 09-41: cột nullable + `omitempty` ⇒ có thể VẮNG. */
+  effective_date?: string;
   expiry_date?: string;
   status: string;
   approval_status: string;
-  items: MarginRatioBasketItem[];
+  /** 09-41: `omitempty` ⇒ rỗng = VẮNG ⇒ luôn đọc `b.items ?? []`. */
+  items?: MarginRatioBasketItem[];
   maker_id: string;
   checker_id: string;
   version_id: string;
@@ -108,12 +112,16 @@ export interface PositionLimitBasket {
   id: string;
   basket_code: string;
   basket_name: string;
+  /** 09-42: "diễn giải tên rổ chứng khoán" (cột mới 09_35). */
+  description?: string;
   nature: string;
-  effective_date: string;
+  /** 09-42: cột nullable + `omitempty` ⇒ có thể VẮNG. */
+  effective_date?: string;
   expiry_date?: string;
   status: string;
   approval_status: string;
-  items: PositionLimitBasketItem[];
+  /** 09-42: `omitempty` ⇒ rỗng = VẮNG ⇒ luôn đọc `b.items ?? []`. */
+  items?: PositionLimitBasketItem[];
   maker_id: string;
   checker_id: string;
   version_id: string;
@@ -137,17 +145,22 @@ export interface FeeSchedule {
   min_fee: string;
   max_fee: string;
   calc_type: string;
+  /** 09-44: "cách tính" (FIXED_VALUE | PERCENT | PRESCRIBED) — cột mới 09_36. */
+  calc_mode: string;
   calc_basis: string;
   fee_value: string;
   status: string;
-  effective_date: string;
+  /** 09-44: cột nullable + `omitempty` ⇒ có thể VẮNG. */
+  effective_date?: string;
   expiry_date?: string;
   channel: string;
   order_side: string;
-  details: FeeScheduleItem[];
+  /** 09-44: `omitempty` ⇒ rỗng = VẮNG ⇒ luôn đọc `f.details ?? []`. */
+  details?: FeeScheduleItem[];
   maker_id: string;
   checker_id: string;
-  version_id: string;
+  /** 09-44: server trả `int64` ⇒ SỐ (trước đây khai `string` — sai). */
+  version_id: number;
 }
 
 export interface ApprovalTransaction {
@@ -185,7 +198,6 @@ export interface SaveSystemParamInput {
   description?: string;
   data_type?: string;
   category?: string;
-  maker_id?: string;
   /** BẮT BUỘC — lấy từ bản ghi vừa đọc. Server trả 400 nếu thiếu. */
   version_id: string;
 }
@@ -194,8 +206,8 @@ export async function saveSystemParam(
   key: string,
   input: SaveSystemParamInput,
   userId?: string,
-): Promise<SystemParameter> {
-  const { data } = await usersFetch<SystemParameter>(`/system/${encodeURIComponent(key)}`, {
+): Promise<ApprovalTransaction> {
+  const { data } = await usersFetch<ApprovalTransaction>(`/system/${encodeURIComponent(key)}`, {
     method: 'PUT',
     body: input,
     userId,
@@ -210,16 +222,15 @@ export interface CreateSystemParamInput {
 }
 
 /**
- * Tạo mới tham số (09-29). Cùng endpoint `PUT /system/{key}` nhưng **KHÔNG** gửi
- * `version_id` ⇒ server `loadOrNew` coi là dòng mới, miễn khóa lạc quan và trả
- * **201**. `data_type`/`category` để server mặc định (`STRING`/`SYSTEM`).
+ * Tạo mới tham số (09-50: submit lane tạo GD 9999 chờ duyệt). Cùng endpoint `PUT /system/{key}` nhưng **KHÔNG** gửi
+ * `version_id` ⇒ server tạo GD 9999 và trả **201**. `data_type`/`category` để server mặc định (`STRING`/`SYSTEM`).
  */
 export async function createSystemParam(
   key: string,
   input: CreateSystemParamInput,
   userId?: string,
-): Promise<SystemParameter> {
-  const { data } = await usersFetch<SystemParameter>(`/system/${encodeURIComponent(key)}`, {
+): Promise<ApprovalTransaction> {
+  const { data } = await usersFetch<ApprovalTransaction>(`/system/${encodeURIComponent(key)}`, {
     method: 'PUT',
     body: input,
     userId,
@@ -230,8 +241,7 @@ export async function createSystemParam(
 
 
 /**
- * Xoá tham số (09-34): xoá VḭT LÝ, không còn bước duyệt.
- * `versionId` lấy từ bản ghi vừa đọc (optimistic lock; server 400 nếu thiếu,
+ * 09-50 D9 — submit GD 9997 (chờ duyệt xoá).
  * `versionId` lấy từ bản ghi vừa đọc (optimistic lock; server 400 nếu thiếu,
  * 409 nếu lệch).
  */
@@ -239,8 +249,8 @@ export async function deleteSystemParam(
   key: string,
   versionId: SystemParameter['version_id'],
   userId?: string,
-): Promise<SystemParameter> {
-  const { data } = await usersFetch<SystemParameter>(`/system/${encodeURIComponent(key)}`, {
+): Promise<ApprovalTransaction> {
+  const { data } = await usersFetch<ApprovalTransaction>(`/system/${encodeURIComponent(key)}`, {
     method: 'DELETE',
     body: { version_id: versionId },
     userId,
@@ -293,7 +303,6 @@ export interface SaveFXRateInput {
   buy_rate: string;
   sell_rate: string;
   status?: string;
-  maker_id?: string;
   /**
    * KHÔNG gửi ⇒ server coi là dòng MỚI (miễn khoá lạc quan) và trả **201**.
    * Có gửi ⇒ sửa dòng đã có, server trả 400 nếu thiếu / 409 nếu lệch.
@@ -305,8 +314,8 @@ export async function saveFXRate(
   code: string,
   input: SaveFXRateInput,
   userId?: string,
-): Promise<CurrencyExchangeRate> {
-  const { data } = await usersFetch<CurrencyExchangeRate>(`/currency/${encodeURIComponent(code)}`, {
+): Promise<ApprovalTransaction> {
+  const { data } = await usersFetch<ApprovalTransaction>(`/currency/${encodeURIComponent(code)}`, {
     method: 'PUT',
     body: input,
     userId,
@@ -316,18 +325,14 @@ export async function saveFXRate(
 }
 
 /**
- * Xoá tỷ giá (09-33) — XOÁ CỨNG, có khoá lạc quan: `versionId` lấy từ bản ghi
- * vừa đọc (server 400 nếu thiếu, 409 nếu lệch, 404 nếu mã không có).
- *
- * KHÔNG có bước duyệt như tham số hệ thống: tỷ giá có hiệu lực tức thì cho
- * tính ký quỹ ⇒ trạng thái "chờ duyệt" sẽ là nói dối.
+ * 09-50 D9 — submit GD 9997 (chờ duyệt xoá tỷ giá).
  */
 export async function deleteFXRate(
   code: string,
   versionId: CurrencyExchangeRate['version_id'],
   userId?: string,
-): Promise<CurrencyExchangeRate> {
-  const { data } = await usersFetch<CurrencyExchangeRate>(`/currency/${encodeURIComponent(code)}`, {
+): Promise<ApprovalTransaction> {
+  const { data } = await usersFetch<ApprovalTransaction>(`/currency/${encodeURIComponent(code)}`, {
     method: 'DELETE',
     body: { version_id: versionId },
     userId,
@@ -488,8 +493,8 @@ export async function saveTradingMember(
   code: string,
   input: SaveTradingMemberInput,
   userId?: string,
-): Promise<TradingMember> {
-  const { data } = await usersFetch<TradingMember>(`/members/${encodeURIComponent(code)}`, {
+): Promise<ApprovalTransaction> {
+  const { data } = await usersFetch<ApprovalTransaction>(`/members/${encodeURIComponent(code)}`, {
     method: 'PUT',
     body: input,
     userId,
@@ -499,15 +504,14 @@ export async function saveTradingMember(
 }
 
 /**
- * Xoá thành viên (09-36) — xoá thật ngay, có khoá lạc quan: server trả 400 nếu
- * thiếu `version_id`, 409 nếu version lệch, 404 nếu mã không tồn tại.
+ * 09-50 D9 — submit GD 9997 (chờ duyệt xoá thành viên).
  */
 export async function deleteTradingMember(
   code: string,
   versionId: TradingMember['version_id'],
   userId?: string,
-): Promise<TradingMember> {
-  const { data } = await usersFetch<TradingMember>(`/members/${encodeURIComponent(code)}`, {
+): Promise<ApprovalTransaction> {
+  const { data } = await usersFetch<ApprovalTransaction>(`/members/${encodeURIComponent(code)}`, {
     method: 'DELETE',
     body: { version_id: versionId },
     userId,
@@ -558,11 +562,23 @@ export async function getMarginBasket(id: string, userId?: string): Promise<Marg
 export interface SaveMarginBasketInput {
   basket_code?: string;
   basket_name?: string;
+  /** 09-41: "diễn giải tên rổ chứng khoán". */
+  description?: string;
   nature?: string;
+  /** Ngày ISO `YYYY-MM-DD` (UI hiển thị DD/MM/YYYY). */
+  effective_date?: string;
+  expiry_date?: string;
   status?: string;
-  approval_status?: string;
-  maker_id?: string;
-  version_id: string;
+  /**
+   * 09-41: dòng "Hợp đồng ký quỹ" ghi **qua PUT của rổ** (D6).
+   * Gửi mảng = **thay toàn bộ** items của rổ; KHÔNG gửi key này = giữ nguyên.
+   */
+  items?: {
+    contract_code: string;
+    individual_margin_ratio_pct: string;
+    corporate_margin_ratio_pct: string;
+  }[];
+  version_id?: string;
 }
 
 export async function saveMarginBasket(
@@ -577,6 +593,70 @@ export async function saveMarginBasket(
     base: PARAMS_API,
   });
   return data;
+}
+
+/**
+ * Xoá rổ hệ số ký quỹ (09-41) — version-guard. Server trả 409 khi rổ còn dòng
+ * hợp đồng ký quỹ hoặc đang được loại tài khoản dùng.
+ */
+export async function deleteMarginBasket(
+  id: string,
+  versionId: string,
+  userId?: string,
+): Promise<MarginRatioBasket> {
+  const { data } = await usersFetch<MarginRatioBasket>(`/margin-baskets/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    body: { version_id: versionId },
+    userId,
+    base: PARAMS_API,
+  });
+  return data;
+}
+
+/**
+ * Sinh mã rổ 4 chữ số **không trùng** (09-41) — server đảm bảo "không trùng
+ * trong hệ thống" (client tự chọn thì race).
+ */
+export async function nextMarginBasketCode(userId?: string): Promise<string> {
+  const { data } = await usersFetch<{ code: string }>('/margin-baskets/next-code', {
+    userId,
+    base: PARAMS_API,
+  });
+  return data.code;
+}
+
+/**
+ * Tải CSV rổ hệ số ký quỹ **từ server** (09-41). KHÔNG dùng `usersFetch`: nơi
+ * này luôn `response.json()` nên sẽ hỏng body — ở đây tự `fetch` + `Bearer` và
+ * chỉ parse JSON khi lỗi để lấy message envelope.
+ */
+export async function exportMarginBasketsCsv(userId?: string): Promise<Blob> {
+  return fetchParamsCsv('/margin-baskets/export', userId);
+}
+
+/** Tải CSV danh sách hợp đồng ký quỹ (09-41). */
+export async function exportMarginBasketItemsCsv(userId?: string): Promise<Blob> {
+  return fetchParamsCsv('/margin-basket-items/export', userId);
+}
+
+/** fetch CSV dùng chung cho các nút "Kết xuất" (09-41). */
+async function fetchParamsCsv(path: string, userId?: string): Promise<Blob> {
+  const headers: Record<string, string> = {};
+  if (userId) headers['X-User-ID'] = userId;
+  const token = getStoredToken();
+  if (token) headers['Authorization'] = `Bearer ${token}`;
+  const res = await fetch(`${PARAMS_API}${path}`, { headers, cache: 'no-store' });
+  if (!res.ok) {
+    let msg = 'Không kết xuất được';
+    try {
+      const e = (await res.json()) as { message?: string };
+      msg = e.message || msg;
+    } catch {
+      // body không phải JSON (vd 502 từ proxy) - giữ message mặc định
+    }
+    throw new UsersApiError(String(res.status), msg, res.status, '');
+  }
+  return res.blob();
 }
 
 // ── Position limit baskets ──────────────────────────────────────────────────
@@ -597,11 +677,25 @@ export async function getLimitBasket(id: string, userId?: string): Promise<Posit
 export interface SaveLimitBasketInput {
   basket_code?: string;
   basket_name?: string;
+  /** 09-42: "diễn giải tên rổ chứng khoán". */
+  description?: string;
   nature?: string;
+  /** Ngày ISO `YYYY-MM-DD` (UI hiển thị DD/MM/YYYY). */
+  effective_date?: string;
+  expiry_date?: string;
   status?: string;
-  approval_status?: string;
-  maker_id?: string;
-  version_id: string;
+  /**
+   * 09-42: dòng "Hợp đồng hạn mức" ghi **qua PUT của rổ**.
+   * Gửi mảng = **thay toàn bộ** items của rổ; KHÔNG gửi key này = giữ nguyên.
+   * `individual_limit`/`corporate_limit` gửi **chuỗi** (số nguyên) — server parse.
+   */
+  items?: {
+    ref_type: 'COMMODITY' | 'CONTRACT';
+    ref_code: string;
+    individual_limit: string;
+    corporate_limit: string;
+  }[];
+  version_id?: string;
 }
 
 export async function saveLimitBasket(
@@ -616,6 +710,46 @@ export async function saveLimitBasket(
     base: PARAMS_API,
   });
   return data;
+}
+
+/**
+ * Xoá rổ hạn mức (09-42) — version-guard. Server trả 409 khi rổ còn dòng hạn
+ * mức hoặc đang được loại tài khoản dùng.
+ */
+export async function deleteLimitBasket(
+  id: string,
+  versionId: string,
+  userId?: string,
+): Promise<PositionLimitBasket> {
+  const { data } = await usersFetch<PositionLimitBasket>(`/limit-baskets/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    body: { version_id: versionId },
+    userId,
+    base: PARAMS_API,
+  });
+  return data;
+}
+
+/**
+ * Sinh mã rổ 4 chữ số **không trùng** (09-42) — server đảm bảo "không trùng
+ * trong hệ thống" (client tự chọn thì race).
+ */
+export async function nextLimitBasketCode(userId?: string): Promise<string> {
+  const { data } = await usersFetch<{ code: string }>('/limit-baskets/next-code', {
+    userId,
+    base: PARAMS_API,
+  });
+  return data.code;
+}
+
+/** Tải CSV rổ hạn mức **từ server** (09-42). */
+export async function exportLimitBasketsCsv(userId?: string): Promise<Blob> {
+  return fetchParamsCsv('/limit-baskets/export', userId);
+}
+
+/** Tải CSV danh sách hợp đồng hạn mức (09-42). */
+export async function exportLimitBasketItemsCsv(userId?: string): Promise<Blob> {
+  return fetchParamsCsv('/limit-basket-items/export', userId);
 }
 
 // ── Fee schedules ────────────────────────────────────────────────────────────
@@ -634,7 +768,7 @@ export async function getFeeSchedule(id: string, userId?: string): Promise<FeeSc
 }
 
 export interface FeeDetailInput {
-  id?: string;
+  /** 09-44: `id` do SERVER sinh ⇒ client KHÔNG gửi. */
   ref_type: 'COMMODITY' | 'CONTRACT';
   ref_code: string;
   /** Chuỗi decimal — KHÔNG gửi số JSON thô. */
@@ -648,17 +782,21 @@ export interface SaveFeeScheduleInput {
   nature?: string;
   scope?: string;
   calc_type?: string;
+  /** 09-44: "cách tính". */
+  calc_mode?: string;
   calc_basis?: string;
   channel?: string;
   order_side?: string;
   status?: string;
-  maker_id?: string;
   min_fee?: string;
   max_fee?: string;
   fee_value?: string;
+  /** Ngày ISO `YYYY-MM-DD` (UI hiển thị DD/MM/YYYY). */
+  effective_date?: string;
+  expiry_date?: string;
   /** `undefined` = giữ nguyên danh sách chi tiết; `[]` = xoá hết. */
   details?: FeeDetailInput[];
-  version_id: string;
+  version_id?: number;
 }
 
 export async function saveFeeSchedule(
@@ -673,6 +811,46 @@ export async function saveFeeSchedule(
     base: PARAMS_API,
   });
   return data;
+}
+
+/**
+ * Xoá biểu phí (09-44) — version-guard. Server trả 409 khi biểu phí còn dòng
+ * chi tiết.
+ */
+export async function deleteFeeSchedule(
+  id: string,
+  versionId: number,
+  userId?: string,
+): Promise<FeeSchedule> {
+  const { data } = await usersFetch<FeeSchedule>(`/fees/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    body: { version_id: versionId },
+    userId,
+    base: PARAMS_API,
+  });
+  return data;
+}
+
+/**
+ * Sinh mã biểu phí 4 chữ số **không trùng** (09-44) — server đảm bảo "không
+ * trùng trong hệ thống" (client tự chọn thì race).
+ */
+export async function nextFeeCode(userId?: string): Promise<string> {
+  const { data } = await usersFetch<{ code: string }>('/fees/next-code', {
+    userId,
+    base: PARAMS_API,
+  });
+  return data.code;
+}
+
+/** Tải CSV biểu phí **từ server** (09-44). */
+export async function exportFeeSchedulesCsv(userId?: string): Promise<Blob> {
+  return fetchParamsCsv('/fees/export', userId);
+}
+
+/** Tải CSV chi tiết biểu phí (09-44). */
+export async function exportFeeDetailsCsv(userId?: string): Promise<Blob> {
+  return fetchParamsCsv('/fee-details/export', userId);
 }
 
 // ── Approval queue ───────────────────────────────────────────────────────────
@@ -754,7 +932,8 @@ export interface AccountTypeConfig {
   status: string;
   maker_id: string;
   checker_id: string;
-  version_id: string;
+  /** 09-47: server trả `int64` ⇒ SỐ (chuỗi decimal chỉ dành cho 3 ngưỡng %). */
+  version_id: number;
 }
 
 export async function listCommodities(userId?: string): Promise<CommodityConfig[]> {
@@ -792,7 +971,6 @@ export interface SaveCommodityInput {
   price_limit_value?: string;
   trading_hours?: string;
   notes?: string;
-  maker_id?: string;
   version_id?: string;
 }
 
@@ -879,18 +1057,67 @@ export interface SaveAccountTypeInput {
   force_close_pct?: string;
   applicable_subtype?: string;
   status?: string;
-  maker_id?: string;
-  version_id?: string;
+  version_id?: number;
 }
 
+/**
+ * 09-47 — submit lane: `PUT` KHÔNG ghi `account_types` mà tạo GD 9999/9998
+ * chờ CHECKER duyệt ⇒ server trả về `ApprovalTransaction`.
+ */
 export async function saveAccountType(
   code: string,
   input: SaveAccountTypeInput,
   userId?: string,
-): Promise<AccountTypeConfig> {
-  const { data } = await usersFetch<AccountTypeConfig>(
+): Promise<ApprovalTransaction> {
+  const { data } = await usersFetch<ApprovalTransaction>(
     `/account-types/${encodeURIComponent(code)}`,
     { method: 'PUT', body: input, userId, base: PARAMS_API },
+  );
+  return data;
+}
+
+/** 09-47 D9 — submit GD 9997 (không xóa vật lý; duyệt ⇒ INACTIVE). */
+export async function deleteAccountType(
+  code: string,
+  userId?: string,
+): Promise<ApprovalTransaction> {
+  const { data } = await usersFetch<ApprovalTransaction>(
+    `/account-types/${encodeURIComponent(code)}`,
+    { method: 'DELETE', userId, base: PARAMS_API },
+  );
+  return data;
+}
+
+/** 09-47 — sinh mã tài khoản 4 chữ số không trùng (khuôn `nextFeeCode`). */
+export async function nextAccountTypeCode(userId?: string): Promise<string> {
+  const { data } = await usersFetch<{ code: string }>('/account-types/next-code', {
+    userId,
+    base: PARAMS_API,
+  });
+  return data.code;
+}
+
+/** 09-47 — CHECKER duyệt GD 9999/9998/9997 (SoD: Maker ≠ Checker). */
+export async function approveTransaction(
+  id: string,
+  userId?: string,
+): Promise<ApprovalTransaction> {
+  const { data } = await usersFetch<ApprovalTransaction>(
+    `/approvals/${encodeURIComponent(id)}/approve`,
+    { method: 'POST', userId, base: PARAMS_API },
+  );
+  return data;
+}
+
+/** 09-47 — CHECKER từ chối GD (`reason` bắt buộc). */
+export async function rejectTransaction(
+  id: string,
+  reason: string,
+  userId?: string,
+): Promise<ApprovalTransaction> {
+  const { data } = await usersFetch<ApprovalTransaction>(
+    `/approvals/${encodeURIComponent(id)}/reject`,
+    { method: 'POST', body: { reason }, userId, base: PARAMS_API },
   );
   return data;
 }

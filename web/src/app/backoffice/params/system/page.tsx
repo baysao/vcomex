@@ -8,20 +8,25 @@ import {
   createSystemParam,
   deleteSystemParam,
   exportSystemParamsCsv,
+  listPendingApprovals,
+  approveTransaction,
+  rejectTransaction,
   errText,
   UsersApiError,
   type SystemParameter,
+  type ApprovalTransaction,
 } from '@/lib/paramsApi';
+import { useBackoffice } from '../../context';
 
 /**
  * 09-25 Task 4 — màn Tham số hệ thống đọc `system_parameters` trên PostgreSQL.
  * 09-31 — dựng lại theo hình: ô tìm kiếm dưới mỗi header (lọc tại client), sửa
- * qua bút chì, kết xuất CSV. 09-34 — gỡ maker-checker: 4 cột (Thao tác | Tên tham
- * số | Giá trị | Mô tả), không còn cột Trạng thái / nút Duyệt; tạo/sửa hiệu lực
- * ngay, xoá là xoá thật.
+ * qua bút chì, kết xuất CSV.
  * 09-37 — **chuẩn hoá style theo FDS v2.0**: bỏ hết inline style/hex ⇒ dùng
  * class house `.bo-*` + token của `web/src/app/globals.css` (spec:
  * `docs/fcom-design-system-guidelines.md`; xem `LRN-2026-0024`).
+ * 09-50 — **Quy trình Duyệt inline (Maker-Checker SoD)**: Maker tạo/sửa/xoá gửi GD
+ * 9999/9998/9997 chờ duyệt; Checker thấy nút Duyệt / Từ chối inline trên từng dòng.
  *
  * Ghi tham số dùng optimistic lock: luôn gửi `version_id` của bản ghi **vừa đọc**.
  * Server trả 400 nếu thiếu, 409 nếu lệch ⇒ nếu có người khác sửa giữa lúc, màn báo
@@ -38,10 +43,13 @@ type Form =
   | { mode: 'edit'; key: string; value: string; desc: string; versionId: string };
 
 export default function SystemParamsPage() {
+  const { currentUserId, currentRole } = useBackoffice();
+  const canAct = currentRole !== 'ROLE_MAKER';
+
   const [rows, setRows] = useState<SystemParameter[]>([]);
   const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState<Message | null>(null);
-  const [filters, setFilters] = useState({ key: '', value: '', desc: '' });
+  const [filters, setFilters] = useState({ key: '', value: '', desc: '', status: '' });
 
   const [form, setForm] = useState<Form | null>(null);
   const [formErr, setFormErr] = useState<{ text: string; kind: 'error' | 'warn' } | null>(null);
@@ -49,19 +57,54 @@ export default function SystemParamsPage() {
   const [deletingKey, setDeletingKey] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
 
+  // 09-50: GD chờ duyệt cho system params — map entity_id → tx (để hiện badge + nút inline)
+  const [pendingTx, setPendingTx] = useState<Map<string, ApprovalTransaction>>(new Map());
+  const [actingId, setActingId] = useState<string | null>(null);
+  const [rejecting, setRejecting] = useState<ApprovalTransaction | null>(null);
+  const [rejectReason, setRejectReason] = useState('');
+  const [rejectErr, setRejectErr] = useState<string | null>(null);
+  const [submittingReject, setSubmittingReject] = useState(false);
+
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      // KHÔNG setMessage(null) ở đây (09-32): load chạy sau MỌI thao tác —
-      // tự xoá message sẽ làm banner thành công biến mất ngay (backlog 09-29).
-      // Lỗi tải vẫn set message như cũ.
-      setRows(await listSystemParams(undefined));
+      const [sysRows, txList] = await Promise.all([
+        listSystemParams(currentUserId || undefined),
+        listPendingApprovals(currentUserId || undefined),
+      ]);
+      const map = new Map<string, ApprovalTransaction>();
+      for (const tx of txList) {
+        if (tx.entity_type === 'SYSTEM_PARAM') {
+          map.set(tx.entity_id, tx);
+          if (!sysRows.some((r) => r.param_key === tx.entity_id)) {
+            let parsed: Record<string, unknown> = {};
+            try {
+              parsed = JSON.parse(tx.new_data || '{}') as Record<string, unknown>;
+            } catch {
+              // ignore json parse error
+            }
+            sysRows.unshift({
+              param_key: tx.entity_id,
+              param_value: String(parsed.param_value || ''),
+              description: String(parsed.description || ''),
+              data_type: 'STRING',
+              category: 'SYSTEM',
+              maker_id: tx.maker_id,
+              checker_id: '',
+              updated_at: tx.created_at,
+              version_id: '0',
+            });
+          }
+        }
+      }
+      setPendingTx(map);
+      setRows(sysRows);
     } catch (err) {
       setMessage({ text: errText(err), type: 'error' });
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [currentUserId]);
 
   useEffect(() => {
     void load();
@@ -142,7 +185,7 @@ export default function SystemParamsPage() {
           description: form.desc.trim(),
         });
         setForm(null);
-        setMessage({ text: `Đã tạo tham số ${key}`, type: 'success' });
+        setMessage({ text: `Đã gửi yêu cầu tạo tham số ${key} (chờ duyệt).`, type: 'success' });
         await load();
       } catch (err) {
         // 409 ở chế độ TẠO = mã đã tồn tại ⇒ lỗi NGƯỜI DÙNG (đỏ) + message server.
@@ -172,17 +215,10 @@ export default function SystemParamsPage() {
         version_id: form.versionId,
       });
       setForm(null);
-      setMessage({ text: `Đã cập nhật ${key}`, type: 'success' });
+      setMessage({ text: `Đã gửi yêu cầu cập nhật ${key} (chờ duyệt).`, type: 'success' });
       await load();
     } catch (err) {
-      // FDS §10.3: 409 (optimistic lock) không phải lỗi người dùng ⇒ banner CẢNH
-      // BÁO (vàng), không đỏ; modal giữ mở để người dùng thấy lý do.
       if (err instanceof UsersApiError && err.httpStatus === 409) {
-        // Server gộp HAI nguyên nhân vào cùng mã 409: version lệch (SỬA) và mã
-        // đã tồn tại (TẠO). Phân biệt bằng mode của form:
-        //   TẠO ⇒ lỗi NGƯỜI DÙNG (đỏ, phải đổi mã);
-        //   SỬA ⇒ xung đột phiên bản (vàng) + nạp lại `version_id` để bấm
-        //   "Chấp nhận" lần sau KHÔNG kẹt 409 mãi.
         setFormErr({ text: err.message || 'Dữ liệu đã thay đổi, đang tải lại...', kind: 'warn' });
         void refreshVersion(key);
         return;
@@ -199,12 +235,66 @@ export default function SystemParamsPage() {
     setMessage(null);
     try {
       await deleteSystemParam(p.param_key, p.version_id);
-      setMessage({ text: `Đã xoá tham số ${p.param_key}.`, type: 'success' });
+      setMessage({ text: `Đã gửi yêu cầu xoá tham số ${p.param_key} (chờ duyệt).`, type: 'success' });
       await load();
     } catch (err) {
       reportError(err);
     } finally {
       setDeletingKey(null);
+    }
+  };
+
+  const handleApprove = async (tx: ApprovalTransaction) => {
+    if (!window.confirm(`Duyệt GD ${tx.trans_code} cho tham số "${tx.entity_id}"?`)) return;
+    setActingId(tx.id);
+    setMessage(null);
+    try {
+      await approveTransaction(tx.id, currentUserId || undefined);
+      setMessage({ text: `Đã duyệt GD ${tx.trans_code} (${tx.entity_id}).`, type: 'success' });
+      await load();
+    } catch (err) {
+      if (err instanceof UsersApiError && err.httpStatus === 403) {
+        setMessage({ text: err.message || 'Bạn không có quyền duyệt yêu cầu này.', type: 'error' });
+      } else if (err instanceof UsersApiError && err.httpStatus === 409) {
+        setMessage({ text: err.message || 'Dữ liệu đã thay đổi, đang tải lại...', type: 'warn' });
+        void load();
+      } else {
+        setMessage({ text: errText(err), type: 'error' });
+      }
+    } finally {
+      setActingId(null);
+    }
+  };
+
+  const openReject = (tx: ApprovalTransaction) => {
+    setRejectErr(null);
+    setRejectReason('');
+    setRejecting(tx);
+  };
+
+  const submitReject = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!rejecting) return;
+    if (!rejectReason.trim()) {
+      setRejectErr('Lý do từ chối là bắt buộc.');
+      return;
+    }
+    setSubmittingReject(true);
+    setRejectErr(null);
+    try {
+      await rejectTransaction(rejecting.id, rejectReason.trim(), currentUserId || undefined);
+      setMessage({ text: `Đã từ chối GD ${rejecting.trans_code} (${rejecting.entity_id}).`, type: 'success' });
+      setRejecting(null);
+      await load();
+    } catch (err) {
+      if (err instanceof UsersApiError && err.httpStatus === 409) {
+        setRejectErr(err.message || 'Dữ liệu đã thay đổi, đang tải lại...');
+        void load();
+      } else {
+        setRejectErr(errText(err));
+      }
+    } finally {
+      setSubmittingReject(false);
     }
   };
 
@@ -227,15 +317,24 @@ export default function SystemParamsPage() {
     }
   };
 
+  const statusText = (key: string) => {
+    const tx = pendingTx.get(key);
+    if (!tx) return 'Hoạt động';
+    if (tx.trans_code === '9997') return 'Chờ duyệt (Xoá)';
+    if (tx.trans_code === '9998') return 'Chờ duyệt (Sửa)';
+    return 'Chờ duyệt (Thêm mới)';
+  };
+
   const needle = (s: string) => s.trim().toLowerCase();
   const filtered = rows.filter(
     (p) =>
       p.param_key.toLowerCase().includes(needle(filters.key)) &&
       (p.param_value || '').toLowerCase().includes(needle(filters.value)) &&
-      (p.description || '').toLowerCase().includes(needle(filters.desc)),
+      (p.description || '').toLowerCase().includes(needle(filters.desc)) &&
+      statusText(p.param_key).toLowerCase().includes(needle(filters.status)),
   );
 
-  const filterCell = (field: 'key' | 'value' | 'desc', label: string) => (
+  const filterCell = (field: 'key' | 'value' | 'desc' | 'status', label: string) => (
     <th style={{ padding: '0 16px 8px' }}>
       <input
         className="bo-field is-search"
@@ -268,8 +367,7 @@ export default function SystemParamsPage() {
           <h1 className="bo-title">THAM SỐ HỆ THỐNG (HDSD 2.2.5)</h1>
           <p className="bo-sub-sm">
             Khai báo tham số chung dùng cho toàn hệ thống (thuế, kỳ hạn, mặc định...){' '}
-            <span className="bo-cur">Ghi có khóa lạc quan</span> (gửi kèm version của bản ghi vừa
-            đọc); xoá là xoá thật.
+            <span className="bo-cur">Quy trình Duyệt 2 bước</span> (Maker submit, Checker duyệt inline).
           </p>
         </div>
       </div>
@@ -303,79 +401,116 @@ export default function SystemParamsPage() {
         <table className="bo-table">
           <thead>
             <tr>
-              <th style={{ width: 140 }}>Thao tác</th>
+              <th style={{ width: 180 }}>Thao tác</th>
               <th>Tên tham số</th>
               <th>Giá trị</th>
               <th>Mô tả</th>
+              <th>Trạng thái</th>
             </tr>
             <tr>
               <th style={{ padding: '0 16px 8px' }} />
               {filterCell('key', 'tên tham số')}
               {filterCell('value', 'giá trị')}
               {filterCell('desc', 'mô tả')}
+              {filterCell('status', 'trạng thái')}
             </tr>
           </thead>
           <tbody>
             {loading && (
               <tr>
-                <td colSpan={4} className="bo-empty">
+                <td colSpan={5} className="bo-empty">
                   Đang tải dữ liệu từ máy chủ...
                 </td>
               </tr>
             )}
             {!loading && rows.length === 0 && (
               <tr>
-                <td colSpan={4} className="bo-empty">
+                <td colSpan={5} className="bo-empty">
                   Chưa có tham số nào trong hệ thống.
                 </td>
               </tr>
             )}
             {!loading && rows.length > 0 && filtered.length === 0 && (
               <tr>
-                <td colSpan={4} className="bo-empty">
+                <td colSpan={5} className="bo-empty">
                   Không có dòng nào khớp bộ lọc.
                 </td>
               </tr>
             )}
             {!loading &&
-              filtered.map((p) => (
-                <tr key={p.param_key}>
-                  <td>
-                    <div className="bo-row">
-                      <button
-                        onClick={() => openEdit(p)}
-                        aria-label={`Sửa ${p.param_key}`}
-                        title="Sửa"
-                        className="bo-btn is-sm"
-                        style={{ minHeight: 28 }}
-                      >
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                          <path d="M12 20h9" />
-                          <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
-                        </svg>
-                      </button>
-                      <button
-                        onClick={() => void handleDelete(p)}
-                        disabled={deletingKey === p.param_key}
-                        aria-label={`Xoá ${p.param_key}`}
-                        title="Xoá"
-                        className="bo-btn is-sm down"
-                        style={{ minHeight: 28 }}
-                      >
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                          <path d="M3 6h18" />
-                          <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
-                          <path d="M10 11v6" />
-                          <path d="M14 11v6" />
-                        </svg>
-                      </button>
-                    </div>
-                  </td>
-                  <td className="bo-code-primary">{p.param_key}</td>
-                  <td className="tabular-nums">{p.param_value || '—'}</td>
-                  <td className="muted">{p.description || '—'}</td>
-                </tr>
-              ))}
+              filtered.map((p) => {
+                const tx = pendingTx.get(p.param_key);
+                return (
+                  <tr key={p.param_key}>
+                    <td>
+                      <div className="bo-row">
+                        <button
+                          onClick={() => openEdit(p)}
+                          disabled={!!tx}
+                          aria-label={`Sửa ${p.param_key}`}
+                          title={tx ? 'Đang chờ duyệt' : 'Sửa'}
+                          className="bo-btn is-sm"
+                          style={{ minHeight: 28 }}
+                        >
+                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                            <path d="M12 20h9" />
+                            <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
+                          </svg>
+                        </button>
+                        <button
+                          onClick={() => void handleDelete(p)}
+                          disabled={!!tx || deletingKey === p.param_key}
+                          aria-label={`Xoá ${p.param_key}`}
+                          title={tx ? 'Đang chờ duyệt' : 'Xoá'}
+                          className="bo-btn is-sm down"
+                          style={{ minHeight: 28 }}
+                        >
+                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                            <path d="M3 6h18" />
+                            <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+                            <path d="M10 11v6" />
+                            <path d="M14 11v6" />
+                          </svg>
+                        </button>
+                        {canAct && tx && (
+                          <>
+                            <button
+                              onClick={() => void handleApprove(tx)}
+                              disabled={actingId === tx.id}
+                              aria-label={`Duyệt ${tx.entity_id}`}
+                              title="Duyệt"
+                              className="bo-btn is-sm is-primary"
+                              style={{ minHeight: 28 }}
+                            >
+                              Duyệt
+                            </button>
+                            <button
+                              onClick={() => openReject(tx)}
+                              disabled={actingId === tx.id}
+                              aria-label={`Từ chối ${tx.entity_id}`}
+                              title="Từ chối"
+                              className="bo-btn is-sm down"
+                              style={{ minHeight: 28 }}
+                            >
+                              Từ chối
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </td>
+                    <td className="bo-code-primary">{p.param_key}</td>
+                    <td className="tabular-nums">{p.param_value || '—'}</td>
+                    <td className="muted">{p.description || '—'}</td>
+                    <td>
+                      {tx ? (
+                        <span className="bo-pill is-warn">{statusText(p.param_key)}</span>
+                      ) : (
+                        <span className="bo-pill is-ok">Hoạt động</span>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
           </tbody>
         </table>
       </div>
@@ -436,7 +571,7 @@ export default function SystemParamsPage() {
               </div>
 
               {form.mode === 'edit' && (
-                <div className="bo-micro">Lưu thay đổi sẽ áp dụng ngay giá trị mới.</div>
+                <div className="bo-micro">Lưu thay đổi sẽ gửi yêu cầu duyệt tới Checker.</div>
               )}
 
               {formErr && (
@@ -459,6 +594,57 @@ export default function SystemParamsPage() {
                 </button>
                 <button type="submit" disabled={submitting} className="bo-btn is-primary is-lg">
                   {submitting ? 'Đang lưu...' : 'Chấp nhận'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {rejecting && (
+        <div className="modal-overlay">
+          <div className="modal-card">
+            <h3 className="bo-h4">
+              Từ chối giao dịch {rejecting.trans_code} ({rejecting.entity_id})
+            </h3>
+            <form onSubmit={submitReject} className="bo-stack-sm">
+              <div>
+                <label htmlFor="reject-reason" className="bo-label">
+                  Lý do từ chối (*)
+                </label>
+                <textarea
+                  id="reject-reason"
+                  className="bo-field"
+                  rows={3}
+                  required
+                  autoFocus
+                  value={rejectReason}
+                  onChange={(e) => setRejectReason(e.target.value)}
+                  placeholder="Nhập lý do từ chối yêu cầu..."
+                />
+              </div>
+
+              {rejectErr && (
+                <div role="alert" className="bo-banner is-err">
+                  {rejectErr}
+                </div>
+              )}
+
+              <div className="bo-row" style={{ justifyContent: 'flex-end' }}>
+                <button
+                  type="button"
+                  onClick={() => setRejecting(null)}
+                  disabled={submittingReject}
+                  className="bo-btn is-ghost"
+                >
+                  Đóng
+                </button>
+                <button
+                  type="submit"
+                  disabled={submittingReject}
+                  className="bo-btn down is-lg"
+                >
+                  {submittingReject ? 'Đang từ chối...' : 'Từ chối'}
                 </button>
               </div>
             </form>

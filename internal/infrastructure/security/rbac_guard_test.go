@@ -183,3 +183,54 @@ func TestRBACGuard_EnforceDynamic(t *testing.T) {
 	assert.Contains(t, err.Error(), "denied action")
 }
 
+// 09-46: token thật mang từ vựng A (backoffice_users.role =
+// ADMIN/CHECKER/MAKER/RISK_MANAGER). Trước khi thêm alias, Enforce trả
+// "unknown role" 403 cho MỌI token thật — phân quyền chết lặng lẽ vì test
+// tự đặt header theo từ vựng B (ROLE_*).
+func TestRBACGuard_TuVungTokenThatVaoRoleLevel(t *testing.T) {
+	cases := []struct {
+		name      string
+		role      string
+		action    string
+		wantAllow bool
+	}{
+		{"tu vung A ADMIN duoc UPDATE", "ADMIN", ActionUpdate, true},
+		{"tu vung A CHECKER duoc UPDATE", "CHECKER", ActionUpdate, true},
+		{"tu vung A MAKER bi chan UPDATE", "MAKER", ActionUpdate, false},
+		{"tu vung A RISK_MANAGER duoc MANAGE", "RISK_MANAGER", ActionManage, true},
+		{"tu vung A MAKER van duoc VIEW", "MAKER", ActionView, true},
+		// Từ vựng B (Role*) phải giữ nguyên hành vi — không hồi quy.
+		{"tu vung B ROLE_CHECKER duoc UPDATE", RoleChecker, ActionUpdate, true},
+		{"tu vung B ROLE_MAKER bi chan UPDATE", RoleMaker, ActionUpdate, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			logger := &mockAuditLogger{}
+			guard := NewRBACGuard(logger)
+			err := guard.Enforce(Actor{UserID: "u1", Role: tc.role}, tc.action, "params/system")
+			if tc.wantAllow {
+				assert.NoError(t, err)
+				assert.Empty(t, logger.entries)
+			} else {
+				require.Error(t, err)
+				assert.ErrorIs(t, err, ErrForbidden)
+				require.Len(t, logger.entries, 1, "vi phạm phải ghi SEV-1")
+				assert.Equal(t, "SEV-1", logger.entries[0].Severity)
+			}
+		})
+	}
+}
+
+// Role lạ = 403 + SEV-1 UNKNOWN_ROLE (không im lặng bỏ qua).
+func TestRBACGuard_RoleLa403VaSEV1(t *testing.T) {
+	logger := &mockAuditLogger{}
+	guard := NewRBACGuard(logger)
+
+	err := guard.Enforce(Actor{UserID: "u9", Role: "GHOST_ROLE"}, ActionUpdate, "params/system")
+	require.Error(t, err)
+	assert.ErrorIs(t, err, ErrForbidden)
+	assert.Contains(t, err.Error(), "unknown role")
+	require.Len(t, logger.entries, 1)
+	assert.Equal(t, "UNKNOWN_ROLE", logger.entries[0].ViolationType)
+	assert.Equal(t, "SEV-1", logger.entries[0].Severity)
+}
