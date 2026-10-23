@@ -205,10 +205,16 @@ func (s *ProductConfigService) ApproveTransaction(ctx context.Context, txID stri
 		if err := json.Unmarshal([]byte(tx.NewData), &basket); err != nil {
 			return err
 		}
-		basket.CheckerID = actor.UserID
-		basket.ApprovalStatus = "ACTIVE"
-		if err := s.repo.SaveMarginBasket(ctx, &basket); err != nil {
-			return err
+		if tx.TransCode == entity.TransCodeDelete {
+			if err := s.repo.DeleteMarginBasket(ctx, basket.ID, basket.VersionID); err != nil {
+				return err
+			}
+		} else {
+			basket.CheckerID = actor.UserID
+			basket.ApprovalStatus = "ACTIVE"
+			if err := s.repo.SaveMarginBasket(ctx, &basket); err != nil {
+				return err
+			}
 		}
 
 	case "LIMIT_BASKET":
@@ -216,10 +222,16 @@ func (s *ProductConfigService) ApproveTransaction(ctx context.Context, txID stri
 		if err := json.Unmarshal([]byte(tx.NewData), &basket); err != nil {
 			return err
 		}
-		basket.CheckerID = actor.UserID
-		basket.ApprovalStatus = "ACTIVE"
-		if err := s.repo.SaveLimitBasket(ctx, &basket); err != nil {
-			return err
+		if tx.TransCode == entity.TransCodeDelete {
+			if err := s.repo.DeleteLimitBasket(ctx, basket.ID, basket.VersionID); err != nil {
+				return err
+			}
+		} else {
+			basket.CheckerID = actor.UserID
+			basket.ApprovalStatus = "ACTIVE"
+			if err := s.repo.SaveLimitBasket(ctx, &basket); err != nil {
+				return err
+			}
 		}
 
 	case "FEE_SCHEDULE":
@@ -227,10 +239,16 @@ func (s *ProductConfigService) ApproveTransaction(ctx context.Context, txID stri
 		if err := json.Unmarshal([]byte(tx.NewData), &fee); err != nil {
 			return err
 		}
-		fee.CheckerID = actor.UserID
-		fee.Status = "ACTIVE"
-		if err := s.repo.SaveFeeSchedule(ctx, &fee); err != nil {
-			return err
+		if tx.TransCode == entity.TransCodeDelete {
+			if err := s.repo.DeleteFeeSchedule(ctx, fee.ID, fee.VersionID); err != nil {
+				return err
+			}
+		} else {
+			fee.CheckerID = actor.UserID
+			fee.Status = "ACTIVE"
+			if err := s.repo.SaveFeeSchedule(ctx, &fee); err != nil {
+				return err
+			}
 		}
 
 	case "ACCOUNT_TYPE":

@@ -585,8 +585,8 @@ export async function saveMarginBasket(
   id: string,
   input: SaveMarginBasketInput,
   userId?: string,
-): Promise<MarginRatioBasket> {
-  const { data } = await usersFetch<MarginRatioBasket>(`/margin-baskets/${encodeURIComponent(id)}`, {
+): Promise<ApprovalTransaction> {
+  const { data } = await usersFetch<ApprovalTransaction>(`/margin-baskets/${encodeURIComponent(id)}`, {
     method: 'PUT',
     body: input,
     userId,
@@ -596,15 +596,14 @@ export async function saveMarginBasket(
 }
 
 /**
- * Xoá rổ hệ số ký quỹ (09-41) — version-guard. Server trả 409 khi rổ còn dòng
- * hợp đồng ký quỹ hoặc đang được loại tài khoản dùng.
+ * Xoá rổ hệ số ký quỹ (09-41, 09-51) — chuyển sang submit approval.
  */
 export async function deleteMarginBasket(
   id: string,
   versionId: string,
   userId?: string,
-): Promise<MarginRatioBasket> {
-  const { data } = await usersFetch<MarginRatioBasket>(`/margin-baskets/${encodeURIComponent(id)}`, {
+): Promise<ApprovalTransaction> {
+  const { data } = await usersFetch<ApprovalTransaction>(`/margin-baskets/${encodeURIComponent(id)}`, {
     method: 'DELETE',
     body: { version_id: versionId },
     userId,
@@ -702,8 +701,8 @@ export async function saveLimitBasket(
   id: string,
   input: SaveLimitBasketInput,
   userId?: string,
-): Promise<PositionLimitBasket> {
-  const { data } = await usersFetch<PositionLimitBasket>(`/limit-baskets/${encodeURIComponent(id)}`, {
+): Promise<ApprovalTransaction> {
+  const { data } = await usersFetch<ApprovalTransaction>(`/limit-baskets/${encodeURIComponent(id)}`, {
     method: 'PUT',
     body: input,
     userId,
@@ -713,15 +712,14 @@ export async function saveLimitBasket(
 }
 
 /**
- * Xoá rổ hạn mức (09-42) — version-guard. Server trả 409 khi rổ còn dòng hạn
- * mức hoặc đang được loại tài khoản dùng.
+ * Xoá rổ hạn mức (09-42, 09-51) — chuyển sang submit approval.
  */
 export async function deleteLimitBasket(
   id: string,
   versionId: string,
   userId?: string,
-): Promise<PositionLimitBasket> {
-  const { data } = await usersFetch<PositionLimitBasket>(`/limit-baskets/${encodeURIComponent(id)}`, {
+): Promise<ApprovalTransaction> {
+  const { data } = await usersFetch<ApprovalTransaction>(`/limit-baskets/${encodeURIComponent(id)}`, {
     method: 'DELETE',
     body: { version_id: versionId },
     userId,
@@ -803,8 +801,8 @@ export async function saveFeeSchedule(
   id: string,
   input: SaveFeeScheduleInput,
   userId?: string,
-): Promise<FeeSchedule> {
-  const { data } = await usersFetch<FeeSchedule>(`/fees/${encodeURIComponent(id)}`, {
+): Promise<ApprovalTransaction> {
+  const { data } = await usersFetch<ApprovalTransaction>(`/fees/${encodeURIComponent(id)}`, {
     method: 'PUT',
     body: input,
     userId,
@@ -814,15 +812,14 @@ export async function saveFeeSchedule(
 }
 
 /**
- * Xoá biểu phí (09-44) — version-guard. Server trả 409 khi biểu phí còn dòng
- * chi tiết.
+ * Xoá biểu phí (09-44, 09-51) — chuyển sang submit approval.
  */
 export async function deleteFeeSchedule(
   id: string,
   versionId: number,
   userId?: string,
-): Promise<FeeSchedule> {
-  const { data } = await usersFetch<FeeSchedule>(`/fees/${encodeURIComponent(id)}`, {
+): Promise<ApprovalTransaction> {
+  const { data } = await usersFetch<ApprovalTransaction>(`/fees/${encodeURIComponent(id)}`, {
     method: 'DELETE',
     body: { version_id: versionId },
     userId,

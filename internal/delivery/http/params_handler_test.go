@@ -1288,24 +1288,32 @@ func TestMarginBasket_ValidatesFields(t *testing.T) {
 		})
 	}
 
-	// Body hợp lệ ⇒ 201.
+	// Body hợp lệ ⇒ 201 (Submit PENDING) -> Checker duyệt -> ACTIVE trong repo.
 	mux, repo := newParamsTestMuxWithRepo()
 	seedMarginContract(t, repo, "ZTSTC41")
 	code, _, resp := paramsCall(t, mux, "PUT", "/api/v1/backoffice/params/margin-baskets/0019",
-		marginBasketValidBody(), "maker-1", entity.UserRoleChecker)
+		marginBasketValidBody(), "maker-1", entity.UserRoleMaker)
 	if code != http.StatusCreated {
 		t.Fatalf("tao ro hop le: status = %d, want 201 (body %v)", code, resp)
 	}
-	data, _ := resp["data"].(map[string]any)
-	if got, _ := data["maker_id"].(string); got != "maker-1" {
+	tx, _ := resp["data"].(map[string]any)
+	if got, _ := tx["maker_id"].(string); got != "maker-1" {
 		t.Fatalf("maker_id = %q, want maker-1 (actor)", got)
 	}
-	if got, _ := data["approval_status"].(string); got != "ACTIVE" {
-		t.Fatalf("approval_status = %q, want ACTIVE (09-46: bỏ luong duyet, ro moi = mac dinh DB)", got)
+	if got, _ := tx["status"].(string); got != "PENDING" {
+		t.Fatalf("status = %q, want PENDING", got)
 	}
-	items, _ := data["items"].([]any)
-	if len(items) != 1 {
-		t.Fatalf("items = %d, want 1", len(items))
+	txID, _ := tx["id"].(string)
+	paramsCall(t, mux, "POST", "/api/v1/backoffice/params/approvals/"+txID+"/approve", nil, "checker-1", entity.UserRoleChecker)
+	row, err := repo.GetMarginBasket(context.Background(), "0019")
+	if err != nil {
+		t.Fatalf("sau duyet ro phai co trong repo: %v", err)
+	}
+	if row.ApprovalStatus != "ACTIVE" {
+		t.Fatalf("approval_status = %q, want ACTIVE", row.ApprovalStatus)
+	}
+	if len(row.Items) != 1 {
+		t.Fatalf("items = %d, want 1", len(row.Items))
 	}
 }
 
@@ -1314,13 +1322,16 @@ func TestMarginBasket_DeleteValidation(t *testing.T) {
 	mux, repo := newParamsTestMuxWithRepo()
 	seedMarginContract(t, repo, "ZTSTC41")
 	_, _, created := paramsCall(t, mux, "PUT", "/api/v1/backoffice/params/margin-baskets/0019",
-		marginBasketValidBody(), "maker-1", entity.UserRoleChecker)
-	data, _ := created["data"].(map[string]any)
-	version, _ := data["version_id"].(float64)
+		marginBasketValidBody(), "maker-1", entity.UserRoleMaker)
+	tx, _ := created["data"].(map[string]any)
+	txID, _ := tx["id"].(string)
+	paramsCall(t, mux, "POST", "/api/v1/backoffice/params/approvals/"+txID+"/approve", nil, "checker-1", entity.UserRoleChecker)
+	row, _ := repo.GetMarginBasket(context.Background(), "0019")
+	version := float64(row.VersionID)
 
 	// Rổ còn items ⇒ 409.
 	code, _, resp := paramsCall(t, mux, "DELETE", "/api/v1/backoffice/params/margin-baskets/0019",
-		map[string]any{"version_id": version}, "maker-1", entity.UserRoleChecker)
+		map[string]any{"version_id": version}, "maker-1", entity.UserRoleMaker)
 	if code != http.StatusConflict {
 		t.Fatalf("xoá ro con items: status = %d, want 409 (body %v)", code, resp)
 	}
@@ -1330,36 +1341,43 @@ func TestMarginBasket_DeleteValidation(t *testing.T) {
 
 	// Thiếu version ⇒ 400.
 	code, _, _ = paramsCall(t, mux, "DELETE", "/api/v1/backoffice/params/margin-baskets/0019",
-		nil, "maker-1", entity.UserRoleChecker)
+		nil, "maker-1", entity.UserRoleMaker)
 	if code != http.StatusBadRequest {
 		t.Fatalf("xoá thieu version: status = %d, want 400", code)
 	}
 	// Sai version ⇒ 409.
 	code, _, _ = paramsCall(t, mux, "DELETE", "/api/v1/backoffice/params/margin-baskets/0019",
-		map[string]any{"version_id": 99}, "maker-1", entity.UserRoleChecker)
+		map[string]any{"version_id": 99}, "maker-1", entity.UserRoleMaker)
 	if code != http.StatusConflict {
 		t.Fatalf("xoá sai version: status = %d, want 409", code)
 	}
 	// Mã không có ⇒ 404.
 	code, _, _ = paramsCall(t, mux, "DELETE", "/api/v1/backoffice/params/margin-baskets/0099",
-		map[string]any{"version_id": 1}, "maker-1", entity.UserRoleChecker)
+		map[string]any{"version_id": 1}, "maker-1", entity.UserRoleMaker)
 	if code != http.StatusNotFound {
 		t.Fatalf("xoá mã lạ: status = %d, want 404", code)
 	}
 
-	// Bỏ items (gửi mảng rỗng) rồi xoá ⇒ 200 + GET lại ⇒ 404.
+	// Bỏ items (gửi mảng rỗng) -> duyệt -> rồi xoá -> duyệt xoá -> 404.
 	empty := marginBasketValidBody()
 	empty["items"] = []map[string]any{}
 	empty["version_id"] = version
 	_, _, upd := paramsCall(t, mux, "PUT", "/api/v1/backoffice/params/margin-baskets/0019", empty,
-		"maker-1", entity.UserRoleChecker)
-	udata, _ := upd["data"].(map[string]any)
-	uversion, _ := udata["version_id"].(float64)
-	code, _, _ = paramsCall(t, mux, "DELETE", "/api/v1/backoffice/params/margin-baskets/0019",
-		map[string]any{"version_id": uversion}, "maker-1", entity.UserRoleChecker)
+		"maker-1", entity.UserRoleMaker)
+	txUpd, _ := upd["data"].(map[string]any)
+	txUpdID, _ := txUpd["id"].(string)
+	paramsCall(t, mux, "POST", "/api/v1/backoffice/params/approvals/"+txUpdID+"/approve", nil, "checker-1", entity.UserRoleChecker)
+	rowUpd, _ := repo.GetMarginBasket(context.Background(), "0019")
+
+	code, _, delResp := paramsCall(t, mux, "DELETE", "/api/v1/backoffice/params/margin-baskets/0019",
+		map[string]any{"version_id": float64(rowUpd.VersionID)}, "maker-1", entity.UserRoleMaker)
 	if code != http.StatusOK {
-		t.Fatalf("xoá ro (đã bỏ items): status = %d, want 200", code)
+		t.Fatalf("submit xoá ro: status = %d, want 200", code)
 	}
+	txDel, _ := delResp["data"].(map[string]any)
+	txDelID, _ := txDel["id"].(string)
+	paramsCall(t, mux, "POST", "/api/v1/backoffice/params/approvals/"+txDelID+"/approve", nil, "checker-1", entity.UserRoleChecker)
+
 	code, _, _ = paramsCall(t, mux, "GET", "/api/v1/backoffice/params/margin-baskets/0019", nil,
 		"admin-1", entity.UserRoleAdmin)
 	if code != http.StatusNotFound {
@@ -1398,8 +1416,11 @@ func TestMarginBasket_ExportCSV(t *testing.T) {
 	mux, repo := newParamsTestMuxWithRepo()
 	seedContractCommodity(t, repo, "ZTS")
 	seedMarginContract(t, repo, "ZTSTC41")
-	paramsCall(t, mux, "PUT", "/api/v1/backoffice/params/margin-baskets/0019",
+	_, _, putResp := paramsCall(t, mux, "PUT", "/api/v1/backoffice/params/margin-baskets/0019",
 		marginBasketValidBody(), "maker-1", entity.UserRoleChecker)
+	tx, _ := putResp["data"].(map[string]any)
+	txID, _ := tx["id"].(string)
+	paramsCall(t, mux, "POST", "/api/v1/backoffice/params/approvals/"+txID+"/approve", nil, "checker-1", entity.UserRoleChecker)
 
 	req := httptest.NewRequest("GET", "/api/v1/backoffice/params/margin-baskets/export", nil)
 	rr := httptest.NewRecorder()
@@ -1520,28 +1541,35 @@ func TestLimitBasket_ValidatesFields(t *testing.T) {
 		})
 	}
 
-	// Body hợp lệ ⇒ 201.
+	// Body hợp lệ ⇒ 201 (Submit PENDING) -> Checker duyệt -> ACTIVE trong repo.
 	mux, repo := newParamsTestMuxWithRepo()
 	seedLimitRefs(t, repo)
 	code, _, resp := paramsCall(t, mux, "PUT", "/api/v1/backoffice/params/limit-baskets/0019",
-		limitBasketValidBody(), "maker-1", entity.UserRoleChecker)
+		limitBasketValidBody(), "maker-1", entity.UserRoleMaker)
 	if code != http.StatusCreated {
 		t.Fatalf("tạo rổ hợp lệ: status = %d, want 201 (body %v)", code, resp)
 	}
-	data, _ := resp["data"].(map[string]any)
-	if got, _ := data["maker_id"].(string); got != "maker-1" {
+	tx, _ := resp["data"].(map[string]any)
+	if got, _ := tx["maker_id"].(string); got != "maker-1" {
 		t.Fatalf("maker_id = %q, want maker-1 (actor, không lấy từ body)", got)
 	}
-	if got, _ := data["approval_status"].(string); got != "ACTIVE" {
-		t.Fatalf("approval_status = %q, want ACTIVE (09-46: bỏ luong duyet, ro moi = mac dinh DB)", got)
+	if got, _ := tx["status"].(string); got != "PENDING" {
+		t.Fatalf("status = %q, want PENDING", got)
 	}
-	items, _ := data["items"].([]any)
-	if len(items) != 1 {
-		t.Fatalf("items = %d, want 1", len(items))
+	txID, _ := tx["id"].(string)
+	paramsCall(t, mux, "POST", "/api/v1/backoffice/params/approvals/"+txID+"/approve", nil, "checker-1", entity.UserRoleChecker)
+	row, err := repo.GetLimitBasket(context.Background(), "0019")
+	if err != nil {
+		t.Fatalf("sau duyệt rổ phải có trong repo: %v", err)
 	}
-	item, _ := items[0].(map[string]any)
-	if got, _ := item["id"].(string); got != "0019-COMMODITY-ZTSTH41" {
-		t.Fatalf("item id = %q, want 0019-COMMODITY-ZTSTH41 (server sinh)", got)
+	if row.ApprovalStatus != "ACTIVE" {
+		t.Fatalf("approval_status = %q, want ACTIVE", row.ApprovalStatus)
+	}
+	if len(row.Items) != 1 {
+		t.Fatalf("items = %d, want 1", len(row.Items))
+	}
+	if row.Items[0].ID != "0019-COMMODITY-ZTSTH41" {
+		t.Fatalf("item id = %q, want 0019-COMMODITY-ZTSTH41", row.Items[0].ID)
 	}
 }
 
@@ -1550,13 +1578,16 @@ func TestLimitBasket_DeleteValidation(t *testing.T) {
 	mux, repo := newParamsTestMuxWithRepo()
 	seedLimitRefs(t, repo)
 	_, _, created := paramsCall(t, mux, "PUT", "/api/v1/backoffice/params/limit-baskets/0019",
-		limitBasketValidBody(), "maker-1", entity.UserRoleChecker)
-	data, _ := created["data"].(map[string]any)
-	version, _ := data["version_id"].(float64)
+		limitBasketValidBody(), "maker-1", entity.UserRoleMaker)
+	tx, _ := created["data"].(map[string]any)
+	txID, _ := tx["id"].(string)
+	paramsCall(t, mux, "POST", "/api/v1/backoffice/params/approvals/"+txID+"/approve", nil, "checker-1", entity.UserRoleChecker)
+	row, _ := repo.GetLimitBasket(context.Background(), "0019")
+	version := float64(row.VersionID)
 
 	// Rổ còn dòng hạn mức ⇒ 409.
 	code, _, resp := paramsCall(t, mux, "DELETE", "/api/v1/backoffice/params/limit-baskets/0019",
-		map[string]any{"version_id": version}, "maker-1", entity.UserRoleChecker)
+		map[string]any{"version_id": version}, "maker-1", entity.UserRoleMaker)
 	if code != http.StatusConflict {
 		t.Fatalf("xoá rổ còn items: status = %d, want 409 (body %v)", code, resp)
 	}
@@ -1566,36 +1597,43 @@ func TestLimitBasket_DeleteValidation(t *testing.T) {
 
 	// Thiếu version ⇒ 400.
 	code, _, _ = paramsCall(t, mux, "DELETE", "/api/v1/backoffice/params/limit-baskets/0019",
-		nil, "maker-1", entity.UserRoleChecker)
+		nil, "maker-1", entity.UserRoleMaker)
 	if code != http.StatusBadRequest {
 		t.Fatalf("xoá thiếu version: status = %d, want 400", code)
 	}
 	// Sai version ⇒ 409.
 	code, _, _ = paramsCall(t, mux, "DELETE", "/api/v1/backoffice/params/limit-baskets/0019",
-		map[string]any{"version_id": 99}, "maker-1", entity.UserRoleChecker)
+		map[string]any{"version_id": 99}, "maker-1", entity.UserRoleMaker)
 	if code != http.StatusConflict {
 		t.Fatalf("xoá sai version: status = %d, want 409", code)
 	}
 	// Mã không có ⇒ 404.
 	code, _, _ = paramsCall(t, mux, "DELETE", "/api/v1/backoffice/params/limit-baskets/0099",
-		map[string]any{"version_id": 1}, "maker-1", entity.UserRoleChecker)
+		map[string]any{"version_id": 1}, "maker-1", entity.UserRoleMaker)
 	if code != http.StatusNotFound {
 		t.Fatalf("xoá mã lạ: status = %d, want 404", code)
 	}
 
-	// Bỏ items (gửi mảng rỗng) rồi xoá ⇒ 200 + GET lại ⇒ 404.
+	// Bỏ items (gửi mảng rỗng) -> duyệt -> rồi xoá -> duyệt xoá -> 404.
 	empty := limitBasketValidBody()
 	empty["items"] = []map[string]any{}
 	empty["version_id"] = version
 	_, _, upd := paramsCall(t, mux, "PUT", "/api/v1/backoffice/params/limit-baskets/0019", empty,
-		"maker-1", entity.UserRoleChecker)
-	udata, _ := upd["data"].(map[string]any)
-	uversion, _ := udata["version_id"].(float64)
-	code, _, _ = paramsCall(t, mux, "DELETE", "/api/v1/backoffice/params/limit-baskets/0019",
-		map[string]any{"version_id": uversion}, "maker-1", entity.UserRoleChecker)
+		"maker-1", entity.UserRoleMaker)
+	txUpd, _ := upd["data"].(map[string]any)
+	txUpdID, _ := txUpd["id"].(string)
+	paramsCall(t, mux, "POST", "/api/v1/backoffice/params/approvals/"+txUpdID+"/approve", nil, "checker-1", entity.UserRoleChecker)
+	rowUpd, _ := repo.GetLimitBasket(context.Background(), "0019")
+
+	code, _, delResp := paramsCall(t, mux, "DELETE", "/api/v1/backoffice/params/limit-baskets/0019",
+		map[string]any{"version_id": float64(rowUpd.VersionID)}, "maker-1", entity.UserRoleMaker)
 	if code != http.StatusOK {
-		t.Fatalf("xoá rổ (đã bỏ items): status = %d, want 200", code)
+		t.Fatalf("submit xoá rổ: status = %d, want 200", code)
 	}
+	txDel, _ := delResp["data"].(map[string]any)
+	txDelID, _ := txDel["id"].(string)
+	paramsCall(t, mux, "POST", "/api/v1/backoffice/params/approvals/"+txDelID+"/approve", nil, "checker-1", entity.UserRoleChecker)
+
 	code, _, _ = paramsCall(t, mux, "GET", "/api/v1/backoffice/params/limit-baskets/0019", nil,
 		"admin-1", entity.UserRoleAdmin)
 	if code != http.StatusNotFound {
@@ -1608,9 +1646,12 @@ func TestLimitBasket_ItemsNotWipedWhenKeyAbsent(t *testing.T) {
 	mux, repo := newParamsTestMuxWithRepo()
 	seedLimitRefs(t, repo)
 	_, _, created := paramsCall(t, mux, "PUT", "/api/v1/backoffice/params/limit-baskets/0019",
-		limitBasketValidBody(), "maker-1", entity.UserRoleChecker)
-	data, _ := created["data"].(map[string]any)
-	version, _ := data["version_id"].(float64)
+		limitBasketValidBody(), "maker-1", entity.UserRoleMaker)
+	tx, _ := created["data"].(map[string]any)
+	txID, _ := tx["id"].(string)
+	paramsCall(t, mux, "POST", "/api/v1/backoffice/params/approvals/"+txID+"/approve", nil, "checker-1", entity.UserRoleChecker)
+	row, _ := repo.GetLimitBasket(context.Background(), "0019")
+	version := float64(row.VersionID)
 
 	// Sửa header, KHÔNG gửi key `items`.
 	body := limitBasketValidBody()
@@ -1618,14 +1659,17 @@ func TestLimitBasket_ItemsNotWipedWhenKeyAbsent(t *testing.T) {
 	body["basket_name"] = "Rổ hạn mức đã sửa"
 	body["version_id"] = version
 	code, _, resp := paramsCall(t, mux, "PUT", "/api/v1/backoffice/params/limit-baskets/0019", body,
-		"maker-1", entity.UserRoleChecker)
+		"maker-1", entity.UserRoleMaker)
 	if code != http.StatusOK {
 		t.Fatalf("sửa rổ: status = %d, want 200 (body %v)", code, resp)
 	}
-	udata, _ := resp["data"].(map[string]any)
-	items, _ := udata["items"].([]any)
-	if len(items) != 1 {
-		t.Fatalf("items sau khi sửa header = %d, want 1 (KHÔNG được xoá sạch)", len(items))
+	txEdit, _ := resp["data"].(map[string]any)
+	txEditID, _ := txEdit["id"].(string)
+	paramsCall(t, mux, "POST", "/api/v1/backoffice/params/approvals/"+txEditID+"/approve", nil, "checker-1", entity.UserRoleChecker)
+
+	rowAfter, _ := repo.GetLimitBasket(context.Background(), "0019")
+	if len(rowAfter.Items) != 1 {
+		t.Fatalf("items sau khi sửa header = %d, want 1 (KHÔNG được xoá sạch)", len(rowAfter.Items))
 	}
 }
 
@@ -1658,8 +1702,11 @@ func TestLimitBasket_NextCode(t *testing.T) {
 func TestLimitBasket_ExportCSV(t *testing.T) {
 	mux, repo := newParamsTestMuxWithRepo()
 	seedLimitRefs(t, repo)
-	paramsCall(t, mux, "PUT", "/api/v1/backoffice/params/limit-baskets/0019",
+	_, _, putResp := paramsCall(t, mux, "PUT", "/api/v1/backoffice/params/limit-baskets/0019",
 		limitBasketValidBody(), "maker-1", entity.UserRoleChecker)
+	tx, _ := putResp["data"].(map[string]any)
+	txID, _ := tx["id"].(string)
+	paramsCall(t, mux, "POST", "/api/v1/backoffice/params/approvals/"+txID+"/approve", nil, "checker-1", entity.UserRoleChecker)
 
 	req := httptest.NewRequest("GET", "/api/v1/backoffice/params/limit-baskets/export", nil)
 	rr := httptest.NewRecorder()
@@ -1788,29 +1835,35 @@ func TestFeeSchedule_ValidatesFields(t *testing.T) {
 		})
 	}
 
-	// Body hợp lệ ⇒ 201.
+	// Body hợp lệ ⇒ 201 (Submit PENDING) -> Checker duyệt -> ACTIVE trong repo.
 	mux, repo := newParamsTestMuxWithRepo()
 	seedFeeRefs(t, repo)
 	code, _, resp := paramsCall(t, mux, "PUT", "/api/v1/backoffice/params/fees/0011",
-		feeValidBody(), "maker-1", entity.UserRoleChecker)
+		feeValidBody(), "maker-1", entity.UserRoleMaker)
 	if code != http.StatusCreated {
 		t.Fatalf("tạo biểu phí hợp lệ: status = %d, want 201 (body %v)", code, resp)
 	}
-	data, _ := resp["data"].(map[string]any)
-	if got, _ := data["maker_id"].(string); got != "maker-1" {
+	tx, _ := resp["data"].(map[string]any)
+	if got, _ := tx["maker_id"].(string); got != "maker-1" {
 		t.Fatalf("maker_id = %q, want maker-1 (actor, không lấy từ body)", got)
 	}
-	if got, _ := data["calc_mode"].(string); got != "FIXED_VALUE" {
-		t.Fatalf("calc_mode = %q, want FIXED_VALUE", got)
+	if got, _ := tx["status"].(string); got != "PENDING" {
+		t.Fatalf("status = %q, want PENDING", got)
 	}
-	details, _ := data["details"].([]any)
-	if len(details) != 1 {
-		t.Fatalf("details = %d, want 1", len(details))
+	txID, _ := tx["id"].(string)
+	paramsCall(t, mux, "POST", "/api/v1/backoffice/params/approvals/"+txID+"/approve", nil, "checker-1", entity.UserRoleChecker)
+	row, err := repo.GetFeeSchedule(context.Background(), "0011")
+	if err != nil {
+		t.Fatalf("sau duyệt biểu phí phải có trong repo: %v", err)
 	}
-	d0, _ := details[0].(map[string]any)
-	id, _ := d0["id"].(string)
-	if len(id) != 32 {
-		t.Fatalf("id dòng chi tiết = %q, want 32 hex (server sinh)", id)
+	if row.CalcMode != "FIXED_VALUE" {
+		t.Fatalf("calc_mode = %q, want FIXED_VALUE", row.CalcMode)
+	}
+	if len(row.Details) != 1 {
+		t.Fatalf("details = %d, want 1", len(row.Details))
+	}
+	if len(row.Details[0].ID) != 32 {
+		t.Fatalf("id dòng chi tiết = %q, want 32 hex (server sinh)", row.Details[0].ID)
 	}
 }
 
@@ -1819,13 +1872,16 @@ func TestFeeSchedule_DeleteValidation(t *testing.T) {
 	mux, repo := newParamsTestMuxWithRepo()
 	seedFeeRefs(t, repo)
 	_, _, created := paramsCall(t, mux, "PUT", "/api/v1/backoffice/params/fees/0011",
-		feeValidBody(), "maker-1", entity.UserRoleChecker)
-	data, _ := created["data"].(map[string]any)
-	version, _ := data["version_id"].(float64)
+		feeValidBody(), "maker-1", entity.UserRoleMaker)
+	tx, _ := created["data"].(map[string]any)
+	txID, _ := tx["id"].(string)
+	paramsCall(t, mux, "POST", "/api/v1/backoffice/params/approvals/"+txID+"/approve", nil, "checker-1", entity.UserRoleChecker)
+	row, _ := repo.GetFeeSchedule(context.Background(), "0011")
+	version := float64(row.VersionID)
 
 	// Còn dòng chi tiết ⇒ 409.
 	code, _, resp := paramsCall(t, mux, "DELETE", "/api/v1/backoffice/params/fees/0011",
-		map[string]any{"version_id": version}, "maker-1", entity.UserRoleChecker)
+		map[string]any{"version_id": version}, "maker-1", entity.UserRoleMaker)
 	if code != http.StatusConflict {
 		t.Fatalf("xoá biểu phí còn chi tiết: status = %d, want 409 (body %v)", code, resp)
 	}
@@ -1834,35 +1890,42 @@ func TestFeeSchedule_DeleteValidation(t *testing.T) {
 	}
 	// Thiếu version ⇒ 400.
 	code, _, _ = paramsCall(t, mux, "DELETE", "/api/v1/backoffice/params/fees/0011",
-		nil, "maker-1", entity.UserRoleChecker)
+		nil, "maker-1", entity.UserRoleMaker)
 	if code != http.StatusBadRequest {
 		t.Fatalf("xoá thiếu version: status = %d, want 400", code)
 	}
 	// Sai version ⇒ 409.
 	code, _, _ = paramsCall(t, mux, "DELETE", "/api/v1/backoffice/params/fees/0011",
-		map[string]any{"version_id": 99}, "maker-1", entity.UserRoleChecker)
+		map[string]any{"version_id": 99}, "maker-1", entity.UserRoleMaker)
 	if code != http.StatusConflict {
 		t.Fatalf("xoá sai version: status = %d, want 409", code)
 	}
 	// Mã không có ⇒ 404.
 	code, _, _ = paramsCall(t, mux, "DELETE", "/api/v1/backoffice/params/fees/0099",
-		map[string]any{"version_id": 1}, "maker-1", entity.UserRoleChecker)
+		map[string]any{"version_id": 1}, "maker-1", entity.UserRoleMaker)
 	if code != http.StatusNotFound {
 		t.Fatalf("xoá mã lạ: status = %d, want 404", code)
 	}
-	// Bỏ chi tiết (mảng rỗng) rồi xoá ⇒ 200 + GET lại ⇒ 404.
+	// Bỏ chi tiết (mảng rỗng) -> duyệt -> rồi xoá -> duyệt xoá -> 404.
 	empty := feeValidBody()
 	empty["details"] = []map[string]any{}
 	empty["version_id"] = version
 	_, _, upd := paramsCall(t, mux, "PUT", "/api/v1/backoffice/params/fees/0011", empty,
-		"maker-1", entity.UserRoleChecker)
-	udata, _ := upd["data"].(map[string]any)
-	uversion, _ := udata["version_id"].(float64)
-	code, _, _ = paramsCall(t, mux, "DELETE", "/api/v1/backoffice/params/fees/0011",
-		map[string]any{"version_id": uversion}, "maker-1", entity.UserRoleChecker)
+		"maker-1", entity.UserRoleMaker)
+	txUpd, _ := upd["data"].(map[string]any)
+	txUpdID, _ := txUpd["id"].(string)
+	paramsCall(t, mux, "POST", "/api/v1/backoffice/params/approvals/"+txUpdID+"/approve", nil, "checker-1", entity.UserRoleChecker)
+	rowUpd, _ := repo.GetFeeSchedule(context.Background(), "0011")
+
+	code, _, delResp := paramsCall(t, mux, "DELETE", "/api/v1/backoffice/params/fees/0011",
+		map[string]any{"version_id": float64(rowUpd.VersionID)}, "maker-1", entity.UserRoleMaker)
 	if code != http.StatusOK {
-		t.Fatalf("xoá biểu phí (đã bỏ chi tiết): status = %d, want 200", code)
+		t.Fatalf("submit xoá biểu phí: status = %d, want 200", code)
 	}
+	txDel, _ := delResp["data"].(map[string]any)
+	txDelID, _ := txDel["id"].(string)
+	paramsCall(t, mux, "POST", "/api/v1/backoffice/params/approvals/"+txDelID+"/approve", nil, "checker-1", entity.UserRoleChecker)
+
 	code, _, _ = paramsCall(t, mux, "GET", "/api/v1/backoffice/params/fees/0011", nil,
 		"admin-1", entity.UserRoleAdmin)
 	if code != http.StatusNotFound {
@@ -1875,23 +1938,29 @@ func TestFeeSchedule_DetailsNotWipedWhenKeyAbsent(t *testing.T) {
 	mux, repo := newParamsTestMuxWithRepo()
 	seedFeeRefs(t, repo)
 	_, _, created := paramsCall(t, mux, "PUT", "/api/v1/backoffice/params/fees/0011",
-		feeValidBody(), "maker-1", entity.UserRoleChecker)
-	data, _ := created["data"].(map[string]any)
-	version, _ := data["version_id"].(float64)
+		feeValidBody(), "maker-1", entity.UserRoleMaker)
+	tx, _ := created["data"].(map[string]any)
+	txID, _ := tx["id"].(string)
+	paramsCall(t, mux, "POST", "/api/v1/backoffice/params/approvals/"+txID+"/approve", nil, "checker-1", entity.UserRoleChecker)
+	row, _ := repo.GetFeeSchedule(context.Background(), "0011")
+	version := float64(row.VersionID)
 
 	body := feeValidBody()
 	delete(body, "details")
 	body["fee_name"] = "Phí GD nano (đã sửa)"
 	body["version_id"] = version
 	code, _, resp := paramsCall(t, mux, "PUT", "/api/v1/backoffice/params/fees/0011", body,
-		"maker-1", entity.UserRoleChecker)
+		"maker-1", entity.UserRoleMaker)
 	if code != http.StatusOK {
 		t.Fatalf("sửa biểu phí: status = %d, want 200 (body %v)", code, resp)
 	}
-	udata, _ := resp["data"].(map[string]any)
-	details, _ := udata["details"].([]any)
-	if len(details) != 1 {
-		t.Fatalf("details sau khi sửa header = %d, want 1 (KHÔNG được xoá sạch)", len(details))
+	txEdit, _ := resp["data"].(map[string]any)
+	txEditID, _ := txEdit["id"].(string)
+	paramsCall(t, mux, "POST", "/api/v1/backoffice/params/approvals/"+txEditID+"/approve", nil, "checker-1", entity.UserRoleChecker)
+
+	rowAfter, _ := repo.GetFeeSchedule(context.Background(), "0011")
+	if len(rowAfter.Details) != 1 {
+		t.Fatalf("details sau khi sửa header = %d, want 1 (KHÔNG được xoá sạch)", len(rowAfter.Details))
 	}
 }
 
@@ -1924,8 +1993,11 @@ func TestFeeSchedule_NextCode(t *testing.T) {
 func TestFeeSchedule_ExportCSV(t *testing.T) {
 	mux, repo := newParamsTestMuxWithRepo()
 	seedFeeRefs(t, repo)
-	paramsCall(t, mux, "PUT", "/api/v1/backoffice/params/fees/0011",
+	_, _, putResp := paramsCall(t, mux, "PUT", "/api/v1/backoffice/params/fees/0011",
 		feeValidBody(), "maker-1", entity.UserRoleChecker)
+	tx, _ := putResp["data"].(map[string]any)
+	txID, _ := tx["id"].(string)
+	paramsCall(t, mux, "POST", "/api/v1/backoffice/params/approvals/"+txID+"/approve", nil, "checker-1", entity.UserRoleChecker)
 
 	req := httptest.NewRequest("GET", "/api/v1/backoffice/params/fees/export", nil)
 	rr := httptest.NewRecorder()
@@ -1974,19 +2046,22 @@ func TestFeeSchedule_DetailsMultipleInOnePut(t *testing.T) {
 		{"ref_type": "COMMODITY", "ref_code": "ZTSTH42", "fee_value": "350000"},
 	}
 	code, _, resp := paramsCall(t, mux, "PUT", "/api/v1/backoffice/params/fees/0011", body,
-		"maker-1", entity.UserRoleChecker)
+		"maker-1", entity.UserRoleMaker)
 	if code != http.StatusCreated {
 		t.Fatalf("tạo biểu phí 2 dòng chi tiết: status = %d, want 201 (body %v)", code, resp)
 	}
-	data, _ := resp["data"].(map[string]any)
-	details, _ := data["details"].([]any)
-	if len(details) != 2 {
-		t.Fatalf("details = %d, want 2 (1 lần lưu nhiều mã)", len(details))
+	tx, _ := resp["data"].(map[string]any)
+	txID, _ := tx["id"].(string)
+	paramsCall(t, mux, "POST", "/api/v1/backoffice/params/approvals/"+txID+"/approve", nil, "checker-1", entity.UserRoleChecker)
+	row, err := repo.GetFeeSchedule(context.Background(), "0011")
+	if err != nil {
+		t.Fatalf("sau duyệt: %v", err)
 	}
-	id0, _ := details[0].(map[string]any)
-	id1, _ := details[1].(map[string]any)
-	idA, _ := id0["id"].(string)
-	idB, _ := id1["id"].(string)
+	if len(row.Details) != 2 {
+		t.Fatalf("details = %d, want 2 (1 lần lưu nhiều mã)", len(row.Details))
+	}
+	idA := row.Details[0].ID
+	idB := row.Details[1].ID
 	if len(idA) != 32 || len(idB) != 32 {
 		t.Fatalf("id dòng chi tiết phải là 32 hex, got %q / %q", idA, idB)
 	}
@@ -2029,11 +2104,11 @@ func TestFeeSchedule_DetailsMultipleInOnePut(t *testing.T) {
 // GET vẫn 200 cho MAKER (route đọc cố ý không bọc `writeGated`).
 func TestParams_MakerChiDocGate(t *testing.T) {
 	mux, repo := newParamsTestMuxWithRepo()
-	seedFeeRefs(t, repo)
-	const p = "/api/v1/backoffice/params/fees/0011"
+	seedUSDfxRate(t, repo)
+	const p = "/api/v1/backoffice/params/commodities/ZTSTGATE"
 
 	code, _, resp := paramsCall(t, mux, "PUT", p,
-		feeValidBody(), "checker-1", entity.UserRoleChecker)
+		commodityValidBody(), "checker-1", entity.UserRoleChecker)
 	if code != http.StatusCreated {
 		t.Fatalf("CHECKER tạo: status = %d, want 201 (body %v)", code, resp)
 	}
@@ -2044,7 +2119,7 @@ func TestParams_MakerChiDocGate(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("MAKER GET: status = %d, want 200", code)
 	}
-	bodyEdit := feeValidBody()
+	bodyEdit := commodityValidBody()
 	bodyEdit["version_id"] = version
 	code, _, resp = paramsCall(t, mux, "PUT", p,
 		bodyEdit, "maker-1", entity.UserRoleMaker)
@@ -2300,13 +2375,16 @@ func TestMarginBasket_ApprovalStatusLegacyVan2xx(t *testing.T) {
 	body := marginBasketValidBody()
 	body["approval_status"] = "PENDING"
 	code, _, resp := paramsCall(t, mux, "PUT", "/api/v1/backoffice/params/margin-baskets/0019",
-		body, "maker-1", entity.UserRoleChecker)
+		body, "maker-1", entity.UserRoleMaker)
 	if code != http.StatusCreated {
 		t.Fatalf("client cũ gửi approval_status: status = %d, want 201 (body %v)", code, resp)
 	}
-	data, _ := resp["data"].(map[string]any)
-	if got, _ := data["approval_status"].(string); got != "ACTIVE" {
-		t.Fatalf("approval_status = %q, want ACTIVE (bỏ luong duyet)", got)
+	tx, _ := resp["data"].(map[string]any)
+	txID, _ := tx["id"].(string)
+	paramsCall(t, mux, "POST", "/api/v1/backoffice/params/approvals/"+txID+"/approve", nil, "checker-1", entity.UserRoleChecker)
+	row, _ := repo.GetMarginBasket(context.Background(), "0019")
+	if row.ApprovalStatus != "ACTIVE" {
+		t.Fatalf("approval_status = %q, want ACTIVE (sau duyệt)", row.ApprovalStatus)
 	}
 }
 
@@ -2417,5 +2495,94 @@ func TestParams_SubmitAndApprove(t *testing.T) {
 	// Row must NOT exist in repo
 	if _, err := repo.GetSystemParam(ctx, "ZTST_REJ"); err == nil {
 		t.Fatalf("row bị reject không được ghi vào repo")
+	}
+
+	// ── 5. MARGIN_BASKET (09-51) ─────────────────────────────────────────────
+	seedContractCommodity(t, repo, "ZTST_MB")
+	seedMarginContract(t, repo, "ZTST_MBK26")
+	mbBody := map[string]any{
+		"basket_code": "0088", "basket_name": "Rổ ký quỹ 88",
+		"description": "desc", "nature": "NORMAL", "status": "ACTIVE",
+		"effective_date": "2026-01-01",
+		"items": []map[string]any{{
+			"contract_code": "ZTST_MBK26", "individual_margin_ratio_pct": "100", "corporate_margin_ratio_pct": "120",
+		}},
+	}
+	code, _, resp = paramsCall(t, mux, "PUT", "/api/v1/backoffice/params/margin-baskets/0088", mbBody, "maker-1", entity.UserRoleMaker)
+	if code != http.StatusCreated {
+		t.Fatalf("margin basket submit = %d, want 201", code)
+	}
+	tx, _ = resp["data"].(map[string]any)
+	txID, _ = tx["id"].(string)
+	// SoD 403
+	code, _, _ = paramsCall(t, mux, "POST", approvals+"/"+txID+"/approve", nil, "maker-1", entity.UserRoleChecker)
+	if code != http.StatusForbidden {
+		t.Fatalf("margin basket self-approve = %d, want 403", code)
+	}
+	// Checker approve 200
+	code, _, _ = paramsCall(t, mux, "POST", approvals+"/"+txID+"/approve", nil, "checker-1", entity.UserRoleChecker)
+	if code != http.StatusOK {
+		t.Fatalf("margin basket checker approve = %d, want 200", code)
+	}
+	mbRow, err := repo.GetMarginBasket(ctx, "0088")
+	if err != nil || mbRow.BasketName != "Rổ ký quỹ 88" {
+		t.Fatalf("margin basket sau duyet: %v", err)
+	}
+
+	// ── 6. LIMIT_BASKET (09-51) ──────────────────────────────────────────────
+	lbBody := map[string]any{
+		"basket_code": "0088", "basket_name": "Rổ hạn mức 88",
+		"description": "desc", "nature": "NORMAL", "status": "ACTIVE",
+		"effective_date": "2026-01-01",
+		"items": []map[string]any{{
+			"ref_type": "COMMODITY", "ref_code": "ZTST_MB", "individual_limit": "50", "corporate_limit": "100",
+		}},
+	}
+	code, _, resp = paramsCall(t, mux, "PUT", "/api/v1/backoffice/params/limit-baskets/0088", lbBody, "maker-1", entity.UserRoleMaker)
+	if code != http.StatusCreated {
+		t.Fatalf("limit basket submit = %d, want 201", code)
+	}
+	tx, _ = resp["data"].(map[string]any)
+	txID, _ = tx["id"].(string)
+	// SoD 403
+	code, _, _ = paramsCall(t, mux, "POST", approvals+"/"+txID+"/approve", nil, "maker-1", entity.UserRoleChecker)
+	if code != http.StatusForbidden {
+		t.Fatalf("limit basket self-approve = %d, want 403", code)
+	}
+	// Checker approve 200
+	code, _, _ = paramsCall(t, mux, "POST", approvals+"/"+txID+"/approve", nil, "checker-1", entity.UserRoleChecker)
+	if code != http.StatusOK {
+		t.Fatalf("limit basket checker approve = %d, want 200", code)
+	}
+	lbRow, err := repo.GetLimitBasket(ctx, "0088")
+	if err != nil || lbRow.BasketName != "Rổ hạn mức 88" {
+		t.Fatalf("limit basket sau duyet: %v", err)
+	}
+
+	// ── 7. FEE_SCHEDULE (09-51) ──────────────────────────────────────────────
+	feeBody := feeValidBody()
+	feeBody["fee_code"] = "0088"
+	feeBody["fee_name"] = "Biểu phí 88"
+	feeBody["scope"] = "ALL"
+	delete(feeBody, "details")
+	code, _, resp = paramsCall(t, mux, "PUT", "/api/v1/backoffice/params/fees/0088", feeBody, "maker-1", entity.UserRoleMaker)
+	if code != http.StatusCreated {
+		t.Fatalf("fee schedule submit = %d, want 201 (body %v)", code, resp)
+	}
+	tx, _ = resp["data"].(map[string]any)
+	txID, _ = tx["id"].(string)
+	// SoD 403
+	code, _, _ = paramsCall(t, mux, "POST", approvals+"/"+txID+"/approve", nil, "maker-1", entity.UserRoleChecker)
+	if code != http.StatusForbidden {
+		t.Fatalf("fee schedule self-approve = %d, want 403", code)
+	}
+	// Checker approve 200
+	code, _, _ = paramsCall(t, mux, "POST", approvals+"/"+txID+"/approve", nil, "checker-1", entity.UserRoleChecker)
+	if code != http.StatusOK {
+		t.Fatalf("fee schedule checker approve = %d, want 200", code)
+	}
+	fsRow, err := repo.GetFeeSchedule(ctx, "0088")
+	if err != nil || fsRow.FeeName != "Biểu phí 88" {
+		t.Fatalf("fee schedule sau duyet: %v", err)
 	}
 }

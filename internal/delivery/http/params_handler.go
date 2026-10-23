@@ -127,8 +127,8 @@ func (h *ParamsHandler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/backoffice/params/margin-baskets/export", h.ExportMarginBasketsCSV)
 	mux.HandleFunc("GET /api/v1/backoffice/params/margin-baskets/next-code", h.NextMarginBasketCode)
 	mux.HandleFunc("GET /api/v1/backoffice/params/margin-baskets/{id}", h.GetMarginBasket)
-	mux.HandleFunc("PUT /api/v1/backoffice/params/margin-baskets/{id}", h.writeGated(h.SaveMarginBasket))
-	mux.HandleFunc("DELETE /api/v1/backoffice/params/margin-baskets/{id}", h.writeGated(h.DeleteMarginBasket))
+	mux.HandleFunc("PUT /api/v1/backoffice/params/margin-baskets/{id}", h.actionGated(security.ActionCreate, h.SaveMarginBasket))
+	mux.HandleFunc("DELETE /api/v1/backoffice/params/margin-baskets/{id}", h.actionGated(security.ActionCreate, h.DeleteMarginBasket))
 	mux.HandleFunc("GET /api/v1/backoffice/params/margin-basket-items/export", h.ExportMarginBasketItemsCSV)
 
 	mux.HandleFunc("GET /api/v1/backoffice/params/limit-baskets", h.ListLimitBaskets)
@@ -136,8 +136,8 @@ func (h *ParamsHandler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/backoffice/params/limit-baskets/export", h.ExportLimitBasketsCSV)
 	mux.HandleFunc("GET /api/v1/backoffice/params/limit-baskets/next-code", h.NextLimitBasketCode)
 	mux.HandleFunc("GET /api/v1/backoffice/params/limit-baskets/{id}", h.GetLimitBasket)
-	mux.HandleFunc("PUT /api/v1/backoffice/params/limit-baskets/{id}", h.writeGated(h.SaveLimitBasket))
-	mux.HandleFunc("DELETE /api/v1/backoffice/params/limit-baskets/{id}", h.writeGated(h.DeleteLimitBasket))
+	mux.HandleFunc("PUT /api/v1/backoffice/params/limit-baskets/{id}", h.actionGated(security.ActionCreate, h.SaveLimitBasket))
+	mux.HandleFunc("DELETE /api/v1/backoffice/params/limit-baskets/{id}", h.actionGated(security.ActionCreate, h.DeleteLimitBasket))
 	mux.HandleFunc("GET /api/v1/backoffice/params/limit-basket-items/export", h.ExportLimitBasketItemsCSV)
 
 	mux.HandleFunc("GET /api/v1/backoffice/params/fees", h.ListFeeSchedules)
@@ -145,8 +145,8 @@ func (h *ParamsHandler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/backoffice/params/fees/export", h.ExportFeeSchedulesCSV)
 	mux.HandleFunc("GET /api/v1/backoffice/params/fees/next-code", h.NextFeeCode)
 	mux.HandleFunc("GET /api/v1/backoffice/params/fees/{id}", h.GetFeeSchedule)
-	mux.HandleFunc("PUT /api/v1/backoffice/params/fees/{id}", h.writeGated(h.SaveFeeSchedule))
-	mux.HandleFunc("DELETE /api/v1/backoffice/params/fees/{id}", h.writeGated(h.DeleteFeeSchedule))
+	mux.HandleFunc("PUT /api/v1/backoffice/params/fees/{id}", h.actionGated(security.ActionCreate, h.SaveFeeSchedule))
+	mux.HandleFunc("DELETE /api/v1/backoffice/params/fees/{id}", h.actionGated(security.ActionCreate, h.DeleteFeeSchedule))
 	mux.HandleFunc("GET /api/v1/backoffice/params/fee-details/export", h.ExportFeeDetailsCSV)
 
 	mux.HandleFunc("GET /api/v1/backoffice/params/approvals", h.ListPendingApprovals)
@@ -2373,6 +2373,17 @@ func (h *ParamsHandler) SaveMarginBasket(w http.ResponseWriter, r *http.Request)
 	if !requireVersion(w, isNew, req.VersionID) {
 		return
 	}
+	if !isNew && req.VersionID != b.VersionID {
+		WriteError(w, http.StatusConflict, ErrCodeParamsConflict,
+			"version_id lệch: bản ghi đã thay đổi từ khi bạn đọc, vui lòng tải lại")
+		return
+	}
+	var oldData any
+	if !isNew {
+		if ob, merr := json.Marshal(b); merr == nil {
+			oldData = json.RawMessage(ob)
+		}
+	}
 	before := *b
 
 	// ── merge (giữ pattern cũ: chỉ ghi khi client gửi giá trị khác rỗng) ──
@@ -2463,16 +2474,27 @@ func (h *ParamsHandler) SaveMarginBasket(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
+	if err := h.ensureNoPending(r.Context(), "MARGIN_BASKET", bid); err != nil {
+		writeParamsDomainError(w, err)
+		return
+	}
+
 	b.VersionID = req.VersionID
-	if err := h.repo.SaveMarginBasket(r.Context(), b); err != nil {
+	transCode := entity.TransCodeEdit
+	if isNew {
+		transCode = entity.TransCodeAdd
+	}
+	tx, err := h.pcs.SubmitApprovalTransaction(
+		r.Context(), transCode, "MARGIN_BASKET", bid, oldData, b, actorFrom(r))
+	if err != nil {
 		writeParamsDomainError(w, err)
 		return
 	}
 	if isNew {
-		WriteCreated(w, b)
+		WriteCreated(w, tx)
 		return
 	}
-	WriteSuccess(w, b)
+	WriteSuccess(w, tx)
 }
 
 // validateMarginBasket kiểm nghiệp vụ rổ hệ số ký quỹ (09-41).
@@ -2591,6 +2613,11 @@ func (h *ParamsHandler) DeleteMarginBasket(w http.ResponseWriter, r *http.Reques
 		writeParamsDomainError(w, err)
 		return
 	}
+	if req.VersionID != b.VersionID {
+		WriteError(w, http.StatusConflict, ErrCodeParamsConflict,
+			"version_id lệch: bản ghi đã thay đổi từ khi bạn đọc, vui lòng tải lại")
+		return
+	}
 	if len(b.Items) > 0 {
 		WriteError(w, http.StatusConflict, ErrCodeParamsConflict,
 			"Rổ "+id+" còn "+itoa(len(b.Items))+" dòng hợp đồng ký quỹ — không xoá được")
@@ -2610,11 +2637,17 @@ func (h *ParamsHandler) DeleteMarginBasket(w http.ResponseWriter, r *http.Reques
 			return
 		}
 	}
-	if err := h.repo.DeleteMarginBasket(r.Context(), id, req.VersionID); err != nil {
+	if err := h.ensureNoPending(r.Context(), "MARGIN_BASKET", id); err != nil {
 		writeParamsDomainError(w, err)
 		return
 	}
-	WriteSuccess(w, b)
+	tx, err := h.pcs.SubmitApprovalTransaction(
+		r.Context(), entity.TransCodeDelete, "MARGIN_BASKET", id, b, b, actorFrom(r))
+	if err != nil {
+		writeParamsDomainError(w, err)
+		return
+	}
+	WriteSuccess(w, tx)
 }
 
 // NextMarginBasketCode sinh mã rổ 4 chữ số kế tiếp **không trùng** (09-41).
@@ -2840,6 +2873,17 @@ func (h *ParamsHandler) SaveLimitBasket(w http.ResponseWriter, r *http.Request) 
 	if !requireVersion(w, isNew, req.VersionID) {
 		return
 	}
+	if !isNew && req.VersionID != b.VersionID {
+		WriteError(w, http.StatusConflict, ErrCodeParamsConflict,
+			"version_id lệch: bản ghi đã thay đổi từ khi bạn đọc, vui lòng tải lại")
+		return
+	}
+	var oldData any
+	if !isNew {
+		if ob, merr := json.Marshal(b); merr == nil {
+			oldData = json.RawMessage(ob)
+		}
+	}
 	before := *b
 
 	// ── merge (giữ pattern cũ: chỉ ghi khi client gửi giá trị khác rỗng) ──
@@ -2940,16 +2984,27 @@ func (h *ParamsHandler) SaveLimitBasket(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	if err := h.ensureNoPending(r.Context(), "LIMIT_BASKET", bid); err != nil {
+		writeParamsDomainError(w, err)
+		return
+	}
+
 	b.VersionID = req.VersionID
-	if err := h.repo.SaveLimitBasket(r.Context(), b); err != nil {
+	transCode := entity.TransCodeEdit
+	if isNew {
+		transCode = entity.TransCodeAdd
+	}
+	tx, err := h.pcs.SubmitApprovalTransaction(
+		r.Context(), transCode, "LIMIT_BASKET", bid, oldData, b, actorFrom(r))
+	if err != nil {
 		writeParamsDomainError(w, err)
 		return
 	}
 	if isNew {
-		WriteCreated(w, b)
+		WriteCreated(w, tx)
 		return
 	}
-	WriteSuccess(w, b)
+	WriteSuccess(w, tx)
 }
 
 // validateLimitBasket kiểm nghiệp vụ rổ hạn mức (09-42).
@@ -3100,6 +3155,11 @@ func (h *ParamsHandler) DeleteLimitBasket(w http.ResponseWriter, r *http.Request
 		writeParamsDomainError(w, err)
 		return
 	}
+	if req.VersionID != b.VersionID {
+		WriteError(w, http.StatusConflict, ErrCodeParamsConflict,
+			"version_id lệch: bản ghi đã thay đổi từ khi bạn đọc, vui lòng tải lại")
+		return
+	}
 	if len(b.Items) > 0 {
 		WriteError(w, http.StatusConflict, ErrCodeParamsConflict,
 			"Rổ "+id+" còn "+itoa(len(b.Items))+" dòng hạn mức — không xoá được")
@@ -3119,11 +3179,17 @@ func (h *ParamsHandler) DeleteLimitBasket(w http.ResponseWriter, r *http.Request
 			return
 		}
 	}
-	if err := h.repo.DeleteLimitBasket(r.Context(), id, req.VersionID); err != nil {
+	if err := h.ensureNoPending(r.Context(), "LIMIT_BASKET", id); err != nil {
 		writeParamsDomainError(w, err)
 		return
 	}
-	WriteSuccess(w, b)
+	tx, err := h.pcs.SubmitApprovalTransaction(
+		r.Context(), entity.TransCodeDelete, "LIMIT_BASKET", id, b, b, actorFrom(r))
+	if err != nil {
+		writeParamsDomainError(w, err)
+		return
+	}
+	WriteSuccess(w, tx)
 }
 
 // NextLimitBasketCode sinh mã rổ 4 chữ số kế tiếp **không trùng** (09-42).
@@ -3392,6 +3458,17 @@ func (h *ParamsHandler) SaveFeeSchedule(w http.ResponseWriter, r *http.Request) 
 	if !requireVersion(w, isNew, req.VersionID) {
 		return
 	}
+	if !isNew && req.VersionID != f.VersionID {
+		WriteError(w, http.StatusConflict, ErrCodeParamsConflict,
+			"version_id lệch: bản ghi đã thay đổi từ khi bạn đọc, vui lòng tải lại")
+		return
+	}
+	var oldData any
+	if !isNew {
+		if ob, merr := json.Marshal(f); merr == nil {
+			oldData = json.RawMessage(ob)
+		}
+	}
 	before := *f
 
 	// ── merge (giữ pattern cũ: chỉ ghi khi client gửi giá trị khác rỗng) ──
@@ -3538,16 +3615,27 @@ func (h *ParamsHandler) SaveFeeSchedule(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	if err := h.ensureNoPending(r.Context(), "FEE_SCHEDULE", fid); err != nil {
+		writeParamsDomainError(w, err)
+		return
+	}
+
 	f.VersionID = req.VersionID
-	if err := h.repo.SaveFeeSchedule(r.Context(), f); err != nil {
+	transCode := entity.TransCodeEdit
+	if isNew {
+		transCode = entity.TransCodeAdd
+	}
+	tx, err := h.pcs.SubmitApprovalTransaction(
+		r.Context(), transCode, "FEE_SCHEDULE", fid, oldData, f, actorFrom(r))
+	if err != nil {
 		writeParamsDomainError(w, err)
 		return
 	}
 	if isNew {
-		WriteCreated(w, f)
+		WriteCreated(w, tx)
 		return
 	}
-	WriteSuccess(w, f)
+	WriteSuccess(w, tx)
 }
 
 // validateFeeSchedule kiểm nghiệp vụ biểu phí (09-44).
@@ -3717,16 +3805,26 @@ func (h *ParamsHandler) DeleteFeeSchedule(w http.ResponseWriter, r *http.Request
 		writeParamsDomainError(w, err)
 		return
 	}
+	if req.VersionID != f.VersionID {
+		WriteError(w, http.StatusConflict, ErrCodeParamsConflict,
+			"Biểu phí đã bị thay đổi bởi người dùng khác (version lệch) — vui lòng tải lại trang trước khi xoá")
+		return
+	}
 	if len(f.Details) > 0 {
 		WriteError(w, http.StatusConflict, ErrCodeParamsConflict,
 			"Biểu phí "+id+" còn "+itoa(len(f.Details))+" dòng chi tiết — không xoá được")
 		return
 	}
-	if err := h.repo.DeleteFeeSchedule(r.Context(), id, req.VersionID); err != nil {
+	if err := h.ensureNoPending(r.Context(), "FEE_SCHEDULE", id); err != nil {
 		writeParamsDomainError(w, err)
 		return
 	}
-	WriteSuccess(w, f)
+	tx, err := h.pcs.SubmitApprovalTransaction(r.Context(), entity.TransCodeDelete, "FEE_SCHEDULE", id, f, f, actorFrom(r))
+	if err != nil {
+		writeParamsDomainError(w, err)
+		return
+	}
+	WriteSuccess(w, tx)
 }
 
 // NextFeeCode sinh mã biểu phí 4 chữ số kế tiếp **không trùng** (09-44).

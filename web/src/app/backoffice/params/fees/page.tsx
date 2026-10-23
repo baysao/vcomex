@@ -7,11 +7,16 @@ import {
   deleteFeeSchedule,
   exportFeeSchedulesCsv,
   nextFeeCode,
+  listPendingApprovals,
+  approveTransaction,
+  rejectTransaction,
   fmtMoney,
   errText,
   UsersApiError,
   type FeeSchedule,
+  type ApprovalTransaction,
 } from '@/lib/paramsApi';
+import { useBackoffice } from '../../context';
 import DetailsTab from './details-tab';
 
 /**
@@ -183,6 +188,9 @@ type Form = {
 };
 
 export default function FeesPage() {
+  const { currentUserId, currentRole } = useBackoffice();
+  const canAct = currentRole !== 'ROLE_MAKER';
+
   const [tab, setTab] = useState<'fees' | 'details'>('fees');
   const [rows, setRows] = useState<FeeSchedule[]>([]);
   const [loading, setLoading] = useState(true);
@@ -206,18 +214,65 @@ export default function FeesPage() {
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
 
+  // 09-51: GD chờ duyệt cho fees — map entity_id → tx
+  const [pendingTx, setPendingTx] = useState<Map<string, ApprovalTransaction>>(new Map());
+  const [actingId, setActingId] = useState<string | null>(null);
+  const [rejecting, setRejecting] = useState<ApprovalTransaction | null>(null);
+  const [rejectReason, setRejectReason] = useState('');
+  const [rejectErr, setRejectErr] = useState<string | null>(null);
+  const [submittingReject, setSubmittingReject] = useState(false);
+
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      // KHÔNG setMessage(null) (09-32): load chạy sau MỌI thao tác ⇒ tự xoá
-      // message sẽ làm banner thành công biến mất ngay.
-      setRows(await listFeeSchedules(undefined));
+      const [feeRows, txList] = await Promise.all([
+        listFeeSchedules(currentUserId || undefined),
+        listPendingApprovals(currentUserId || undefined),
+      ]);
+      const map = new Map<string, ApprovalTransaction>();
+      for (const tx of txList) {
+        if (tx.entity_type === 'FEE_SCHEDULE') {
+          map.set(tx.entity_id, tx);
+          if (!feeRows.some((r) => r.id === tx.entity_id || r.fee_code === tx.entity_id)) {
+            let parsed: Record<string, unknown> = {};
+            try {
+              parsed = JSON.parse(tx.new_data || '{}') as Record<string, unknown>;
+            } catch {
+              // ignore
+            }
+            feeRows.unshift({
+              id: tx.entity_id,
+              fee_code: tx.entity_id,
+              fee_name: String(parsed.fee_name || ''),
+              fee_type: String(parsed.fee_type || 'TRADING_FEE'),
+              nature: String(parsed.nature || 'SYSTEM'),
+              scope: String(parsed.scope || 'ALL'),
+              min_fee: parsed.min_fee != null ? String(parsed.min_fee) : '0',
+              max_fee: parsed.max_fee != null ? String(parsed.max_fee) : '0',
+              calc_type: String(parsed.calc_type || 'FIXED'),
+              calc_mode: String(parsed.calc_mode || 'FIXED_VALUE'),
+              calc_basis: String(parsed.calc_basis || 'TRANSACTION_QTY'),
+              fee_value: parsed.fee_value != null ? String(parsed.fee_value) : '0',
+              status: String(parsed.status || 'ACTIVE'),
+              effective_date: parsed.effective_date ? String(parsed.effective_date) : undefined,
+              expiry_date: parsed.expiry_date ? String(parsed.expiry_date) : undefined,
+              channel: String(parsed.channel || 'ALL'),
+              order_side: String(parsed.order_side || 'ALL'),
+              maker_id: tx.maker_id || '',
+              checker_id: '',
+              version_id: 0,
+            });
+          }
+        }
+      }
+      setPendingTx(map);
+      setRows(feeRows);
     } catch (err) {
       setMessage({ text: errText(err), type: 'error' });
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [currentUserId]);
 
   useEffect(() => {
     void load();
@@ -367,13 +422,13 @@ export default function FeesPage() {
         order_side: form.orderSide,
       };
       if (form.mode === 'create') {
-        await saveFeeSchedule(code, payload, undefined);
+        await saveFeeSchedule(code, payload, currentUserId || undefined);
         setForm(null);
-        setMessage({ text: `Đã tạo biểu phí ${code}.`, type: 'success' });
+        setMessage({ text: `Đã gửi yêu cầu tạo biểu phí ${code} (chờ duyệt).`, type: 'success' });
       } else {
-        await saveFeeSchedule(form.id, { ...payload, version_id: form.versionId }, undefined);
+        await saveFeeSchedule(form.id, { ...payload, version_id: form.versionId }, currentUserId || undefined);
         setForm(null);
-        setMessage({ text: `Đã cập nhật biểu phí ${code}.`, type: 'success' });
+        setMessage({ text: `Đã gửi yêu cầu cập nhật biểu phí ${code} (chờ duyệt).`, type: 'success' });
       }
       await load();
     } catch (err2) {
@@ -393,14 +448,71 @@ export default function FeesPage() {
     setDeletingId(f.id);
     setMessage(null);
     try {
-      await deleteFeeSchedule(f.id, f.version_id, undefined);
-      setMessage({ text: `Đã xoá biểu phí ${f.fee_code}.`, type: 'success' });
+      await deleteFeeSchedule(f.id, f.version_id, currentUserId || undefined);
+      setMessage({ text: `Đã gửi yêu cầu xoá biểu phí ${f.fee_code} (chờ duyệt).`, type: 'success' });
       await load();
     } catch (err) {
       reportError(err);
     } finally {
       setDeletingId(null);
     }
+  };
+
+  const handleApprove = async (tx: ApprovalTransaction) => {
+    if (!window.confirm(`Duyệt GD ${tx.trans_code} cho biểu phí "${tx.entity_id}"?`)) return;
+    setActingId(tx.id);
+    setMessage(null);
+    try {
+      await approveTransaction(tx.id, currentUserId || undefined);
+      setMessage({ text: `Đã duyệt GD ${tx.trans_code} (${tx.entity_id}).`, type: 'success' });
+      await load();
+    } catch (err) {
+      if (err instanceof UsersApiError && err.httpStatus === 403) {
+        setMessage({ text: err.message || 'Bạn không có quyền duyệt yêu cầu này.', type: 'error' });
+      } else if (err instanceof UsersApiError && err.httpStatus === 409) {
+        setMessage({ text: err.message || 'Dữ liệu đã thay đổi, đang tải lại...', type: 'warn' });
+        void load();
+      } else {
+        setMessage({ text: errText(err), type: 'error' });
+      }
+    } finally {
+      setActingId(null);
+    }
+  };
+
+  const openReject = (tx: ApprovalTransaction) => {
+    setRejectErr(null);
+    setRejectReason('');
+    setRejecting(tx);
+  };
+
+  const submitReject = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!rejecting) return;
+    if (!rejectReason.trim()) {
+      setRejectErr('Lý do từ chối là bắt buộc.');
+      return;
+    }
+    setSubmittingReject(true);
+    setRejectErr(null);
+    try {
+      await rejectTransaction(rejecting.id, rejectReason.trim(), currentUserId || undefined);
+      setRejecting(null);
+      setMessage({ text: `Đã từ chối GD ${rejecting.trans_code} (${rejecting.entity_id}).`, type: 'success' });
+      await load();
+    } catch (err) {
+      setRejectErr(errText(err));
+    } finally {
+      setSubmittingReject(false);
+    }
+  };
+
+  const statusText = (id: string) => {
+    const tx = pendingTx.get(id);
+    if (!tx) return null;
+    if (tx.trans_code === '9997') return 'Chờ duyệt (Xoá)';
+    if (tx.trans_code === '9998') return 'Chờ duyệt (Sửa)';
+    return 'Chờ duyệt (Thêm mới)';
   };
 
   const handleExport = async () => {
@@ -433,9 +545,7 @@ export default function FeesPage() {
       needle(f.max_fee).includes(needle(filters.max)) &&
       (CALC_TYPE_LABEL[f.calc_type] ?? f.calc_type).toLowerCase().includes(needle(filters.calcType)) &&
       needle(f.fee_value).includes(needle(filters.calcValue)) &&
-      (STATUS_LABEL[f.status] ?? f.status).toLowerCase().includes(needle(filters.status)) &&
-      toDDMMYYYY(f.effective_date).includes(needle(filters.effective)) &&
-      toDDMMYYYY(f.expiry_date).includes(needle(filters.expiry)),
+      (statusText(f.id) || statusText(f.fee_code) || (STATUS_LABEL[f.status] ?? f.status)).toLowerCase().includes(needle(filters.status)),
   );
 
   const filterCell = (field: keyof typeof filters, label: string) => (
@@ -526,7 +636,7 @@ export default function FeesPage() {
             <table className="bo-table">
               <thead>
                 <tr>
-                  <th style={{ width: 100 }}>Thao tác</th>
+                  <th style={{ width: 120 }}>Thao tác</th>
                   <th>Loại biểu phí</th>
                   <th>Tính chất</th>
                   <th>Mã biểu</th>
@@ -577,52 +687,87 @@ export default function FeesPage() {
                   </tr>
                 )}
                 {!loading &&
-                  filtered.map((f) => (
-                    <tr key={f.id}>
-                      <td>
-                        <div className="bo-row">
-                          <button
-                            onClick={() => openEdit(f)}
-                            aria-label={`Sửa ${f.fee_code}`}
-                            title="Sửa"
-                            className="bo-btn is-sm"
-                            style={{ minHeight: 28 }}
-                          >
-                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                              <path d="M12 20h9" />
-                              <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
-                            </svg>
-                          </button>
-                          <button
-                            onClick={() => void handleDelete(f)}
-                            disabled={deletingId === f.id}
-                            aria-label={`Xoá ${f.fee_code}`}
-                            title="Xoá"
-                            className="bo-btn is-sm down"
-                            style={{ minHeight: 28 }}
-                          >
-                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                              <path d="M3 6h18" />
-                              <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
-                              <path d="M10 11v6" />
-                              <path d="M14 11v6" />
-                            </svg>
-                          </button>
-                        </div>
-                      </td>
-                      <td className="muted">{TYPE_LABEL[f.fee_type] ?? f.fee_type}</td>
-                      <td className="muted">{NATURE_LABEL[f.nature] ?? f.nature}</td>
-                      <td className="bo-code-primary">{f.fee_code}</td>
-                      <td className="strong">{f.fee_name || '-'}</td>
-                      <td className="num">{fmtMoney(f.min_fee ?? '')}</td>
-                      <td className="num">{fmtMoney(f.max_fee ?? '')}</td>
-                      <td className="muted">{CALC_TYPE_LABEL[f.calc_type] ?? f.calc_type}</td>
-                      <td className="num">{fmtMoney(f.fee_value ?? '')}</td>
-                      <td className="muted">{STATUS_LABEL[f.status] ?? f.status}</td>
-                      <td className="num">{toDDMMYYYY(f.effective_date) || '-'}</td>
-                      <td className="num">{toDDMMYYYY(f.expiry_date) || '-'}</td>
-                    </tr>
-                  ))}
+                  filtered.map((f) => {
+                    const tx = pendingTx.get(f.id) || pendingTx.get(f.fee_code);
+                    const pendingLabel = statusText(f.id) || statusText(f.fee_code);
+                    return (
+                      <tr key={f.id}>
+                        <td>
+                          <div className="bo-row">
+                            <button
+                              onClick={() => openEdit(f)}
+                              disabled={!!tx}
+                              aria-label={`Sửa ${f.fee_code}`}
+                              title={tx ? 'Đang chờ duyệt' : 'Sửa'}
+                              className="bo-btn is-sm"
+                              style={{ minHeight: 28 }}
+                            >
+                              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                <path d="M12 20h9" />
+                                <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
+                              </svg>
+                            </button>
+                            <button
+                              onClick={() => void handleDelete(f)}
+                              disabled={!!tx || deletingId === f.id}
+                              aria-label={`Xoá ${f.fee_code}`}
+                              title={tx ? 'Đang chờ duyệt' : 'Xoá'}
+                              className="bo-btn is-sm down"
+                              style={{ minHeight: 28 }}
+                            >
+                              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                <path d="M3 6h18" />
+                                <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+                                <path d="M10 11v6" />
+                                <path d="M14 11v6" />
+                              </svg>
+                            </button>
+                            {canAct && tx && (
+                              <>
+                                <button
+                                  onClick={() => void handleApprove(tx)}
+                                  disabled={actingId === tx.id}
+                                  aria-label={`Duyệt ${tx.entity_id}`}
+                                  title="Duyệt"
+                                  className="bo-btn is-sm is-primary"
+                                  style={{ minHeight: 28 }}
+                                >
+                                  Duyệt
+                                </button>
+                                <button
+                                  onClick={() => openReject(tx)}
+                                  disabled={actingId === tx.id}
+                                  aria-label={`Từ chối ${tx.entity_id}`}
+                                  title="Từ chối"
+                                  className="bo-btn is-sm down"
+                                  style={{ minHeight: 28 }}
+                                >
+                                  Từ chối
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        </td>
+                        <td className="muted">{TYPE_LABEL[f.fee_type] ?? f.fee_type}</td>
+                        <td className="muted">{NATURE_LABEL[f.nature] ?? f.nature}</td>
+                        <td className="bo-code-primary">{f.fee_code}</td>
+                        <td className="strong">{f.fee_name || '—'}</td>
+                        <td className="num">{fmtMoney(f.min_fee ?? '')}</td>
+                        <td className="num">{fmtMoney(f.max_fee ?? '')}</td>
+                        <td className="muted">{CALC_TYPE_LABEL[f.calc_type] ?? f.calc_type}</td>
+                        <td className="num">{fmtMoney(f.fee_value ?? '')}</td>
+                        <td>
+                          {pendingLabel ? (
+                            <span className="bo-pill is-warn">{pendingLabel}</span>
+                          ) : (
+                            <span className="bo-pill is-ok">{(STATUS_LABEL[f.status] ?? f.status) || '—'}</span>
+                          )}
+                        </td>
+                        <td className="num">{toDDMMYYYY(f.effective_date) || '—'}</td>
+                        <td className="num">{toDDMMYYYY(f.expiry_date) || '—'}</td>
+                      </tr>
+                    );
+                  })}
               </tbody>
             </table>
           </div>
@@ -978,6 +1123,61 @@ export default function FeesPage() {
                 </button>
                 <button type="submit" disabled={submitting} className="bo-btn is-primary is-lg">
                   {submitting ? 'Đang lưu...' : 'Chấp nhận'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {rejecting && (
+        <div className="modal-overlay">
+          <div className="modal-card" style={{ maxWidth: '480px' }}>
+            <h3 className="bo-h4">
+              Từ chối GD {rejecting.trans_code} — {rejecting.entity_id}
+            </h3>
+            <p className="bo-sub-sm">
+              Vui lòng nhập lý do từ chối yêu cầu để người tạo (Maker) nắm thông tin.
+            </p>
+
+            <form onSubmit={submitReject} className="bo-stack-sm">
+              <div>
+                <label htmlFor="fb-reject-reason" className="bo-label">
+                  Lý do từ chối (*)
+                </label>
+                <textarea
+                  id="fb-reject-reason"
+                  className="bo-field"
+                  rows={3}
+                  required
+                  autoFocus
+                  value={rejectReason}
+                  onChange={(e) => setRejectReason(e.target.value)}
+                  placeholder="Nhập lý do từ chối yêu cầu..."
+                />
+              </div>
+
+              {rejectErr && (
+                <div role="alert" className="bo-banner is-err">
+                  {rejectErr}
+                </div>
+              )}
+
+              <div className="bo-row" style={{ justifyContent: 'flex-end' }}>
+                <button
+                  type="button"
+                  onClick={() => setRejecting(null)}
+                  disabled={submittingReject}
+                  className="bo-btn is-ghost"
+                >
+                  Đóng
+                </button>
+                <button
+                  type="submit"
+                  disabled={submittingReject}
+                  className="bo-btn down is-lg"
+                >
+                  {submittingReject ? 'Đang từ chối...' : 'Từ chối'}
                 </button>
               </div>
             </form>
