@@ -14,6 +14,11 @@
  * 09-34: tham số hệ thống KHÔNG còn maker-checker (gỡ `status` trong
  * payload, gỡ route approve). Tạo/sửa = hiệu lực ngay, xoá = xoá vật lý.
  * `exportSystemParamsCsv` tải CSV **từ server** (không ghép chuỗi ở client).
+ *
+ * 09-52: `commodities`/`contracts` chuyển sang luồng submit như account-types
+ * (09-47) — `save*`/`delete*` trả `ApprovalTransaction` (GD 9999/9998/9997 chờ
+ * CHECKER duyệt); xoá = soft-delete (duyệt ⇒ INACTIVE/EXPIRED, không xoá vật
+ * lý). Dùng `listPendingApprovals` + map theo `entity_id` để hiện badge PENDING.
  */
 
 import { usersFetch, UsersApiError, type ApiMeta } from './usersApi';
@@ -368,15 +373,16 @@ export async function exportFXRatesCsv(userId?: string): Promise<Blob> {
 // ── Commodities (hàng hóa) ───────────────────────────────────────────────────
 
 /**
- * Xoá hàng hóa (09-38) — xoá thật, có khoá lạc quan: server trả 400 nếu thiếu
- * `version_id`, 409 nếu lệch, 404 nếu mã không có, 409 nếu là mã dev seed.
+ * 09-52 — submit GD xoá 9997 (không xoá vật lý; duyệt ⇒ INACTIVE). Server
+ * trả 400 nếu thiếu `version_id`, 409 nếu lệch (hoặc còn GD đang chờ duyệt),
+ * 404 nếu mã không có, 409 nếu là mã dev seed `ZLE`.
  */
 export async function deleteCommodity(
   code: string,
   versionId: CommodityConfig['version_id'],
   userId?: string,
-): Promise<CommodityConfig> {
-  const { data } = await usersFetch<CommodityConfig>(`/commodities/${encodeURIComponent(code)}`, {
+): Promise<ApprovalTransaction> {
+  const { data } = await usersFetch<ApprovalTransaction>(`/commodities/${encodeURIComponent(code)}`, {
     method: 'DELETE',
     body: { version_id: versionId },
     userId,
@@ -412,16 +418,16 @@ export async function exportCommoditiesCsv(userId?: string): Promise<Blob> {
 // ── Hợp đồng (contracts) ────────────────────────────────────────────────────
 
 /**
- * Xoá hợp đồng (09-39) — xoá thật, có khoá lạc quan: server trả 400 nếu thiếu
- * `version_id`, 409 nếu lệch (hoặc còn vị thế tham chiếu), 404 nếu mã không có,
- * 409 nếu là mã dev seed `ZLEK25`.
+ * 09-52 — submit GD xoá 9997 (không xoá vật lý; duyệt ⇒ EXPIRED). Server trả
+ * 400 nếu thiếu `version_id`, 409 nếu lệch (hoặc còn GD đang chờ duyệt), 404
+ * nếu mã không có, 409 nếu là mã dev seed `ZLEK25`.
  */
 export async function deleteContract(
   code: string,
   versionId: ContractConfig['version_id'],
   userId?: string,
-): Promise<ContractConfig> {
-  const { data } = await usersFetch<ContractConfig>(`/contracts/${encodeURIComponent(code)}`, {
+): Promise<ApprovalTransaction> {
+  const { data } = await usersFetch<ApprovalTransaction>(`/contracts/${encodeURIComponent(code)}`, {
     method: 'DELETE',
     body: { version_id: versionId },
     userId,
@@ -971,13 +977,16 @@ export interface SaveCommodityInput {
   version_id?: string;
 }
 
-/** `PUT` vua tao moi (201) vua sua (200) -- tra ve ban ghi sau khi ghi. */
+/**
+ * 09-52 — submit lane: `PUT` KHÔNG ghi `commodities` mà tạo GD 9999/9998 chờ
+ * CHECKER duyệt ⇒ server trả về `ApprovalTransaction`.
+ */
 export async function saveCommodity(
   code: string,
   input: SaveCommodityInput,
   userId?: string,
-): Promise<CommodityConfig> {
-  const { data } = await usersFetch<CommodityConfig>(
+): Promise<ApprovalTransaction> {
+  const { data } = await usersFetch<ApprovalTransaction>(
     `/commodities/${encodeURIComponent(code)}`,
     { method: 'PUT', body: input, userId, base: PARAMS_API },
   );
@@ -1017,12 +1026,16 @@ export interface SaveContractInput {
   version_id?: string;
 }
 
+/**
+ * 09-52 — submit lane: `PUT` KHÔNG ghi `contracts` mà tạo GD 9999/9998 chờ
+ * CHECKER duyệt ⇒ server trả về `ApprovalTransaction`.
+ */
 export async function saveContract(
   code: string,
   input: SaveContractInput,
   userId?: string,
-): Promise<ContractConfig> {
-  const { data } = await usersFetch<ContractConfig>(
+): Promise<ApprovalTransaction> {
+  const { data } = await usersFetch<ApprovalTransaction>(
     `/contracts/${encodeURIComponent(code)}`,
     { method: 'PUT', body: input, userId, base: PARAMS_API },
   );

@@ -752,6 +752,25 @@ func seedUSDfxRate(t *testing.T, repo *persistence.InMemoryProductConfigReposito
 	}
 }
 
+// paramsTxID lấy `id` của GD từ body trả về (submit trả ApprovalTransaction).
+func paramsTxID(t *testing.T, resp map[string]any) string {
+	t.Helper()
+	data, _ := resp["data"].(map[string]any)
+	id, _ := data["id"].(string)
+	if id == "" {
+		t.Fatalf("body không chứa GD (data.id): %v", resp)
+	}
+	return id
+}
+
+// paramsApprove duyệt GD bằng CHECKER (`checker-1` — ID khác maker ⇒ qua SoD).
+func paramsApprove(t *testing.T, mux *http.ServeMux, txID string) (int, map[string]any) {
+	t.Helper()
+	code, _, resp := paramsCall(t, mux, "POST", "/api/v1/backoffice/params/approvals/"+txID+"/approve",
+		nil, "checker-1", entity.UserRoleChecker)
+	return code, resp
+}
+
 // AC-2: mọi field sai ⇒ 400 với đúng mã `ERR_PARAMS_001`; body hợp lệ ⇒ 201.
 func TestCommodity_CreateValidatesAllFields(t *testing.T) {
 	cases := []struct {
@@ -813,44 +832,71 @@ func TestCommodity_CreateValidatesAllFields(t *testing.T) {
 }
 
 // AC-3: `margin_vnd` do SERVER tính (giá trị client gửi bị bỏ qua) + maker = actor.
+// 09-52: submit chỉ tạo GD PENDING — CHECKER duyệt xong row mới vào bảng chính
+// (với status ACTIVE + checker_id do engine ghi).
 func TestCommodity_MarginVNDComputedServerSide(t *testing.T) {
 	mux, repo := newParamsTestMuxWithRepo()
 	seedUSDfxRate(t, repo)
 	body := commodityValidBody()
 	body["margin_vnd"] = "1.0000" // client gửi sai ⇒ phải bị bỏ qua
 	code, _, resp := paramsCall(t, mux, "PUT", "/api/v1/backoffice/params/commodities/ZTSTM3838", body,
-		"maker-1", entity.UserRoleChecker)
+		"maker-1", entity.UserRoleMaker)
 	if code != http.StatusCreated {
 		t.Fatalf("status = %d, want 201 (body %v)", code, resp)
 	}
-	data, _ := resp["data"].(map[string]any)
-	// 100.0000 × 25450.0000 = 2545000.0000
-	if got, _ := data["margin_vnd"].(string); got != "2545000" {
-		t.Fatalf("margin_vnd = %q, want 2545000 (server tính 100 × 25450, không lấy giá trị client)", got)
+	if _, err := repo.GetCommodity(t.Context(), "ZTSTM3838"); err == nil {
+		t.Fatalf("submit chưa được ghi bảng chính commodities")
 	}
-	if got, _ := data["maker_id"].(string); got != "maker-1" {
-		t.Fatalf("maker_id = %q, want maker-1 (actor)", got)
+	aprCode, aprResp := paramsApprove(t, mux, paramsTxID(t, resp))
+	if aprCode != http.StatusOK {
+		t.Fatalf("CHECKER duyệt: status = %d, want 200 (body %v)", aprCode, aprResp)
+	}
+	data, err := repo.GetCommodity(t.Context(), "ZTSTM3838")
+	if err != nil {
+		t.Fatalf("duyệt xong phải có row: %v", err)
+	}
+	// 100.0000 × 25450.0000 = 2545000.0000
+	if !data.MarginVND.Equal(decimal.RequireFromString("2545000")) {
+		t.Fatalf("margin_vnd = %s, want 2545000 (server tính 100 × 25450, không lấy giá trị client)", data.MarginVND)
+	}
+	if data.MakerID != "maker-1" {
+		t.Fatalf("maker_id = %q, want maker-1 (actor)", data.MakerID)
+	}
+	if data.CheckerID != "checker-1" {
+		t.Fatalf("checker_id = %q, want checker-1 (do DUYET ghi)", data.CheckerID)
+	}
+	if data.Status != "ACTIVE" {
+		t.Fatalf("status = %q, want ACTIVE (engine set khi duyệt)", data.Status)
 	}
 }
 
-// AC-1: xoá version-guard (400/409/404/200).
+// AC-1: xoá version-guard (400/409/404/200). 09-52: xoá = submit GD 9997;
+// duyệt xong row CÒN trong bảng với status INACTIVE (xoá mềm — FK hợp đồng
+// không bao giờ bị phá).
 func TestCommodity_DeleteValidation(t *testing.T) {
 	mux, repo := newParamsTestMuxWithRepo()
 	seedUSDfxRate(t, repo)
 	_, _, created := paramsCall(t, mux, "PUT", "/api/v1/backoffice/params/commodities/ZTSTD3838",
-		commodityValidBody(), "maker-1", entity.UserRoleChecker)
-	data, _ := created["data"].(map[string]any)
-	version, _ := data["version_id"].(float64)
+		commodityValidBody(), "maker-1", entity.UserRoleMaker)
+	aprCode, aprResp := paramsApprove(t, mux, paramsTxID(t, created))
+	if aprCode != http.StatusOK {
+		t.Fatalf("duyệt tạo: status = %d, want 200 (body %v)", aprCode, aprResp)
+	}
+	row, err := repo.GetCommodity(t.Context(), "ZTSTD3838")
+	if err != nil {
+		t.Fatalf("sau duyệt phải có row: %v", err)
+	}
+	version := row.VersionID
 
 	// Thiếu version_id ⇒ 400.
 	code, _, resp := paramsCall(t, mux, "DELETE", "/api/v1/backoffice/params/commodities/ZTSTD3838", nil,
-		"maker-1", entity.UserRoleChecker)
+		"maker-1", entity.UserRoleMaker)
 	if code != http.StatusBadRequest {
 		t.Fatalf("xoá thiếu version: status = %d, want 400 (body %v)", code, resp)
 	}
 	// Sai version ⇒ 409.
 	code, _, resp = paramsCall(t, mux, "DELETE", "/api/v1/backoffice/params/commodities/ZTSTD3838",
-		map[string]any{"version_id": 99}, "maker-1", entity.UserRoleChecker)
+		map[string]any{"version_id": 99}, "maker-1", entity.UserRoleMaker)
 	if code != http.StatusConflict {
 		t.Fatalf("xoá sai version: status = %d, want 409 (body %v)", code, resp)
 	}
@@ -859,20 +905,33 @@ func TestCommodity_DeleteValidation(t *testing.T) {
 	}
 	// Mã không có ⇒ 404.
 	code, _, resp = paramsCall(t, mux, "DELETE", "/api/v1/backoffice/params/commodities/ZTSTNOPE38",
-		map[string]any{"version_id": 1}, "maker-1", entity.UserRoleChecker)
+		map[string]any{"version_id": 1}, "maker-1", entity.UserRoleMaker)
 	if code != http.StatusNotFound {
 		t.Fatalf("xoá mã lạ: status = %d, want 404 (body %v)", code, resp)
 	}
-	// Đúng version ⇒ 200 + dòng mất.
+	// Đúng version ⇒ 200 (GD 9997) + row CÒN nguyên khi CHƯA duyệt.
 	code, _, resp = paramsCall(t, mux, "DELETE", "/api/v1/backoffice/params/commodities/ZTSTD3838",
-		map[string]any{"version_id": version}, "maker-1", entity.UserRoleChecker)
+		map[string]any{"version_id": version}, "maker-1", entity.UserRoleMaker)
 	if code != http.StatusOK {
 		t.Fatalf("xoá đúng version: status = %d, want 200 (body %v)", code, resp)
 	}
-	_, _, list := paramsCall(t, mux, "GET", "/api/v1/backoffice/params/commodities", nil,
-		"admin-1", entity.UserRoleAdmin)
-	if rows, _ := list["data"].([]any); len(rows) != 0 {
-		t.Fatalf("sau xoá phải còn 0 dòng, thực tế %d", len(rows))
+	if got, _ := resp["data"].(map[string]any)["trans_code"].(string); got != "9997" {
+		t.Fatalf("trans_code = %q, want 9997", got)
+	}
+	if _, err := repo.GetCommodity(t.Context(), "ZTSTD3838"); err != nil {
+		t.Fatalf("chưa duyệt, row vẫn phải còn: %v", err)
+	}
+	// Duyệt xoá ⇒ row CÒN với status INACTIVE (xoá mềm).
+	aprCode, aprResp = paramsApprove(t, mux, paramsTxID(t, resp))
+	if aprCode != http.StatusOK {
+		t.Fatalf("duyệt xoá: status = %d, want 200 (body %v)", aprCode, aprResp)
+	}
+	row, err = repo.GetCommodity(t.Context(), "ZTSTD3838")
+	if err != nil {
+		t.Fatalf("xoá mềm không được xoá vật lý: %v", err)
+	}
+	if row.Status != "INACTIVE" {
+		t.Fatalf("status = %q, want INACTIVE (engine set khi duyệt 9997)", row.Status)
 	}
 }
 
@@ -980,58 +1039,83 @@ func TestContract_ValidatesCodeAndPrices(t *testing.T) {
 		})
 	}
 
-	// Body hợp lệ ⇒ 201 + `maker_id` = actor + `status` mặc định PENDING_TRADING.
+	// Body hợp lệ ⇒ 201 (GD 9999) — maker_id/status mặc định nằm trong new_data
+	// (bảng chính chưa có row cho tới khi CHECKER duyệt).
 	mux, repo := newParamsTestMuxWithRepo()
 	seedContractCommodity(t, repo, "ZTS")
 	code, _, resp := paramsCall(t, mux, "PUT", "/api/v1/backoffice/params/contracts/ZTSK25",
-		contractValidBody(), "maker-1", entity.UserRoleChecker)
+		contractValidBody(), "maker-1", entity.UserRoleMaker)
 	if code != http.StatusCreated {
 		t.Fatalf("tạo hợp đồng hợp lệ: status = %d, want 201 (body %v)", code, resp)
 	}
 	data, _ := resp["data"].(map[string]any)
-	if got, _ := data["maker_id"].(string); got != "maker-1" {
-		t.Fatalf("maker_id = %q, want maker-1 (actor)", got)
+	if got, _ := data["trans_code"].(string); got != "9999" {
+		t.Fatalf("trans_code = %q, want 9999", got)
 	}
-	if got, _ := data["status"].(string); got != "PENDING_TRADING" {
-		t.Fatalf("status = %q, want PENDING_TRADING", got)
+	var nd entity.ContractConfig
+	if raw, _ := data["new_data"].(string); raw == "" {
+		t.Fatalf("GD thiếu new_data: %v", data)
+	} else if err := json.Unmarshal([]byte(raw), &nd); err != nil {
+		t.Fatalf("parse new_data: %v", err)
+	}
+	if nd.MakerID != "maker-1" {
+		t.Fatalf("maker_id = %q, want maker-1 (actor)", nd.MakerID)
+	}
+	if nd.Status != "PENDING_TRADING" {
+		t.Fatalf("status = %q, want PENDING_TRADING", nd.Status)
 	}
 }
 
 // AC-2: `status` mặc định PENDING_TRADING khi client không gửi (AC-3).
+// 09-52: mặc định nằm trong new_data của GD (bảng chính chưa có row).
 func TestContract_StatusDefaultPendingTrading(t *testing.T) {
 	mux, repo := newParamsTestMuxWithRepo()
 	seedContractCommodity(t, repo, "ZTS")
 	body := contractValidBody()
 	delete(body, "status")
 	code, _, resp := paramsCall(t, mux, "PUT", "/api/v1/backoffice/params/contracts/ZTSK25", body,
-		"maker-1", entity.UserRoleChecker)
+		"maker-1", entity.UserRoleMaker)
 	if code != http.StatusCreated {
 		t.Fatalf("status = %d, want 201 (body %v)", code, resp)
 	}
 	data, _ := resp["data"].(map[string]any)
-	if got, _ := data["status"].(string); got != "PENDING_TRADING" {
-		t.Fatalf("status = %q, want PENDING_TRADING (mặc định)", got)
+	var nd entity.ContractConfig
+	if raw, _ := data["new_data"].(string); raw == "" {
+		t.Fatalf("GD thiếu new_data: %v", data)
+	} else if err := json.Unmarshal([]byte(raw), &nd); err != nil {
+		t.Fatalf("parse new_data: %v", err)
+	}
+	if nd.Status != "PENDING_TRADING" {
+		t.Fatalf("status = %q, want PENDING_TRADING (mặc định)", nd.Status)
 	}
 }
 
-// AC-1: xoá version-guard (400/409/404/200).
+// AC-1: xoá version-guard (400/409/404/200). 09-52: xoá = submit GD 9997;
+// duyệt xong row CÒN với status EXPIRED (xoá mềm).
 func TestContract_DeleteValidation(t *testing.T) {
 	mux, repo := newParamsTestMuxWithRepo()
 	seedContractCommodity(t, repo, "ZTS")
 	_, _, created := paramsCall(t, mux, "PUT", "/api/v1/backoffice/params/contracts/ZTSK25",
-		contractValidBody(), "maker-1", entity.UserRoleChecker)
-	data, _ := created["data"].(map[string]any)
-	version, _ := data["version_id"].(float64)
+		contractValidBody(), "maker-1", entity.UserRoleMaker)
+	aprCode, aprResp := paramsApprove(t, mux, paramsTxID(t, created))
+	if aprCode != http.StatusOK {
+		t.Fatalf("duyệt tạo: status = %d, want 200 (body %v)", aprCode, aprResp)
+	}
+	row, err := repo.GetContract(t.Context(), "ZTSK25")
+	if err != nil {
+		t.Fatalf("sau duyệt phải có row: %v", err)
+	}
+	version := row.VersionID
 
 	// Thiếu version_id ⇒ 400.
 	code, _, resp := paramsCall(t, mux, "DELETE", "/api/v1/backoffice/params/contracts/ZTSK25", nil,
-		"maker-1", entity.UserRoleChecker)
+		"maker-1", entity.UserRoleMaker)
 	if code != http.StatusBadRequest {
 		t.Fatalf("xoá thiếu version: status = %d, want 400 (body %v)", code, resp)
 	}
 	// Sai version ⇒ 409.
 	code, _, resp = paramsCall(t, mux, "DELETE", "/api/v1/backoffice/params/contracts/ZTSK25",
-		map[string]any{"version_id": 99}, "maker-1", entity.UserRoleChecker)
+		map[string]any{"version_id": 99}, "maker-1", entity.UserRoleMaker)
 	if code != http.StatusConflict {
 		t.Fatalf("xoá sai version: status = %d, want 409 (body %v)", code, resp)
 	}
@@ -1040,15 +1124,33 @@ func TestContract_DeleteValidation(t *testing.T) {
 	}
 	// Mã không có ⇒ 404.
 	code, _, resp = paramsCall(t, mux, "DELETE", "/api/v1/backoffice/params/contracts/ZTSNOPE",
-		map[string]any{"version_id": 1}, "maker-1", entity.UserRoleChecker)
+		map[string]any{"version_id": 1}, "maker-1", entity.UserRoleMaker)
 	if code != http.StatusNotFound {
 		t.Fatalf("xoá mã lạ: status = %d, want 404 (body %v)", code, resp)
 	}
-	// Đúng version ⇒ 200 + dòng mất.
+	// Đúng version ⇒ 200 (GD 9997) + row CÒN nguyên khi CHƯA duyệt.
 	code, _, resp = paramsCall(t, mux, "DELETE", "/api/v1/backoffice/params/contracts/ZTSK25",
-		map[string]any{"version_id": version}, "maker-1", entity.UserRoleChecker)
+		map[string]any{"version_id": version}, "maker-1", entity.UserRoleMaker)
 	if code != http.StatusOK {
 		t.Fatalf("xoá đúng version: status = %d, want 200 (body %v)", code, resp)
+	}
+	if got, _ := resp["data"].(map[string]any)["trans_code"].(string); got != "9997" {
+		t.Fatalf("trans_code = %q, want 9997", got)
+	}
+	if _, err := repo.GetContract(t.Context(), "ZTSK25"); err != nil {
+		t.Fatalf("chưa duyệt, row vẫn phải còn: %v", err)
+	}
+	// Duyệt xoá ⇒ row CÒN với status EXPIRED (xoá mềm).
+	aprCode, aprResp = paramsApprove(t, mux, paramsTxID(t, resp))
+	if aprCode != http.StatusOK {
+		t.Fatalf("duyệt xoá: status = %d, want 200 (body %v)", aprCode, aprResp)
+	}
+	row, err = repo.GetContract(t.Context(), "ZTSK25")
+	if err != nil {
+		t.Fatalf("xoá mềm không được xoá vật lý: %v", err)
+	}
+	if row.Status != "EXPIRED" {
+		t.Fatalf("status = %q, want EXPIRED (engine set khi duyệt 9997)", row.Status)
 	}
 }
 
@@ -1080,8 +1182,14 @@ func TestContract_DeleteRejectsDevSeed(t *testing.T) {
 func TestContract_ExportCSV(t *testing.T) {
 	mux, repo := newParamsTestMuxWithRepo()
 	seedContractCommodity(t, repo, "ZTS")
-	paramsCall(t, mux, "PUT", "/api/v1/backoffice/params/contracts/ZTSK25",
+	code, _, created := paramsCall(t, mux, "PUT", "/api/v1/backoffice/params/contracts/ZTSK25",
 		contractValidBody(), "maker-1", entity.UserRoleChecker)
+	if code != http.StatusCreated {
+		t.Fatalf("submit tạo: status = %d, want 201 (body %v)", code, created)
+	}
+	if aprCode, apr := paramsApprove(t, mux, paramsTxID(t, created)); aprCode != http.StatusOK {
+		t.Fatalf("duyệt tạo: status = %d, want 200 (body %v)", aprCode, apr)
+	}
 
 	req := httptest.NewRequest("GET", "/api/v1/backoffice/params/contracts/export", nil)
 	rr := httptest.NewRecorder()
@@ -1105,8 +1213,14 @@ func TestContract_ExportCSV(t *testing.T) {
 func TestCommodity_ExportCSV(t *testing.T) {
 	mux, repo := newParamsTestMuxWithRepo()
 	seedUSDfxRate(t, repo)
-	paramsCall(t, mux, "PUT", "/api/v1/backoffice/params/commodities/ZTSTCSV38",
+	code, _, created := paramsCall(t, mux, "PUT", "/api/v1/backoffice/params/commodities/ZTSTCSV38",
 		commodityValidBody(), "maker-1", entity.UserRoleChecker)
+	if code != http.StatusCreated {
+		t.Fatalf("submit tạo: status = %d, want 201 (body %v)", code, created)
+	}
+	if aprCode, apr := paramsApprove(t, mux, paramsTxID(t, created)); aprCode != http.StatusOK {
+		t.Fatalf("duyệt tạo: status = %d, want 200 (body %v)", aprCode, apr)
+	}
 
 	req := httptest.NewRequest("GET", "/api/v1/backoffice/params/commodities/export", nil)
 	rr := httptest.NewRecorder()
@@ -1124,6 +1238,172 @@ func TestCommodity_ExportCSV(t *testing.T) {
 	}
 	if !strings.Contains(text, "ZTSTCSV38") {
 		t.Fatalf("CSV thiếu dòng dữ liệu: %q", text)
+	}
+}
+
+// 09-52 Task 1: phủ luồng Maker→Checker đầy đủ cho hàng hóa + hợp đồng.
+//   - Maker submit tạo/sửa/xóa (gate ActionCreate) → GD PENDING đúng TransCode,
+//     bảng chính CHƯA đổi.
+//   - Tự duyệt (maker == checker) → 403 SoD; duyệt lần 2 → 400.
+//   - CHECKER khác duyệt → row ghi + checker_id (COMMODITY: ACTIVE, CONTRACT: TRADING).
+//   - Reject không reason → 400; có reason → REJECTED, bảng không đổi.
+//   - Duyệt xóa (9997) → row CÒN nhưng INACTIVE / EXPIRED (xoá mềm).
+func TestCommodityContract_SubmitDuyetLuongDayDu(t *testing.T) {
+	mux, repo := newParamsTestMuxWithRepo()
+	seedUSDfxRate(t, repo)
+	seedContractCommodity(t, repo, "ZTS")
+	ctx := t.Context()
+	const approvals = "/api/v1/backoffice/params/approvals"
+
+	// ── Hàng hóa: submit TẠO MỚI (9999) ─────────────────────────────────────
+	code, _, resp := paramsCall(t, mux, "PUT", "/api/v1/backoffice/params/commodities/ZTSTF52",
+		commodityValidBody(), "maker-1", entity.UserRoleMaker)
+	if code != http.StatusCreated {
+		t.Fatalf("Maker submit tao hang hoa = %d, want 201 (body %v)", code, resp)
+	}
+	tx, _ := resp["data"].(map[string]any)
+	if got, _ := tx["trans_code"].(string); got != "9999" {
+		t.Fatalf("trans_code = %q, want 9999", got)
+	}
+	if got, _ := tx["status"].(string); got != "PENDING" {
+		t.Fatalf("status = %q, want PENDING", got)
+	}
+	if _, err := repo.GetCommodity(ctx, "ZTSTF52"); err == nil {
+		t.Fatalf("submit không được ghi bảng commodities")
+	}
+	txID := paramsTxID(t, resp)
+
+	// ── Tự duyệt (maker == checker) → 403 SoD ───────────────────────────────
+	code, _, resp = paramsCall(t, mux, "POST", approvals+"/"+txID+"/approve", nil,
+		"maker-1", entity.UserRoleChecker)
+	if code != http.StatusForbidden {
+		t.Fatalf("tu duyet (SoD) = %d, want 403 (body %v)", code, resp)
+	}
+
+	// ── CHECKER duyệt → 200, row ACTIVE + checker_id ─────────────────────────
+	aprCode, aprResp := paramsApprove(t, mux, txID)
+	if aprCode != http.StatusOK {
+		t.Fatalf("CHECKER duyet = %d, want 200 (body %v)", aprCode, aprResp)
+	}
+	row, err := repo.GetCommodity(ctx, "ZTSTF52")
+	if err != nil {
+		t.Fatalf("duyet xong phải có ZTSTF52: %v", err)
+	}
+	if row.Status != "ACTIVE" || row.CheckerID != "checker-1" || row.MakerID != "maker-1" {
+		t.Fatalf("sau duyet: status=%s checker=%s maker=%s", row.Status, row.CheckerID, row.MakerID)
+	}
+
+	// ── Duyệt lần 2 → 400 ───────────────────────────────────────────────────
+	code, _, _ = paramsCall(t, mux, "POST", approvals+"/"+txID+"/approve", nil,
+		"checker-2", entity.UserRoleChecker)
+	if code != http.StatusBadRequest {
+		t.Fatalf("duyet lan 2 = %d, want 400", code)
+	}
+
+	// ── Maker submit SỬA (9998) → bảng chưa đổi ─────────────────────────────
+	bodyEdit := commodityValidBody()
+	bodyEdit["commodity_name"] = "Dau dau tuong v2"
+	bodyEdit["version_id"] = row.VersionID
+	code, _, resp = paramsCall(t, mux, "PUT", "/api/v1/backoffice/params/commodities/ZTSTF52",
+		bodyEdit, "maker-1", entity.UserRoleMaker)
+	if code != http.StatusOK {
+		t.Fatalf("Maker submit sua = %d, want 200 (body %v)", code, resp)
+	}
+	tx2, _ := resp["data"].(map[string]any)
+	if got, _ := tx2["trans_code"].(string); got != "9998" {
+		t.Fatalf("trans_code sua = %q, want 9998", got)
+	}
+	before, _ := repo.GetCommodity(ctx, "ZTSTF52")
+	if before.CommodityName == "Dau dau tuong v2" || before.VersionID != row.VersionID {
+		t.Fatalf("bảng không được đổi khi submit sua: name=%q version=%d",
+			before.CommodityName, before.VersionID)
+	}
+	txID2 := paramsTxID(t, resp)
+
+	// Reject không reason → 400; có reason → 200 REJECTED, bảng không đổi.
+	code, _, _ = paramsCall(t, mux, "POST", approvals+"/"+txID2+"/reject", map[string]any{},
+		"checker-1", entity.UserRoleChecker)
+	if code != http.StatusBadRequest {
+		t.Fatalf("reject khong reason = %d, want 400", code)
+	}
+	code, _, resp = paramsCall(t, mux, "POST", approvals+"/"+txID2+"/reject",
+		map[string]any{"reason": "ten hang sai"}, "checker-1", entity.UserRoleChecker)
+	if code != http.StatusOK {
+		t.Fatalf("reject = %d, want 200 (body %v)", code, resp)
+	}
+	rj, _ := resp["data"].(map[string]any)
+	if got, _ := rj["status"].(string); got != "REJECTED" {
+		t.Fatalf("trang thai sau reject = %q, want REJECTED", got)
+	}
+	afterRJ, _ := repo.GetCommodity(ctx, "ZTSTF52")
+	if afterRJ.CommodityName == "Dau dau tuong v2" {
+		t.Fatalf("reject không được ghi bảng: name=%q", afterRJ.CommodityName)
+	}
+
+	// ── Maker submit XÓA (9997) → approve → row CÒN, INACTIVE ───────────────
+	code, _, resp = paramsCall(t, mux, "DELETE", "/api/v1/backoffice/params/commodities/ZTSTF52",
+		map[string]any{"version_id": afterRJ.VersionID}, "maker-1", entity.UserRoleMaker)
+	if code != http.StatusOK {
+		t.Fatalf("Maker submit xoa = %d, want 200 (body %v)", code, resp)
+	}
+	tx3, _ := resp["data"].(map[string]any)
+	if got, _ := tx3["trans_code"].(string); got != "9997" {
+		t.Fatalf("trans_code xoa = %q, want 9997", got)
+	}
+	if aprCode, _ = paramsApprove(t, mux, paramsTxID(t, resp)); aprCode != http.StatusOK {
+		t.Fatalf("duyet xoa hang hoa = %d, want 200", aprCode)
+	}
+	afterDel, err := repo.GetCommodity(ctx, "ZTSTF52")
+	if err != nil {
+		t.Fatalf("xoa approve vẫn giữ dòng (xoá mềm): %v", err)
+	}
+	if afterDel.Status != "INACTIVE" {
+		t.Fatalf("sau duyet xoa hang hoa: status = %s, want INACTIVE", afterDel.Status)
+	}
+
+	// ── Hợp đồng: submit TẠO MỚI (9999) → approve → TRADING ─────────────────
+	code, _, resp = paramsCall(t, mux, "PUT", "/api/v1/backoffice/params/contracts/ZTSK25",
+		contractValidBody(), "maker-1", entity.UserRoleMaker)
+	if code != http.StatusCreated {
+		t.Fatalf("Maker submit tao hop dong = %d, want 201 (body %v)", code, resp)
+	}
+	ctxTx, _ := resp["data"].(map[string]any)
+	if got, _ := ctxTx["trans_code"].(string); got != "9999" {
+		t.Fatalf("hop dong trans_code = %q, want 9999", got)
+	}
+	if _, err := repo.GetContract(ctx, "ZTSK25"); err == nil {
+		t.Fatalf("submit không được ghi bảng contracts")
+	}
+	aprCode, aprResp = paramsApprove(t, mux, paramsTxID(t, resp))
+	if aprCode != http.StatusOK {
+		t.Fatalf("duyet tao hop dong = %d, want 200 (body %v)", aprCode, aprResp)
+	}
+	ctr, err := repo.GetContract(ctx, "ZTSK25")
+	if err != nil {
+		t.Fatalf("duyet xong phải có ZTSK25: %v", err)
+	}
+	if ctr.Status != "TRADING" || ctr.CheckerID != "checker-1" {
+		t.Fatalf("sau duyet hop dong: status=%s checker=%s", ctr.Status, ctr.CheckerID)
+	}
+
+	// ── Hợp đồng: XÓA (9997) → approve → row CÒN, EXPIRED ───────────────────
+	code, _, resp = paramsCall(t, mux, "DELETE", "/api/v1/backoffice/params/contracts/ZTSK25",
+		map[string]any{"version_id": ctr.VersionID}, "maker-1", entity.UserRoleMaker)
+	if code != http.StatusOK {
+		t.Fatalf("Maker submit xoa hop dong = %d, want 200 (body %v)", code, resp)
+	}
+	if got, _ := resp["data"].(map[string]any)["trans_code"].(string); got != "9997" {
+		t.Fatalf("hop dong trans_code xoa = %q, want 9997", got)
+	}
+	if aprCode, _ = paramsApprove(t, mux, paramsTxID(t, resp)); aprCode != http.StatusOK {
+		t.Fatalf("duyet xoa hop dong = %d, want 200", aprCode)
+	}
+	ctrDel, err := repo.GetContract(ctx, "ZTSK25")
+	if err != nil {
+		t.Fatalf("xoa approve vẫn giữ dòng hop dong: %v", err)
+	}
+	if ctrDel.Status != "EXPIRED" {
+		t.Fatalf("sau duyet xoa hop dong: status = %s, want EXPIRED", ctrDel.Status)
 	}
 }
 
@@ -2100,45 +2380,54 @@ func TestFeeSchedule_DetailsMultipleInOnePut(t *testing.T) {
 
 // ── 09-46: role-gate đường ghi params/* + maker_id server-side ────────────────
 
-// AC-2: MAKER chỉ đọc trên các route writeGated — PUT/DELETE ⇒ 403 ERR_PARAMS_005; CHECKER/ADMIN ghi được.
-// GET vẫn 200 cho MAKER (route đọc cố ý không bọc `writeGated`).
-func TestParams_MakerChiDocGate(t *testing.T) {
+// AC-2 (09-52): hàng hóa chuyển sang luồng submit — gate đổi từ writeGated
+// (MAKER chỉ đọc) sang ActionCreate (MAKER submit được, 201) + ActionApprove
+// (MAKER KHÔNG duyệt được, 403 ERR_PARAMS_005). GET vẫn 200 cho MAKER.
+func TestParams_MakerSubmit_KhongDuyetDuoc(t *testing.T) {
 	mux, repo := newParamsTestMuxWithRepo()
 	seedUSDfxRate(t, repo)
 	const p = "/api/v1/backoffice/params/commodities/ZTSTGATE"
 
+	// MAKER submit tạo mới (gate ActionCreate) ⇒ 201 — GD PENDING, chưa vào bảng.
 	code, _, resp := paramsCall(t, mux, "PUT", p,
-		commodityValidBody(), "checker-1", entity.UserRoleChecker)
+		commodityValidBody(), "maker-1", entity.UserRoleMaker)
 	if code != http.StatusCreated {
-		t.Fatalf("CHECKER tạo: status = %d, want 201 (body %v)", code, resp)
+		t.Fatalf("MAKER tạo: status = %d, want 201 (body %v)", code, resp)
 	}
-	created, _ := resp["data"].(map[string]any)
-	version, _ := created["version_id"].(float64)
+	if _, err := repo.GetCommodity(t.Context(), "ZTSTGATE"); err == nil {
+		t.Fatalf("submit chưa được ghi bảng chính")
+	}
 
-	code, _, _ = paramsCall(t, mux, "GET", p, nil, "maker-1", entity.UserRoleMaker)
+	// Route đọc không bọc gate ghi: MAKER GET list → 200.
+	code, _, _ = paramsCall(t, mux, "GET", "/api/v1/backoffice/params/commodities", nil,
+		"maker-1", entity.UserRoleMaker)
 	if code != http.StatusOK {
-		t.Fatalf("MAKER GET: status = %d, want 200", code)
+		t.Fatalf("MAKER GET list: status = %d, want 200", code)
 	}
-	bodyEdit := commodityValidBody()
-	bodyEdit["version_id"] = version
-	code, _, resp = paramsCall(t, mux, "PUT", p,
-		bodyEdit, "maker-1", entity.UserRoleMaker)
+
+	// MAKER tự duyệt ⇒ 403 (gate ActionApprove: rank MAKER < CHECKER).
+	txID := paramsTxID(t, resp)
+	code, _, resp = paramsCall(t, mux, "POST",
+		"/api/v1/backoffice/params/approvals/"+txID+"/approve", nil,
+		"maker-1", entity.UserRoleMaker)
 	if code != http.StatusForbidden {
-		t.Fatalf("MAKER PUT: status = %d, want 403 (body %v)", code, resp)
+		t.Fatalf("MAKER duyệt: status = %d, want 403 (body %v)", code, resp)
 	}
 	if got, _ := resp["code"].(string); got != ErrCodeParamsForbidden {
-		t.Fatalf("MAKER PUT error code = %q, want %q", got, ErrCodeParamsForbidden)
-	}
-	code, _, resp = paramsCall(t, mux, "DELETE", p,
-		map[string]any{"version_id": version}, "maker-1", entity.UserRoleMaker)
-	if code != http.StatusForbidden {
-		t.Fatalf("MAKER DELETE: status = %d, want 403 (body %v)", code, resp)
+		t.Fatalf("MAKER duyệt error code = %q, want %q", got, ErrCodeParamsForbidden)
 	}
 
-	code, _, resp = paramsCall(t, mux, "PUT", p,
-		bodyEdit, "admin-1", entity.UserRoleAdmin)
+	// CHECKER duyệt ⇒ 200 + row vào bảng ⇒ GET item 200.
+	aprCode, apr := paramsApprove(t, mux, txID)
+	if aprCode != http.StatusOK {
+		t.Fatalf("CHECKER duyệt: status = %d, want 200 (body %v)", aprCode, apr)
+	}
+	if _, err := repo.GetCommodity(t.Context(), "ZTSTGATE"); err != nil {
+		t.Fatalf("duyệt xong phải có row: %v", err)
+	}
+	code, _, _ = paramsCall(t, mux, "GET", p, nil, "maker-1", entity.UserRoleMaker)
 	if code != http.StatusOK {
-		t.Fatalf("ADMIN PUT: status = %d, want 200 (body %v)", code, resp)
+		t.Fatalf("MAKER GET item sau duyệt: status = %d, want 200", code)
 	}
 }
 

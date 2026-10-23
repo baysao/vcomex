@@ -1,16 +1,21 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
+import { useBackoffice } from '../../context';
 import {
   listCommodities,
   getCommodity,
   saveCommodity,
   deleteCommodity,
   exportCommoditiesCsv,
+  approveTransaction,
+  rejectTransaction,
+  listPendingApprovals,
   errText,
   fmtMoney,
   UsersApiError,
   type CommodityConfig,
+  type ApprovalTransaction,
 } from '@/lib/paramsApi';
 import ContractsTab from './contracts-tab';
 
@@ -106,6 +111,13 @@ function statusLabel(v: string): string {
 
 type Message = { text: string; type: 'success' | 'error' | 'warn' };
 
+/** 09-52 — nhãn TransCode cho badge "Chờ duyệt". */
+const TRANS_LABEL: Record<string, string> = {
+  '9999': 'Thêm mới',
+  '9998': 'Sửa',
+  '9997': 'Xoá',
+};
+
 type Form = {
   mode: 'create' | 'edit';
   code: string;
@@ -162,6 +174,9 @@ function emptyForm(): Form {
 }
 
 export default function CommoditiesPage() {
+  const { currentUserId, currentRole } = useBackoffice();
+  // 09-52 — Maker submit được nhưng KHÔNG tự duyệt (SoD): chỉ CHECKER/ADMIN thấy nút Duyệt/Từ chối.
+  const canAct = currentRole !== 'ROLE_MAKER';
   const [rows, setRows] = useState<CommodityConfig[]>([]);
   const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState<Message | null>(null);
@@ -197,6 +212,13 @@ export default function CommoditiesPage() {
   const [exporting, setExporting] = useState(false);
   // 09-39: 1 trang = 2 tab ("Hàng hóa" | "Hợp đồng") — nav vẫn 1 mục.
   const [tab, setTab] = useState<'commodities' | 'contracts'>('commodities');
+  // 09-52 — GD đang PENDING theo commodity_code (client-side badge + nút Duyệt/Từ chối).
+  const [pendingTx, setPendingTx] = useState<Map<string, ApprovalTransaction>>(new Map());
+  const [actingId, setActingId] = useState<string | null>(null);
+  const [rejecting, setRejecting] = useState<ApprovalTransaction | null>(null);
+  const [rejectReason, setRejectReason] = useState('');
+  const [formErr2, setFormErr2] = useState<string | null>(null);
+  const [submittingReject, setSubmittingReject] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -204,12 +226,18 @@ export default function CommoditiesPage() {
       // KHÔNG setMessage(null) (09-32): load chạy sau MỌI thao tác ⇒ tự xoá
       // message sẽ làm banner thành công biến mất ngay.
       setRows(await listCommodities(undefined));
+      const txList = await listPendingApprovals(currentUserId || undefined);
+      const map = new Map<string, ApprovalTransaction>();
+      for (const tx of txList) {
+        if (tx.entity_type === 'COMMODITY') map.set(tx.entity_id, tx);
+      }
+      setPendingTx(map);
     } catch (err) {
       setMessage({ text: errText(err), type: 'error' });
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [currentUserId]);
 
   useEffect(() => {
     void load();
@@ -375,14 +403,20 @@ export default function CommoditiesPage() {
       };
       const code = form.code.trim();
       if (form.mode === 'create') {
-        // KHÔNG gửi version_id ⇒ server tạo dòng mới ⇒ 201.
-        await saveCommodity(code, payload, undefined);
+        // KHÔNG gửi version_id ⇒ server tạo GD 9999 chờ duyệt (không ghi bảng).
+        const tx = await saveCommodity(code, payload, undefined);
         setForm(null);
-        setMessage({ text: `Đã tạo hàng hóa ${code}.`, type: 'success' });
+        setMessage({
+          text: `Đã gửi GD ${tx.trans_code} khai báo hàng hóa ${code} — chờ CHECKER duyệt inline.`,
+          type: 'success',
+        });
       } else {
-        await saveCommodity(code, { ...payload, version_id: form.versionId! }, undefined);
+        const tx = await saveCommodity(code, { ...payload, version_id: form.versionId! }, undefined);
         setForm(null);
-        setMessage({ text: `Đã cập nhật hàng hóa ${code}.`, type: 'success' });
+        setMessage({
+          text: `Đã gửi GD ${tx.trans_code} sửa hàng hóa ${code} — chờ CHECKER duyệt inline.`,
+          type: 'success',
+        });
       }
       await load();
     } catch (err2) {
@@ -403,17 +437,75 @@ export default function CommoditiesPage() {
   };
 
   const handleDelete = async (c: CommodityConfig) => {
-    if (!window.confirm(`Xoá hàng hóa "${c.commodity_code}"?`)) return;
+    if (!window.confirm(`Gửi yêu cầu XOÁ hàng hóa "${c.commodity_code}" (GD 9997, chờ duyệt)?`)) return;
     setDeletingCode(c.commodity_code);
     setMessage(null);
     try {
-      await deleteCommodity(c.commodity_code, c.version_id, undefined);
-      setMessage({ text: `Đã xoá hàng hóa ${c.commodity_code}.`, type: 'success' });
+      const tx = await deleteCommodity(c.commodity_code, c.version_id, undefined);
+      setMessage({
+        text: `Đã gửi GD ${tx.trans_code} xoá hàng hóa ${c.commodity_code} — chờ CHECKER duyệt inline (duyệt xong chuyển INACTIVE).`,
+        type: 'success',
+      });
       await load();
     } catch (err) {
       reportError(err);
     } finally {
       setDeletingCode(null);
+    }
+  };
+
+  // ── 09-52 — Duyệt/Từ chối inline trên dòng có GD PENDING (chỉ CHECKER/ADMIN) ──
+  const handleApprove = async (tx: ApprovalTransaction) => {
+    if (!window.confirm(`Duyệt GD ${tx.trans_code} cho hàng hóa "${tx.entity_id}"?`)) return;
+    setActingId(tx.id);
+    setMessage(null);
+    try {
+      await approveTransaction(tx.id, currentUserId || undefined);
+      setMessage({ text: `Đã duyệt GD ${tx.trans_code} (${tx.entity_id}).`, type: 'success' });
+      await load();
+    } catch (err) {
+      if (err instanceof UsersApiError && err.httpStatus === 403) {
+        setMessage({ text: err.message || 'Bạn không có quyền duyệt yêu cầu này.', type: 'error' });
+      } else if (err instanceof UsersApiError && err.httpStatus === 409) {
+        setMessage({ text: err.message || 'Dữ liệu đã thay đổi, đang tải lại...', type: 'warn' });
+        void load();
+      } else {
+        setMessage({ text: errText(err), type: 'error' });
+      }
+    } finally {
+      setActingId(null);
+    }
+  };
+
+  const openReject = (tx: ApprovalTransaction) => {
+    setFormErr2(null);
+    setRejectReason('');
+    setRejecting(tx);
+  };
+
+  const submitReject = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!rejecting) return;
+    if (!rejectReason.trim()) {
+      setFormErr2('Lý do từ chối là bắt buộc.');
+      return;
+    }
+    setSubmittingReject(true);
+    setFormErr2(null);
+    try {
+      await rejectTransaction(rejecting.id, rejectReason.trim(), currentUserId || undefined);
+      setMessage({ text: `Đã từ chối GD ${rejecting.trans_code} (${rejecting.entity_id}).`, type: 'success' });
+      setRejecting(null);
+      await load();
+    } catch (err) {
+      if (err instanceof UsersApiError && err.httpStatus === 409) {
+        setFormErr2(err.message || 'Dữ liệu đã thay đổi, đang tải lại...');
+        void load();
+      } else {
+        setFormErr2(errText(err));
+      }
+    } finally {
+      setSubmittingReject(false);
     }
   };
 
@@ -615,14 +707,17 @@ export default function CommoditiesPage() {
               </tr>
             )}
             {!loading &&
-              filtered.map((c) => (
+              filtered.map((c) => {
+                const tx = pendingTx.get(c.commodity_code);
+                return (
                 <tr key={c.commodity_code}>
                   <td>
                     <div className="bo-row">
                       <button
                         onClick={() => openEdit(c)}
+                        disabled={!!tx}
                         aria-label={`Sửa ${c.commodity_code}`}
-                        title="Sửa"
+                        title={tx ? 'Đang có GD chờ duyệt' : 'Sửa (GD 9998)'}
                         className="bo-btn is-sm"
                         style={{ minHeight: 28 }}
                       >
@@ -633,9 +728,9 @@ export default function CommoditiesPage() {
                       </button>
                       <button
                         onClick={() => void handleDelete(c)}
-                        disabled={deletingCode === c.commodity_code}
+                        disabled={deletingCode === c.commodity_code || !!tx}
                         aria-label={`Xoá ${c.commodity_code}`}
-                        title="Xoá"
+                        title={tx ? 'Đang có GD chờ duyệt' : 'Xoá (GD 9997)'}
                         className="bo-btn is-sm down"
                         style={{ minHeight: 28 }}
                       >
@@ -646,6 +741,30 @@ export default function CommoditiesPage() {
                           <path d="M14 11v6" />
                         </svg>
                       </button>
+                      {canAct && tx && (
+                        <>
+                          <button
+                            onClick={() => void handleApprove(tx)}
+                            disabled={actingId === tx.id}
+                            aria-label={`Duyệt GD ${tx.trans_code} ${tx.entity_id}`}
+                            title="Duyệt"
+                            className="bo-btn is-sm is-primary"
+                            style={{ minHeight: 28 }}
+                          >
+                            Duyệt
+                          </button>
+                          <button
+                            onClick={() => openReject(tx)}
+                            disabled={actingId === tx.id}
+                            aria-label={`Từ chối GD ${tx.trans_code} ${tx.entity_id}`}
+                            title="Từ chối"
+                            className="bo-btn is-sm down"
+                            style={{ minHeight: 28 }}
+                          >
+                            Từ chối
+                          </button>
+                        </>
+                      )}
                     </div>
                   </td>
                   <td className="bo-code-primary">{c.commodity_code}</td>
@@ -665,9 +784,17 @@ export default function CommoditiesPage() {
                   <td className="num">{fmtMoney(c.margin_vnd)}</td>
                   <td className="muted">{c.currency_code || '—'}</td>
                   <td className="num">{fmtMoney(c.commodity_fee)}</td>
-                  <td className="muted">{statusLabel(c.status)}</td>
+                  <td className="muted">
+                    {statusLabel(c.status)}
+                    {tx && (
+                      <span className="bo-pill warn" style={{ marginLeft: 4 }}>
+                        Chờ duyệt ({TRANS_LABEL[tx.trans_code] ?? tx.trans_code})
+                      </span>
+                    )}
+                  </td>
                 </tr>
-              ))}
+                );
+              })}
           </tbody>
         </table>
       </div>
@@ -682,7 +809,9 @@ export default function CommoditiesPage() {
               mở rộng (layout, không phải màu) + cuộn nội bộ cho form cao. */}
           <div className="modal-card" style={{ maxWidth: '960px', maxHeight: '88vh', overflowY: 'auto' }}>
             <h3 className="bo-h4">
-              {form.mode === 'create' ? 'Thêm mới thông tin hàng hóa' : 'Sửa thông tin hàng hóa'}
+              {form.mode === 'create'
+                ? 'GD 9999 - Thêm mới thông tin hàng hóa'
+                : `GD 9998 - Sửa thông tin hàng hóa ${form.code}`}
             </h3>
 
             <form onSubmit={handleSubmit} className="bo-stack-sm">
@@ -1025,7 +1154,54 @@ export default function CommoditiesPage() {
                   Đóng
                 </button>
                 <button type="submit" disabled={submitting} className="bo-btn is-primary is-lg">
-                  {submitting ? 'Đang lưu...' : 'Chấp nhận'}
+                  {submitting ? 'Đang gửi...' : form.mode === 'create' ? 'Tạo (GD 9999)' : 'Sửa (GD 9998)'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {rejecting && (
+        <div className="modal-overlay">
+          <div className="modal-card" style={{ maxWidth: '520px' }}>
+            <h3 className="bo-h4">
+              Từ chối GD {rejecting.trans_code} ({rejecting.entity_id})
+            </h3>
+            <form onSubmit={submitReject} className="bo-stack-sm">
+              <div>
+                <label htmlFor="ap-reason" className="bo-label">
+                  Lý do từ chối (*)
+                </label>
+                <textarea
+                  id="ap-reason"
+                  className="bo-field"
+                  value={rejectReason}
+                  onChange={(e) => setRejectReason(e.target.value)}
+                  required
+                  rows={3}
+                  maxLength={500}
+                  placeholder="VD: tên hàng hóa chưa đúng"
+                />
+              </div>
+
+              {formErr2 && (
+                <div role="alert" className="bo-banner is-err">
+                  {formErr2}
+                </div>
+              )}
+
+              <div className="bo-row" style={{ justifyContent: 'flex-end' }}>
+                <button
+                  type="button"
+                  onClick={() => setRejecting(null)}
+                  disabled={submittingReject}
+                  className="bo-btn is-ghost"
+                >
+                  Đóng
+                </button>
+                <button type="submit" disabled={submittingReject} className="bo-btn is-primary is-lg">
+                  {submittingReject ? 'Đang từ chối...' : 'Từ chối'}
                 </button>
               </div>
             </form>

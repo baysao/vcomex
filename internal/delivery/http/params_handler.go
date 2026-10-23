@@ -87,13 +87,6 @@ func (h *ParamsHandler) actionGated(action string, fn http.HandlerFunc) http.Han
 	}
 }
 
-// writeGated = actionGated(ActionUpdate): 7 aggregate params cũ (09-25→09-44)
-// giữ gate CHECKER/ADMIN ghi thẳng. Account-types 09-47 dùng gate khác
-// (ActionCreate cho submit, ActionApprove cho duyệt).
-func (h *ParamsHandler) writeGated(fn http.HandlerFunc) http.HandlerFunc {
-	return h.actionGated(security.ActionUpdate, fn)
-}
-
 // Register gắn route tham số vào mux. Segment literal trước wildcard.
 func (h *ParamsHandler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/backoffice/params/system", h.ListSystemParams)
@@ -164,15 +157,18 @@ func (h *ParamsHandler) Register(mux *http.ServeMux) {
 	// (ServeMux 1.22+ tự ưu tiên literal; thứ tự ở đây chỉ để đọc rõ ý).
 	mux.HandleFunc("GET /api/v1/backoffice/params/commodities/export", h.ExportCommoditiesCSV)
 	mux.HandleFunc("GET /api/v1/backoffice/params/commodities/{code}", h.GetCommodity)
-	mux.HandleFunc("PUT /api/v1/backoffice/params/commodities/{code}", h.writeGated(h.SaveCommodity))
-	mux.HandleFunc("DELETE /api/v1/backoffice/params/commodities/{code}", h.writeGated(h.DeleteCommodity))
+	// 09-52: hàng hóa/hợp đồng chuyển sang luồng Maker→Checker (submit
+	// 9999/9998/9997, duyệt qua /approvals). Gate ActionCreate (min rank 1)
+	// để MAKER submit được — mirror account-types 09-47.
+	mux.HandleFunc("PUT /api/v1/backoffice/params/commodities/{code}", h.actionGated(security.ActionCreate, h.SaveCommodity))
+	mux.HandleFunc("DELETE /api/v1/backoffice/params/commodities/{code}", h.actionGated(security.ActionCreate, h.DeleteCommodity))
 
 	mux.HandleFunc("GET /api/v1/backoffice/params/contracts", h.ListContracts)
 	// 09-39: literal `/contracts/export` đứng TRƯỚC wildcard `/contracts/{code}`.
 	mux.HandleFunc("GET /api/v1/backoffice/params/contracts/export", h.ExportContractsCSV)
 	mux.HandleFunc("GET /api/v1/backoffice/params/contracts/{code}", h.GetContract)
-	mux.HandleFunc("PUT /api/v1/backoffice/params/contracts/{code}", h.writeGated(h.SaveContract))
-	mux.HandleFunc("DELETE /api/v1/backoffice/params/contracts/{code}", h.writeGated(h.DeleteContract))
+	mux.HandleFunc("PUT /api/v1/backoffice/params/contracts/{code}", h.actionGated(security.ActionCreate, h.SaveContract))
+	mux.HandleFunc("DELETE /api/v1/backoffice/params/contracts/{code}", h.actionGated(security.ActionCreate, h.DeleteContract))
 
 	mux.HandleFunc("GET /api/v1/backoffice/params/account-types", h.ListAccountTypes)
 	// 09-47: literal `/account-types/next-code` đứng TRƯỚC wildcard `/{code}`.
@@ -376,6 +372,20 @@ func (h *ParamsHandler) SaveCommodity(w http.ResponseWriter, r *http.Request) {
 	if !requireVersion(w, isNew, req.VersionID) {
 		return
 	}
+	// 09-52: 409 EXPLICIT cho dòng ĐÃ TỒN TẠI — mirror account-types 09-47
+	// (submit lane không còn rơi xuống khóa lạc quan của repo vì KHÔNG ghi bảng).
+	if !isNew && req.VersionID != comm.VersionID {
+		WriteError(w, http.StatusConflict, ErrCodeParamsConflict,
+			"version_id lệch: bản ghi đã thay đổi từ khi bạn đọc, vui lòng tải lại")
+		return
+	}
+	// Snapshot CŨ — chụp SAU khi load, TRƯỚC khi apply req. Dòng mới thì oldData = nil.
+	var oldData any
+	if !isNew {
+		if b, merr := json.Marshal(comm); merr == nil {
+			oldData = json.RawMessage(b)
+		}
+	}
 	// 09-38: field BẮT BUỘC khi TẠO — kiểm trên REQUEST (default trong
 	// `loadOrNew` có sẵn giá trị ⇒ kiểm trên entity sẽ không bắt được "thiếu").
 	if isNew {
@@ -450,8 +460,8 @@ func (h *ParamsHandler) SaveCommodity(w http.ResponseWriter, r *http.Request) {
 		comm.Notes = strings.TrimSpace(req.Notes)
 	}
 	// 09-38: `maker_id` = NGƯỜI VỪA GHI (từ token/header), không lấy từ body
-	// (client kiểm soát được ⇒ mất vết người sửa). Không có maker-checker cho
-	// nhóm tham số (đồng bộ 09-33/09-34/09-36).
+	// (client kiểm soát được ⇒ mất vết người sửa). 09-52: CHECKER do DUYET ghi —
+	// reset rỗng ở đây (mirror account-types 09-47).
 	comm.CheckerID = ""
 	if actor := actorFrom(r).UserID; actor != "" {
 		comm.MakerID = actor
@@ -506,15 +516,26 @@ func (h *ParamsHandler) SaveCommodity(w http.ResponseWriter, r *http.Request) {
 	comm.MarginVND = comm.MarginOriginalCurrency.Mul(fx)
 
 	comm.VersionID = req.VersionID
-	if err := h.repo.SaveCommodity(r.Context(), comm); err != nil {
+	// 09-52: chỉ 1 GD PENDING cho 1 mã (D8) — chặn trước khi tạo GD mới.
+	if err := h.ensureNoPending(r.Context(), "COMMODITY", code); err != nil {
+		writeParamsDomainError(w, err)
+		return
+	}
+	transCode := entity.TransCodeEdit
+	if isNew {
+		transCode = entity.TransCodeAdd
+	}
+	tx, err := h.pcs.SubmitApprovalTransaction(
+		r.Context(), transCode, "COMMODITY", code, oldData, comm, actorFrom(r))
+	if err != nil {
 		writeParamsDomainError(w, err)
 		return
 	}
 	if isNew {
-		WriteCreated(w, comm)
+		WriteCreated(w, tx)
 		return
 	}
-	WriteSuccess(w, comm)
+	WriteSuccess(w, tx)
 }
 
 // validateCommodityFields kiểm tra 20 field của hàng hóa (09-38).
@@ -621,7 +642,9 @@ func pickActiveFXRate(rates []entity.CurrencyExchangeRate, code string) (decimal
 	return best.ExchangeRate, true
 }
 
-// DeleteCommodity xoá vật lý dòng hàng hóa (09-38) — version-guard.
+// DeleteCommodity = SUBMIT GD 9997 (09-52). KHÔNG xóa vật lý — duyệt xong
+// engine set `status = INACTIVE` (FK `contracts_commodity_code` không bao giờ
+// bị phá; hàng hóa còn hợp đồng vẫn xoá mềm được).
 //
 // Mã dev seed (`ZLE`) bị CHẶN: market watch + WebSocket giá đọc dòng đó (dữ liệu
 // chung với dev-server) — xoá ⇒ các màn khác mất dữ liệu.
@@ -636,18 +659,6 @@ func (h *ParamsHandler) DeleteCommodity(w http.ResponseWriter, r *http.Request) 
 			"Mã hàng hóa "+devSeedCommodityCode+" là dữ liệu dev seed (market watch và WebSocket giá dùng chung) — không xoá được")
 		return
 	}
-	// 09-39: hàng hóa còn hợp đồng tham chiếu (FK `contracts_commodity_code`)
-	// ⇒ chặn xoá 409 (thay vì 500 từ DB).
-	contracts, err := h.repo.ListContracts(r.Context(), code)
-	if err != nil {
-		writeParamsDomainError(w, err)
-		return
-	}
-	if len(contracts) > 0 {
-		WriteError(w, http.StatusConflict, ErrCodeParamsConflict,
-			"Mã hàng hóa "+code+" còn "+itoa(len(contracts))+" hợp đồng tham chiếu — không xoá được")
-		return
-	}
 	var req deleteMemberRequest
 	if !decodeBody(w, r, &req) {
 		return
@@ -660,11 +671,25 @@ func (h *ParamsHandler) DeleteCommodity(w http.ResponseWriter, r *http.Request) 
 		writeParamsDomainError(w, err)
 		return
 	}
-	if err := h.repo.DeleteCommodity(r.Context(), code, req.VersionID); err != nil {
+	// 09-52: version-guard EXPLICIT — submit lane không ghi bảng nên khóa lạc
+	// quan của repo không còn tự bắt lệch phiên bản nữa.
+	if req.VersionID != comm.VersionID {
+		WriteError(w, http.StatusConflict, ErrCodeParamsConflict,
+			"version_id lệch: bản ghi đã thay đổi từ khi bạn đọc, vui lòng tải lại")
+		return
+	}
+	if err := h.ensureNoPending(r.Context(), "COMMODITY", code); err != nil {
 		writeParamsDomainError(w, err)
 		return
 	}
-	WriteSuccess(w, comm)
+	// GD 9997: oldData + newData đều là snapshot hiện tại — duyệt set INACTIVE.
+	tx, err := h.pcs.SubmitApprovalTransaction(
+		r.Context(), entity.TransCodeDelete, "COMMODITY", code, comm, comm, actorFrom(r))
+	if err != nil {
+		writeParamsDomainError(w, err)
+		return
+	}
+	WriteSuccess(w, tx)
 }
 
 // ExportCommoditiesCSV kết xuất toàn bộ hàng hóa ra CSV (09-38).
@@ -821,6 +846,19 @@ func (h *ParamsHandler) SaveContract(w http.ResponseWriter, r *http.Request) {
 	if !requireVersion(w, isNew, req.VersionID) {
 		return
 	}
+	// 09-52: 409 EXPLICIT cho dòng ĐÃ TỒN TẠI — mirror account-types 09-47.
+	if !isNew && req.VersionID != contract.VersionID {
+		WriteError(w, http.StatusConflict, ErrCodeParamsConflict,
+			"version_id lệch: bản ghi đã thay đổi từ khi bạn đọc, vui lòng tải lại")
+		return
+	}
+	// Snapshot CŨ (D2) — chụp SAU khi load, TRƯỚC khi apply req. Dòng mới thì oldData = nil.
+	var oldData any
+	if !isNew {
+		if b, merr := json.Marshal(contract); merr == nil {
+			oldData = json.RawMessage(b)
+		}
+	}
 	// 09-39: snapshot dòng ĐANG LƯU để biết field nào client thực sự đổi ⇒
 	// chỉ validate phần đổi (dòng cũ `ZLEK25` có `status='ACTIVE'` ngoài enum
 	// và `expiry_year=2026` lệch mã "25" ⇒ vẫn phải sửa được field khác).
@@ -898,22 +936,33 @@ func (h *ParamsHandler) SaveContract(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 09-39: `maker_id` = NGƯỜI VỪA GHI (từ token), không lấy từ body
-	// (client kiểm soát được ⇒ mất vết người sửa).
+	// (client kiểm soát được ⇒ mất vết người sửa). 09-52: CHECKER do DUYET ghi.
 	contract.CheckerID = ""
 	if actor := actorFrom(r).UserID; actor != "" {
 		contract.MakerID = actor
 	}
 
 	contract.VersionID = req.VersionID
-	if err := h.repo.SaveContract(r.Context(), contract); err != nil {
+	// 09-52: chỉ 1 GD PENDING cho 1 mã (D8).
+	if err := h.ensureNoPending(r.Context(), "CONTRACT", code); err != nil {
+		writeParamsDomainError(w, err)
+		return
+	}
+	transCode := entity.TransCodeEdit
+	if isNew {
+		transCode = entity.TransCodeAdd
+	}
+	tx, err := h.pcs.SubmitApprovalTransaction(
+		r.Context(), transCode, "CONTRACT", code, oldData, contract, actorFrom(r))
+	if err != nil {
 		writeParamsDomainError(w, err)
 		return
 	}
 	if isNew {
-		WriteCreated(w, contract)
+		WriteCreated(w, tx)
 		return
 	}
-	WriteSuccess(w, contract)
+	WriteSuccess(w, tx)
 }
 
 // validateContract kiểm tra nghiệp vụ hợp đồng (09-39).
@@ -1076,7 +1125,8 @@ func sameContractDate(a, b *time.Time) bool {
 	return a.Format("2006-01-02") == b.Format("2006-01-02")
 }
 
-// DeleteContract xoá vật lý dòng hợp đồng (09-39) — version-guard.
+// DeleteContract = SUBMIT GD 9997 (09-52). KHÔNG xóa vật lý — duyệt xong
+// engine set `status = EXPIRED`.
 //
 // Mã dev seed (`ZLEK25`) bị CHẶN: market watch + WebSocket giá đọc dòng đó
 // (dữ liệu chung với dev-server) — xoá ⇒ các màn khác mất dữ liệu.
@@ -1103,11 +1153,25 @@ func (h *ParamsHandler) DeleteContract(w http.ResponseWriter, r *http.Request) {
 		writeParamsDomainError(w, err)
 		return
 	}
-	if err := h.repo.DeleteContract(r.Context(), code, req.VersionID); err != nil {
+	// 09-52: version-guard EXPLICIT — submit lane không ghi bảng nên khóa lạc
+	// quan của repo không còn tự bắt lệch phiên bản nữa.
+	if req.VersionID != contract.VersionID {
+		WriteError(w, http.StatusConflict, ErrCodeParamsConflict,
+			"version_id lệch: bản ghi đã thay đổi từ khi bạn đọc, vui lòng tải lại")
+		return
+	}
+	if err := h.ensureNoPending(r.Context(), "CONTRACT", code); err != nil {
 		writeParamsDomainError(w, err)
 		return
 	}
-	WriteSuccess(w, contract)
+	// GD 9997: oldData + newData đều là snapshot hiện tại — duyệt set EXPIRED.
+	tx, err := h.pcs.SubmitApprovalTransaction(
+		r.Context(), entity.TransCodeDelete, "CONTRACT", code, contract, contract, actorFrom(r))
+	if err != nil {
+		writeParamsDomainError(w, err)
+		return
+	}
+	WriteSuccess(w, tx)
 }
 
 // ExportContractsCSV kết xuất toàn bộ hợp đồng ra CSV (09-39).
