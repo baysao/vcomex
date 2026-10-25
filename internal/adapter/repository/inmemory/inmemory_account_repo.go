@@ -42,6 +42,19 @@ func (r *InMemorySubAccountRepository) FindBySubAccountNo(ctx context.Context, s
 	return &copied, nil
 }
 
+func (r *InMemorySubAccountRepository) ListByCustomerID(ctx context.Context, customerID string) ([]*entity.SubAccount, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	list := make([]*entity.SubAccount, 0)
+	for _, acc := range r.accounts {
+		if acc.CustomerID == customerID {
+			copied := *acc
+			list = append(list, &copied)
+		}
+	}
+	return list, nil
+}
+
 func (r *InMemorySubAccountRepository) UpdateBalanceWithVersion(ctx context.Context, subAccount *entity.SubAccount, expectedVersion int64) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -54,6 +67,48 @@ func (r *InMemorySubAccountRepository) UpdateBalanceWithVersion(ctx context.Cont
 	}
 	copied := *subAccount
 	r.accounts[subAccount.SubAccountNo] = &copied
+	return nil
+}
+
+// CreateSubAccount thêm mới vào in-memory storage.
+func (r *InMemorySubAccountRepository) CreateSubAccount(ctx context.Context, subAccount *entity.SubAccount) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	// Ensure version defaults to 1.
+	if subAccount.VersionID == 0 {
+		subAccount.VersionID = 1
+	}
+	// Use sub_account_no as key (must be set by caller, e.g. pattern {customer_code}-N).
+	r.accounts[subAccount.SubAccountNo] = subAccount
+	return nil
+}
+
+// UpdateSubAccount lưu ghi mới (copy full struct) theo version_id.
+func (r *InMemorySubAccountRepository) UpdateSubAccount(ctx context.Context, subAccount *entity.SubAccount, expectedVersion int64) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	current, exists := r.accounts[subAccount.SubAccountNo]
+	if !exists {
+		return fmt.Errorf("sub-account %s not found", subAccount.SubAccountNo)
+	}
+	if current.VersionID != expectedVersion {
+		return entity.ErrOptimisticLockConflict
+	}
+	copied := *subAccount
+	r.accounts[subAccount.SubAccountNo] = &copied
+	return nil
+}
+
+// DeleteSubAccount xóa mềm (set status CLOSED, version bump).
+func (r *InMemorySubAccountRepository) DeleteSubAccount(ctx context.Context, customerID, subAccountNo string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	acc, exists := r.accounts[subAccountNo]
+	if !exists {
+		return fmt.Errorf("sub-account %s not found", subAccountNo)
+	}
+	acc.Status = "CLOSED"
+	acc.VersionID++
 	return nil
 }
 
@@ -105,4 +160,3 @@ func (r *InMemoryCashTransactionRepository) FindPendingApproval(ctx context.Cont
 	}
 	return list, nil
 }
-

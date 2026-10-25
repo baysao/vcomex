@@ -10,6 +10,7 @@
  */
 
 import { usersFetch, UsersApiError, type ApiMeta } from './usersApi';
+import { getStoredToken } from './authApi';
 
 export const CUSTOMERS_API = '/api/v1/backoffice/customers';
 
@@ -25,8 +26,10 @@ export type CustomerStatus = 'PENDING_KYC' | 'PENDING' | 'ACTIVE' | 'REJECTED' |
 export interface Customer {
   customer_id: string;
   customer_code: string;
+  custody_account?: string;
   user_id: string;
   full_name: string;
+  intl_name?: string;
   customer_type: CustomerType;
   resident_status: string;
   id_type: string;
@@ -37,14 +40,20 @@ export interface Customer {
   gender: string;
   email: string;
   phone_number: string;
+  phone_number2?: string;
   address?: string;
   mailing_address?: string;
   nationality?: string;
   marital_status?: string;
+  province?: string;
   tax_code?: string;
+  tax_withholding?: boolean;
+  careby_group_id?: string;
+  description?: string;
   status: CustomerStatus;
   is_online_trading: boolean;
   is_call_trading: boolean;
+  call_pin?: string;
   maker_id?: number;
   checker_id?: number;
   approved_at?: string;
@@ -86,6 +95,14 @@ export interface AuthorizedPerson {
   customer_code_ref?: string;
   full_name: string;
   relationship: string;
+  // 09-54: 6 field mới + version_id (09_38).
+  phone_number?: string;
+  address?: string;
+  id_issue_place?: string;
+  id_issue_date?: string;
+  effective_date?: string;
+  expiry_date?: string;
+  version_id: number;
   created_at: string;
 }
 
@@ -106,7 +123,40 @@ export interface CommodityRegistration {
   registered_at: string;
 }
 
-/** Khớp `CustomerDetailResponse` (customer + 5 nhóm phụ). */
+/** 09-54: tiểu khoản giao dịch (sub_accounts). */
+export interface SubAccount {
+  sub_account_no: string;
+  account_number: string;
+  customer_id: string;
+  account_type: string;        // MARGIN, TRADING
+  account_sub_type: string;    // NORMAL, LME, SPREAD, NANO
+  sub_account_type: string;    // STANDARD, NANO, LME, SPREAD
+  account_type_id: string;
+  fee_scheme_id: string | null;
+  cash_balance_tvkd: string;
+  cash_balance_mxv: string;
+  pending_deposit_mxv: string;
+  pending_withdraw_mxv: string;
+  pending_withdraw_bank: string;
+  version_id: number;
+  status: string;              // ACTIVE, LOCKED, CLOSED
+  created_at: string;
+  updated_at: string;
+  // 09-57: 11 cột mới cho listing 18 cột (Image 1) + form lưới A/L/F/S (Image 2).
+  mxv_account_type_id?: string | null;
+  mxv_safe_ratio?: string | null;
+  mxv_liquidation_ratio?: string | null;
+  mxv_warning_ratio?: string | null;
+  sub_account_name?: string | null;
+  margin_group?: string | null;
+  limit_group?: string | null;
+  safe_ratio?: string | null;
+  warning_ratio?: string | null;
+  liquidation_ratio?: string | null;
+  closed_at?: string | null;
+}
+
+/** Khớp `CustomerDetailResponse` (customer + 8 nhóm phụ — 09-54 thêm 3). */
 export interface CustomerDetail {
   customer: Customer;
   documents: KYCDocument[];
@@ -114,13 +164,44 @@ export interface CustomerDetail {
   auth_persons: AuthorizedPerson[];
   services: OnlineService[];
   commodities: CommodityRegistration[];
+  signatures: CustomerSignature[];
+  sms_email_regs: CustomerSMSEmailReg[];
+  sub_accounts: SubAccount[];
+}
+
+/** 09-54: ảnh chữ ký upload lên disk (customer_signatures). */
+export interface CustomerSignature {
+  id: number;
+  customer_id: string;
+  image_url: string;
+  status: string; // ACTIVE, DELETED (soft-delete)
+  version_id: number;
+  created_at: string;
+  updated_at: string;
+}
+
+/** 09-54: đăng ký nhận SMS/Email theo message_templates. */
+export interface CustomerSMSEmailReg {
+  id: number;
+  customer_id: string;
+  template_code: string;
+  template_name: string;
+  channel: string; // SMS, EMAIL
+  period: string; // Thang, Quy, Nam
+  has_fee: boolean;
+  status: string; // ACTIVE, DELETED
+  version_id: number;
+  created_at: string;
+  updated_at: string;
 }
 
 // ── Input (khớp `CreateCustomerRequest` / entity) ────────────────────────────
 
 export interface CreateCustomerInput {
   customer_code?: string;
+  custody_account?: string;
   full_name: string;
+  intl_name?: string;
   gender?: string;
   dob?: string;
   customer_type: CustomerType;
@@ -130,20 +211,35 @@ export interface CreateCustomerInput {
   id_issue_date?: string;
   id_issue_place?: string;
   tax_code?: string;
+  tax_withholding?: boolean;
   nationality?: string;
   email: string;
   phone_number?: string;
+  phone_number2?: string;
   address?: string;
   mailing_address?: string;
   marital_status?: string;
+  province?: string;
+  careby_group_id?: string;
+  description?: string;
   call_pin?: string;
   is_online_trading?: boolean;
   is_call_trading?: boolean;
+  /** 09-53: true → sinh GD 9999 chờ CHECKER (không thì lưu thẳng). */
+  submit_gd?: boolean;
 }
 
+/**
+ * 09-56 — PUT full-replace entity (repo ghi cả 35 cột), nên form gửi đủ trường
+ * nghiệp vụ của 29 ô "Thông tin chung". Cột hệ thống (status, maker_id,
+ * customer_code khi rỗng, call_pin…) do handler giữ lại từ bản ghi hiện tại —
+ * client không gửi và không được phép đặt.
+ */
 export interface UpdateCustomerInput {
   customer_code?: string;
+  custody_account?: string;
   full_name?: string;
+  intl_name?: string;
   gender?: string;
   dob?: string;
   customer_type?: CustomerType;
@@ -153,12 +249,17 @@ export interface UpdateCustomerInput {
   id_issue_date?: string;
   id_issue_place?: string;
   tax_code?: string;
+  tax_withholding?: boolean;
   nationality?: string;
   email?: string;
   phone_number?: string;
+  phone_number2?: string;
   address?: string;
   mailing_address?: string;
   marital_status?: string;
+  province?: string;
+  careby_group_id?: string;
+  description?: string;
   is_online_trading?: boolean;
   is_call_trading?: boolean;
 }
@@ -192,15 +293,70 @@ export async function getCustomerDetail(id: string, userId?: string): Promise<Cu
   return data;
 }
 
-export async function createCustomer(input: CreateCustomerInput, userId?: string): Promise<Customer> {
-  const { data } = await usersFetch<Customer>('', { method: 'POST', body: input, userId, base: CUSTOMERS_API });
+/** ApprovalTransaction — payload lane 9999/9998/9997 (09-53). */
+export interface ApprovalTransaction {
+  id: string;
+  trans_code: string;
+  entity_type: string;
+  entity_id: string;
+  old_data?: string;
+  new_data: string;
+  status: string;
+  maker_id: string;
+  checker_id?: string;
+  reject_reason?: string;
+  created_at: string;
+  approved_at?: string;
+}
+
+/** GET /customers/next-code → mã KH%06d kế tiếp (@ button trên form). */
+export async function nextCustomerCode(userId?: string): Promise<string> {
+  const { data } = await usersFetch<{ customer_code: string }>('/next-code', { userId, base: CUSTOMERS_API });
+  return data.customer_code;
+}
+
+/** GET /customers/next-custody-account → số TK%06d kế tiếp (@ button). */
+export async function nextCustodyAccount(userId?: string): Promise<string> {
+  const { data } = await usersFetch<{ custody_account: string }>('/next-custody-account', { userId, base: CUSTOMERS_API });
+  return data.custody_account;
+}
+
+/**
+ * POST /customers — create. Khi `input.submit_gd=true` server trả ApprovalTransaction
+ * (9999 PENDING); ngược lại trả Customer.
+ */
+export async function createCustomer(
+  input: CreateCustomerInput,
+  userId?: string,
+): Promise<Customer | ApprovalTransaction> {
+  const { data } = await usersFetch<Customer | ApprovalTransaction>('', { method: 'POST', body: input, userId, base: CUSTOMERS_API });
   return data;
 }
 
-export async function updateCustomer(id: string, input: UpdateCustomerInput, userId?: string): Promise<Customer> {
-  const { data } = await usersFetch<Customer>(`/${encodeURIComponent(id)}`, {
+/**
+ * PUT /customers/{id} — update. `submitGd=true` → ?submit_gd=true, server trả
+ * ApprovalTransaction 9998 (row chưa đổi); ngược lại full-replace như cũ.
+ */
+export async function updateCustomer(
+  id: string,
+  input: UpdateCustomerInput,
+  userId?: string,
+  submitGd?: boolean,
+): Promise<Customer | ApprovalTransaction> {
+  const qs = submitGd ? '?submit_gd=true' : '';
+  const { data } = await usersFetch<Customer | ApprovalTransaction>(`/${encodeURIComponent(id)}${qs}`, {
     method: 'PUT',
     body: input,
+    userId,
+    base: CUSTOMERS_API,
+  });
+  return data;
+}
+
+/** DELETE /customers/{id} — sinh GD 9997 (soft-close khi Checker duyệt). */
+export async function deleteCustomer(id: string, userId?: string): Promise<ApprovalTransaction> {
+  const { data } = await usersFetch<ApprovalTransaction>(`/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
     userId,
     base: CUSTOMERS_API,
   });
@@ -320,4 +476,258 @@ export async function registerCommodity(id: string, reg: Omit<CommodityRegistrat
     base: CUSTOMERS_API,
   });
   return data;
+}
+
+// ── 09-54: PUT/DELETE mở rộng sub-resource cũ ────────────────────────────────
+
+export async function updateBankAccount(
+  id: string,
+  bankId: number,
+  bank: Omit<CustomerBankAccount, 'id' | 'customer_id' | 'created_at'>,
+  userId?: string,
+): Promise<CustomerBankAccount> {
+  const { data } = await usersFetch<CustomerBankAccount>(
+    `/${encodeURIComponent(id)}/bank-accounts/${bankId}`,
+    { method: 'PUT', body: bank, userId, base: CUSTOMERS_API },
+  );
+  return data;
+}
+
+export async function deleteBankAccount(id: string, bankId: number, userId?: string): Promise<void> {
+  await usersFetch<{ deleted: boolean }>(`/${encodeURIComponent(id)}/bank-accounts/${bankId}`, {
+    method: 'DELETE',
+    userId,
+    base: CUSTOMERS_API,
+  });
+}
+
+export async function updateAuthorizedPerson(
+  id: string,
+  authId: number,
+  person: Omit<AuthorizedPerson, 'id' | 'customer_id' | 'created_at'>,
+  userId?: string,
+): Promise<AuthorizedPerson> {
+  const { data } = await usersFetch<AuthorizedPerson>(
+    `/${encodeURIComponent(id)}/authorized-persons/${authId}`,
+    { method: 'PUT', body: person, userId, base: CUSTOMERS_API },
+  );
+  return data;
+}
+
+export async function deleteAuthorizedPerson(id: string, authId: number, userId?: string): Promise<void> {
+  await usersFetch<{ deleted: boolean }>(`/${encodeURIComponent(id)}/authorized-persons/${authId}`, {
+    method: 'DELETE',
+    userId,
+    base: CUSTOMERS_API,
+  });
+}
+
+export async function updateOnlineService(
+  id: string,
+  svcId: number,
+  svc: Omit<OnlineService, 'id' | 'customer_id' | 'registered_at'>,
+  userId?: string,
+): Promise<OnlineService> {
+  const { data } = await usersFetch<OnlineService>(
+    `/${encodeURIComponent(id)}/online-services/${svcId}`,
+    { method: 'PUT', body: svc, userId, base: CUSTOMERS_API },
+  );
+  return data;
+}
+
+export async function deleteOnlineService(id: string, svcId: number, userId?: string): Promise<void> {
+  await usersFetch<{ deleted: boolean }>(`/${encodeURIComponent(id)}/online-services/${svcId}`, {
+    method: 'DELETE',
+    userId,
+    base: CUSTOMERS_API,
+  });
+}
+
+export async function updateCommodityRegistration(
+  id: string,
+  regId: number,
+  reg: Omit<CommodityRegistration, 'id' | 'customer_id' | 'registered_at'>,
+  userId?: string,
+): Promise<CommodityRegistration> {
+  const { data } = await usersFetch<CommodityRegistration>(
+    `/${encodeURIComponent(id)}/commodity-registrations/${regId}`,
+    { method: 'PUT', body: reg, userId, base: CUSTOMERS_API },
+  );
+  return data;
+}
+
+export async function deleteCommodityRegistration(id: string, regId: number, userId?: string): Promise<void> {
+  await usersFetch<{ deleted: boolean }>(`/${encodeURIComponent(id)}/commodity-registrations/${regId}`, {
+    method: 'DELETE',
+    userId,
+    base: CUSTOMERS_API,
+  });
+}
+
+// ── 09-54: chữ ký CRUD ───────────────────────────────────────────────────────
+
+export async function getSignatures(id: string, userId?: string): Promise<CustomerSignature[]> {
+  const { data } = await usersFetch<CustomerSignature[]>(`/${encodeURIComponent(id)}/signatures`, { userId, base: CUSTOMERS_API });
+  return data;
+}
+
+export async function addSignature(id: string, sig: { image_url: string }, userId?: string): Promise<CustomerSignature> {
+  const { data } = await usersFetch<CustomerSignature>(`/${encodeURIComponent(id)}/signatures`, {
+    method: 'POST',
+    body: sig,
+    userId,
+    base: CUSTOMERS_API,
+  });
+  return data;
+}
+
+export async function updateSignature(
+  id: string,
+  sigId: number,
+  sig: { image_url: string; version_id: number },
+  userId?: string,
+): Promise<CustomerSignature> {
+  const { data } = await usersFetch<CustomerSignature>(`/${encodeURIComponent(id)}/signatures/${sigId}`, {
+    method: 'PUT',
+    body: sig,
+    userId,
+    base: CUSTOMERS_API,
+  });
+  return data;
+}
+
+export async function deleteSignature(id: string, sigId: number, userId?: string): Promise<void> {
+  await usersFetch<{ deleted: boolean }>(`/${encodeURIComponent(id)}/signatures/${sigId}`, {
+    method: 'DELETE',
+    userId,
+    base: CUSTOMERS_API,
+  });
+}
+
+// ── 09-54: SMS/Email CRUD ────────────────────────────────────────────────────
+
+export async function getSMSEmailRegs(id: string, userId?: string): Promise<CustomerSMSEmailReg[]> {
+  const { data } = await usersFetch<CustomerSMSEmailReg[]>(`/${encodeURIComponent(id)}/sms-email-regs`, { userId, base: CUSTOMERS_API });
+  return data;
+}
+
+export async function addSMSEmailReg(
+  id: string,
+  reg: { template_code: string; template_name: string; channel: string; period?: string; has_fee?: boolean },
+  userId?: string,
+): Promise<CustomerSMSEmailReg> {
+  const { data } = await usersFetch<CustomerSMSEmailReg>(`/${encodeURIComponent(id)}/sms-email-regs`, {
+    method: 'POST',
+    body: reg,
+    userId,
+    base: CUSTOMERS_API,
+  });
+  return data;
+}
+
+export async function updateSMSEmailReg(
+  id: string,
+  regId: number,
+  reg: { template_code: string; template_name: string; channel: string; period: string; has_fee: boolean; version_id: number },
+  userId?: string,
+): Promise<CustomerSMSEmailReg> {
+  const { data } = await usersFetch<CustomerSMSEmailReg>(`/${encodeURIComponent(id)}/sms-email-regs/${regId}`, {
+    method: 'PUT',
+    body: reg,
+    userId,
+    base: CUSTOMERS_API,
+  });
+  return data;
+}
+
+export async function deleteSMSEmailReg(id: string, regId: number, userId?: string): Promise<void> {
+  await usersFetch<{ deleted: boolean }>(`/${encodeURIComponent(id)}/sms-email-regs/${regId}`, {
+    method: 'DELETE',
+    userId,
+    base: CUSTOMERS_API,
+  });
+}
+
+// ── 09-57: CRUD tiểu khoản (sub-accounts) — tab "Tiểu khoản" ─────────────────
+
+export async function createSubAccount(
+  id: string,
+  sub: Omit<SubAccount, 'id' | 'created_at' | 'updated_at' | 'version_id' | 'status'> & {
+    version_id?: number;
+  },
+  userId?: string,
+): Promise<SubAccount> {
+  const { data } = await usersFetch<SubAccount>(`${CUSTOMERS_API}/${encodeURIComponent(id)}/sub-accounts`, {
+    method: 'POST',
+    body: sub,
+    userId,
+    base: CUSTOMERS_API,
+  });
+  return data;
+}
+
+export async function updateSubAccount(
+  id: string,
+  subAccountNo: string,
+  sub: Omit<SubAccount, 'id' | 'created_at' | 'updated_at' | 'version_id' | 'status'> & {
+    version_id?: number;
+  },
+  userId?: string,
+): Promise<SubAccount> {
+  const { data } = await usersFetch<SubAccount>(`${CUSTOMERS_API}/${encodeURIComponent(id)}/sub-accounts/${encodeURIComponent(subAccountNo)}`, {
+    method: 'PUT',
+    body: sub,
+    userId,
+    base: CUSTOMERS_API,
+  });
+  return data;
+}
+
+export async function deleteSubAccount(id: string, subAccountNo: string, userId?: string): Promise<void> {
+  await usersFetch<{ deleted: boolean }>(`${CUSTOMERS_API}/${encodeURIComponent(id)}/sub-accounts/${encodeURIComponent(subAccountNo)}`, {
+    method: 'DELETE',
+    userId,
+    base: CUSTOMERS_API,
+  });
+}
+
+// ── 09-54: multipart upload (FormData → disk) ────────────────────────────────
+
+/**
+ * POST /customers/{id}/documents/upload — multipart FormData. KHÔNG dùng
+ * `usersFetch` (nó luôn JSON.stringify body); tự fetch như `exportSystemParamsCsv`
+ * nhưng với FormData (browser tự set Content-Type + boundary).
+ */
+export async function uploadDocument(
+  id: string,
+  file: File,
+  docType: string,
+  userId?: string,
+): Promise<{ document_id: number; url: string; file_path: string }> {
+  const fd = new FormData();
+  fd.append('file', file);
+  fd.append('doc_type', docType);
+  const headers: Record<string, string> = {};
+  if (userId) headers['X-User-ID'] = userId;
+  const token = getStoredToken();
+  if (token) headers['Authorization'] = `Bearer ${token}`;
+
+  let res: Response;
+  try {
+    res = await fetch(`${CUSTOMERS_API}/${encodeURIComponent(id)}/documents/upload`, {
+      method: 'POST',
+      headers,
+      body: fd,
+      cache: 'no-store',
+    });
+  } catch {
+    throw new UsersApiError('NETWORK', 'Không kết nối được máy chủ API', 0, '');
+  }
+  const env = (await res.json().catch(() => null)) as
+    | { code?: string; message?: string; data?: { document_id: number; url: string; file_path: string } }
+    | null;
+  if (!res.ok || !env?.data) {
+    throw new UsersApiError(env?.code ?? String(res.status), env?.message ?? 'Upload thất bại', res.status, '');
+  }
+  return env.data;
 }

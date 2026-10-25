@@ -10,18 +10,18 @@ import (
 )
 
 type InMemoryOperationsRepository struct {
-	mu             sync.RWMutex
-	systemStatus   *entity.SystemStatus
-	afterHours     map[int64]*entity.AfterHoursOrder
-	eodLogs        map[int64]*entity.EODBatchLog
-	queryLogs      map[int64]*entity.MXVQueryLog
-	mxvRequests    map[int64]*entity.MXVRequest
-	reconResults   map[int64]*entity.ReconciliationResult
-	nextAfterID    int64
-	nextEodID      int64
-	nextQueryID    int64
-	nextReqID      int64
-	nextReconID    int64
+	mu           sync.RWMutex
+	systemStatus *entity.SystemStatus
+	afterHours   map[int64]*entity.AfterHoursOrder
+	eodLogs      map[int64]*entity.EODBatchLog
+	queryLogs    map[int64]*entity.MXVQueryLog
+	mxvRequests  map[int64]*entity.MXVRequest
+	reconResults map[int64]*entity.ReconciliationResult
+	nextAfterID  int64
+	nextEodID    int64
+	nextQueryID  int64
+	nextReqID    int64
+	nextReconID  int64
 }
 
 func NewInMemoryOperationsRepository() *InMemoryOperationsRepository {

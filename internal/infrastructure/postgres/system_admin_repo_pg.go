@@ -256,12 +256,18 @@ const templateColumns = `id, template_code, template_name, channel, subject, con
 func scanTemplate(row pgx.Row) (*entity.MessageTemplate, error) {
 	t := &entity.MessageTemplate{}
 	var varsRaw []byte
+	// subject NULLable in schema (09_38 seeds SMS template without subject);
+	// entity.Subject is string ⇒ scan via *string, NULL → "" (RAM zero value).
+	var subject *string
 	err := row.Scan(
-		&t.ID, &t.TemplateCode, &t.TemplateName, &t.Channel, &t.Subject, &t.Content,
+		&t.ID, &t.TemplateCode, &t.TemplateName, &t.Channel, &subject, &t.Content,
 		&varsRaw, &t.Status, &t.MakerID, &t.CheckerID, &t.CreatedAt, &t.UpdatedAt,
 	)
 	if err != nil {
 		return nil, err
+	}
+	if subject != nil {
+		t.Subject = *subject
 	}
 	t.Variables = decodeTemplateVars(varsRaw)
 	return t, nil

@@ -1,8 +1,23 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+/**
+ * 09-54 — màn chi tiết KH: 8 tab con (chữ ký, SMS/Email, tiểu khoản, hàng hóa,
+ * tài khoản NH, người ủy quyền, dịch vụ online, CCCD/giấy tờ).
+ *
+ * 09-56 — thiết kế lại dạng TAB: tab "Thông tin chung" dùng đúng form 29 trường
+ * của màn tạo (`CustomerGeneralInfoForm`, một component chung), theo sau là 8 tab
+ * chi tiết. Khối sửa 4 trường cũ bị gỡ vì PUT là full-replace entity: body thiếu
+ * `customer_type`/`id_number` luôn 400, còn nếu qua được validate thì xoá trắng
+ * cột hệ thống (handler 09-56 merge lại các cột đó).
+ *
+ * `?edit=1` từ listing mở CHẾ ĐỘ SỬA; không có param ⇒ chế độ XEM (read-only, 0 nút ghi).
+ * `?tab=<key>` mở đúng tab; mặc định là "general". Lưu xong bỏ `?edit=1` để về chế độ xem.
+ * House FDS v2.0, 0 hex, 0 inline-style màu (guard `web_style_guard_test.go`).
+ */
+
+import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { useParams } from 'next/navigation';
+import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { getStoredSession } from '@/lib/authApi';
 import {
   getCustomerDetail,
@@ -10,47 +25,56 @@ import {
   UsersApiError,
   type CustomerDetail,
 } from '@/lib/customersApi';
+import { CustomerDetailTabs, TAB_KEYS, type CustomerTabKey } from '../CustomerDetailTabs';
+import {
+  CustomerGeneralInfoForm,
+  EMPTY_FORM,
+  customerToForm,
+  formToUpdateInput,
+  validateCustomerForm,
+  type CustomerFormValues,
+} from '../CustomerGeneralInfoForm';
 
 function errText(err: unknown): string {
   if (err instanceof UsersApiError) return err.traceId ? `${err.message} (trace ${err.traceId})` : err.message;
   return err instanceof Error ? err.message : 'Lỗi không xác định';
 }
 
-type Tab = 'documents' | 'bank-accounts' | 'authorized-persons' | 'online-services' | 'commodity-registrations';
-
-const TABS: { key: Tab; label: string }[] = [
-  { key: 'documents', label: 'Giấy tờ (KYC)' },
-  { key: 'bank-accounts', label: 'Tài khoản NH' },
-  { key: 'authorized-persons', label: 'Người được ủy quyền' },
-  { key: 'online-services', label: 'Dịch vụ online' },
-  { key: 'commodity-registrations', label: 'Đăng ký hàng hóa' },
-];
+type TabId = 'general' | CustomerTabKey;
 
 export default function CustomerDetailPage() {
   const params = useParams<{ id: string }>();
+  const router = useRouter();
+  const searchParams = useSearchParams();
   const id = decodeURIComponent(params.id);
+  // 09-56-FIX: chỉ nút "Sửa" ở listing (`?edit=1`) mở chế độ ghi; mặc định là chế độ xem.
+  const isEditing = searchParams.get('edit') === '1';
+  const [tab, setTab] = useState<TabId>(() => {
+    // 09-56 D4: `?edit=1` (nút Sửa ở listing) rơi về tab "Thông tin chung" —
+    // không còn toggle "sửa toàn trang", mỗi tab tự có nút ghi của nó.
+    // 09-57: deep-link `?tab=bank-accounts` fallback về `sub-accounts` (tab đã gỡ khỏi bar).
+    const q = searchParams.get('tab');
+    const valid = TAB_KEYS.some((t) => t.key === q);
+    if (!valid && q === 'bank-accounts') return 'sub-accounts' as CustomerTabKey;
+    return valid ? (q as CustomerTabKey) : 'general';
+  });
   const [detail, setDetail] = useState<CustomerDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [tab, setTab] = useState<Tab>('documents');
-  const [editing, setEditing] = useState(false);
-  const [fullName, setFullName] = useState('');
-  const [email, setEmail] = useState('');
-  const [phone, setPhone] = useState('');
-  const [address, setAddress] = useState('');
-  const [saveMsg, setSaveMsg] = useState('');
+  const [values, setValues] = useState<CustomerFormValues>(EMPTY_FORM);
+  const [baseline, setBaseline] = useState<CustomerFormValues>(EMPTY_FORM);
+  const [msg, setMsg] = useState<{ text: string; type: 'ok' | 'err' } | null>(null);
   const [saving, setSaving] = useState(false);
 
-  const load = React.useCallback(async () => {
+  const load = useCallback(async () => {
     setLoading(true);
     try {
       const session = getStoredSession();
       const d = await getCustomerDetail(id, session?.user.id);
       setDetail(d);
-      setFullName(d.customer.full_name);
-      setEmail(d.customer.email);
-      setPhone(d.customer.phone_number);
-      setAddress(d.customer.address ?? '');
+      const form = customerToForm(d.customer);
+      setValues(form);
+      setBaseline(form);
       setError(null);
     } catch (e) {
       setError(errText(e));
@@ -63,24 +87,41 @@ export default function CustomerDetailPage() {
     void load();
   }, [load]);
 
-  const saveEdit = async () => {
-    if (!fullName.trim() || !email.includes('@')) {
-      setSaveMsg('Tên và email hợp lệ là bắt buộc.');
+  const patch = (p: Partial<CustomerFormValues>) => setValues((v) => ({ ...v, ...p }));
+
+  const resetGeneral = () => {
+    setValues(baseline);
+    setMsg(null);
+  };
+
+  const saveGeneral = async () => {
+    const invalid = validateCustomerForm(values, 'edit');
+    if (invalid) {
+      setMsg({ text: invalid, type: 'err' });
       return;
     }
     setSaving(true);
+    setMsg(null);
     try {
       const session = getStoredSession();
-      const updated = await updateCustomer(
-        id,
-        { full_name: fullName.trim(), email: email.trim(), phone_number: phone.trim(), address: address.trim() || undefined },
-        session?.user.id,
-      );
-      setDetail((prev) => (prev ? { ...prev, customer: updated } : prev));
-      setEditing(false);
-      setSaveMsg('Đã lưu thông tin khách hàng.');
+      const updated = await updateCustomer(id, formToUpdateInput(values), session?.user.id);
+      if ('customer_id' in updated) {
+        const form = customerToForm(updated);
+        setValues(form);
+        setBaseline(form);
+        setDetail((prev) => (prev ? { ...prev, customer: updated } : prev));
+      } else {
+        // Lane 9998 chưa nối ở màn này (D6) — nếu server trả transaction thì nạp lại.
+        await load();
+      }
+      setMsg({ text: 'Đã lưu thông tin khách hàng.', type: 'ok' });
+      // Về chế độ xem: bỏ `?edit=1`, giữ `?tab=` nếu có.
+      const q = new URLSearchParams(searchParams.toString());
+      q.delete('edit');
+      const qs = q.toString();
+      router.replace(`/backoffice/customers/${encodeURIComponent(id)}${qs ? `?${qs}` : ''}`);
     } catch (e) {
-      setSaveMsg(errText(e));
+      setMsg({ text: errText(e), type: 'err' });
     } finally {
       setSaving(false);
     }
@@ -91,8 +132,10 @@ export default function CustomerDetailPage() {
     return (
       <div className="bo-page">
         <div className="bo-banner is-err">{error ?? 'Không tìm thấy hồ sơ.'}</div>
-        <button onClick={() => void load()} className="bo-btn is-sm is-primary">Thử lại</button>
-        <Link href="/backoffice/customers" className="bo-btn is-ghost">Quay lại danh sách</Link>
+        <div className="bo-row">
+          <button onClick={() => void load()} className="bo-btn is-sm is-primary">Thử lại</button>
+          <Link href="/backoffice/customers" className="bo-btn is-ghost">Quay lại danh sách</Link>
+        </div>
       </div>
     );
   }
@@ -110,120 +153,74 @@ export default function CustomerDetailPage() {
           </div>
           <h1 className="bo-h1">{c.full_name}</h1>
         </div>
-        <div className="bo-row">
-          {!editing ? (
-            <button onClick={() => { setEditing(true); setSaveMsg(''); }} className="bo-btn is-sm is-primary">Sửa thông tin</button>
-          ) : (
-            <>
-              <button onClick={() => void saveEdit()} disabled={saving} className="bo-btn is-sm is-ok">{saving ? 'Đang lưu…' : 'Lưu'}</button>
-              <button onClick={() => setEditing(false)} className="bo-btn is-sm is-ghost">Hủy</button>
-            </>
-          )}
-          <Link href="/backoffice/customers" className="bo-btn is-ghost">Quay lại danh sách</Link>
+        <Link href="/backoffice/customers" className="bo-btn is-ghost">Quay lại danh sách</Link>
+      </div>
+
+      {msg && (
+        <div role="alert" className={`bo-banner ${msg.type === 'ok' ? 'is-ok' : 'is-err'}`}>{msg.text}</div>
+      )}
+
+      <div className="bo-card bo-between">
+        <div>
+          <span className="bo-label">Trạng thái Hồ sơ</span>
+          <span className="bo-ok-text">{c.status}</span>
+        </div>
+        <div className="bo-right">
+          <span className="bo-label">Mã Lưu Ký TVKD</span>
+          <span className="bo-code-primary">{c.customer_code}</span>
         </div>
       </div>
 
-      {saveMsg && <div className="bo-banner is-ok">{saveMsg}</div>}
+      <div className="bo-tabs">
+        <button
+          type="button"
+          onClick={() => setTab('general')}
+          className={`bo-tab ${tab === 'general' ? 'active' : ''}`}
+        >
+          Thông tin chung
+        </button>
+        {TAB_KEYS.map((t) => (
+          <button
+            key={t.key}
+            type="button"
+            onClick={() => setTab(t.key)}
+            className={`bo-tab ${tab === t.key ? 'active' : ''}`}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
 
-      <div className="bo-detail-grid">
-        <div className="bo-detail-main">
-          <div className="bo-card bo-between">
-            <div>
-              <span className="bo-label">Trạng thái Hồ sơ</span>
-              <span className="bo-ok-text">{c.status}</span>
-            </div>
-            <div className="bo-right">
-              <span className="bo-label">Mã Lưu Ký TVKD</span>
-              <span className="bo-code-primary">{c.customer_code}</span>
-            </div>
-          </div>
-
+      {tab === 'general' ? (
+        <>
           <div className="bo-card bo-stack-sm">
-            <h3 className="bo-card-title">Thông Tin Định Danh Khách Hàng</h3>
-            {!editing ? (
-              <div className="bo-grid2">
-                <div><span className="bo-label">Họ và tên:</span><span className="bo-strong">{c.full_name}</span></div>
-                <div><span className="bo-label">Loại khách hàng:</span><span className="bo-strong">{c.customer_type}</span></div>
-                <div><span className="bo-label">Số CCCD/CMND:</span><span className="bo-mono-strong">{c.id_number || '—'}</span></div>
-                <div><span className="bo-label">Ngày cấp / Nơi cấp:</span><span className="bo-body">{c.id_issue_date ?? '—'} - {c.id_issue_place ?? '—'}</span></div>
-                <div><span className="bo-label">Email:</span><span className="bo-body">{c.email}</span></div>
-                <div><span className="bo-label">Số điện thoại:</span><span className="bo-body">{c.phone_number}</span></div>
-                <div className="span-all"><span className="bo-label">Địa chỉ đăng ký:</span><span className="bo-body">{c.address ?? '—'}</span></div>
+            <div className="bo-h2">THÔNG TIN CHUNG</div>
+            <CustomerGeneralInfoForm
+              values={values}
+              onChange={patch}
+              mode={isEditing ? 'edit' : 'view'}
+              statusLabel={c.status}
+              mxvLabel="—"
+            />
+            {isEditing ? (
+              <div className="bo-between">
+                <span className="bo-micro">Mã PIN chỉ khai ở màn tạo mới.</span>
+                <div className="bo-row">
+                  <button type="button" onClick={resetGeneral} disabled={saving} className="bo-btn is-ghost">
+                    Hủy thay đổi
+                  </button>
+                  <button type="button" onClick={() => void saveGeneral()} disabled={saving} className="bo-btn is-primary">
+                    {saving ? 'Đang lưu...' : 'Lưu thay đổi'}
+                  </button>
+                </div>
               </div>
             ) : (
-              <div className="bo-grid2">
-                <div><label className="bo-label">Họ và tên (*)</label><input type="text" value={fullName} onChange={(e) => setFullName(e.target.value)} className="bo-field" /></div>
-                <div><label className="bo-label">Email (*)</label><input type="email" value={email} onChange={(e) => setEmail(e.target.value)} className="bo-field" /></div>
-                <div><label className="bo-label">Số điện thoại</label><input type="text" value={phone} onChange={(e) => setPhone(e.target.value)} className="bo-field" /></div>
-                <div><label className="bo-label">Địa chỉ đăng ký</label><input type="text" value={address} onChange={(e) => setAddress(e.target.value)} className="bo-field" /></div>
+              <div className="bo-between">
+                <span className="bo-micro">Chế độ xem. Bấm &quot;Sửa&quot; ở danh sách để chỉnh sửa.</span>
               </div>
             )}
           </div>
 
-          <div className="bo-tabs">
-            {TABS.map((t) => (
-              <button key={t.key} onClick={() => setTab(t.key)} className={tab === t.key ? 'bo-tab active' : 'bo-tab'}>{t.label}</button>
-            ))}
-          </div>
-
-          <div className="bo-card bo-stack-sm">
-            {tab === 'documents' && (
-              <div className="bo-stack-xs">
-                {detail.documents.length === 0 && <div className="bo-empty">Chưa có giấy tờ KYC.</div>}
-                {detail.documents.map((d) => (
-                  <div key={d.id} className="bo-well bo-between">
-                    <div><div className="bo-strong">{d.doc_type}</div><div className="bo-mono-muted">Số: {d.doc_number}</div></div>
-                    <span className={d.verified ? 'bo-pill is-ok' : 'bo-pill is-muted'}>{d.verified ? 'Đã xác minh' : 'Chưa xác minh'}</span>
-                  </div>
-                ))}
-              </div>
-            )}
-            {tab === 'bank-accounts' && (
-              <div className="bo-stack-xs">
-                {detail.bank_accounts.length === 0 && <div className="bo-empty">Chưa có tài khoản ngân hàng.</div>}
-                {detail.bank_accounts.map((b) => (
-                  <div key={b.id} className="bo-well bo-between">
-                    <div><div className="bo-strong">{b.bank_name} ({b.bank_code})</div><div className="bo-mono-muted">STK: {b.account_number} - Chủ TK: {b.account_holder}</div></div>
-                    {b.is_default && <span className="bo-pill is-warn">Mặc định</span>}
-                  </div>
-                ))}
-              </div>
-            )}
-            {tab === 'authorized-persons' && (
-              <div className="bo-stack-xs">
-                {detail.auth_persons.length === 0 && <div className="bo-empty">Chưa có người được ủy quyền.</div>}
-                {detail.auth_persons.map((p) => (
-                  <div key={p.id} className="bo-well bo-between">
-                    <div><div className="bo-strong">{p.full_name}</div><div className="bo-mono-muted">{p.relationship} · {p.id_number}</div></div>
-                  </div>
-                ))}
-              </div>
-            )}
-            {tab === 'online-services' && (
-              <div className="bo-stack-xs">
-                {detail.services.length === 0 && <div className="bo-empty">Chưa đăng ký dịch vụ online.</div>}
-                {detail.services.map((s) => (
-                  <div key={s.id} className="bo-well bo-between">
-                    <div><div className="bo-strong">{s.service_type}</div><div className="bo-mono-muted">{s.auth_method}</div></div>
-                    <span className="bo-pill is-info">{s.status}</span>
-                  </div>
-                ))}
-              </div>
-            )}
-            {tab === 'commodity-registrations' && (
-              <div className="bo-stack-xs">
-                {detail.commodities.length === 0 && <div className="bo-empty">Chưa đăng ký mặt hàng.</div>}
-                {detail.commodities.map((r) => (
-                  <div key={r.id} className="bo-well bo-between">
-                    <div><div className="bo-strong">{r.commodity_code}</div><div className="bo-mono-muted">{r.commodity_group}</div></div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
-
-        <div className="bo-detail-side">
           <div className="bo-card bo-stack-sm">
             <h3 className="bo-card-title">Lịch Sử Duyệt (Maker-Checker Audit)</h3>
             <div className="bo-stack-xs bo-xs">
@@ -243,8 +240,20 @@ export default function CustomerDetailPage() {
               </div>
             </div>
           </div>
+        </>
+      ) : (
+        <div className="bo-card bo-stack-sm">
+          <CustomerDetailTabs
+            customerId={id}
+            detail={detail}
+            mode={isEditing ? 'edit' : 'view'}
+            hideTabBar
+            tab={tab}
+            onTabChange={(k) => setTab(k)}
+            onChanged={() => void load()}
+          />
         </div>
-      </div>
+      )}
     </div>
   );
 }
