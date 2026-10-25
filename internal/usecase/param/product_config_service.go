@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
 	"fcom-trading-platform/internal/domain/entity"
+	"fcom-trading-platform/internal/domain/port"
 	"fcom-trading-platform/internal/infrastructure/persistence"
 	"fcom-trading-platform/internal/infrastructure/security"
 
@@ -22,8 +24,9 @@ var (
 )
 
 type ProductConfigService struct {
-	repo  persistence.ProductConfigRepository
-	guard *security.RBACGuard
+	repo         persistence.ProductConfigRepository
+	guard        *security.RBACGuard
+	customerRepo port.CustomerRepository // optional — set qua SetCustomerRepository (09-53 lane CUSTOMER)
 }
 
 func NewProductConfigService(repo persistence.ProductConfigRepository, guard *security.RBACGuard) *ProductConfigService {
@@ -31,6 +34,12 @@ func NewProductConfigService(repo persistence.ProductConfigRepository, guard *se
 		repo:  repo,
 		guard: guard,
 	}
+}
+
+// SetCustomerRepository gán repo KH cho lane duyệt CUSTOMER 9999/9998/9997
+// (setter pattern house — tránh đổi constructor).
+func (s *ProductConfigService) SetCustomerRepository(r port.CustomerRepository) {
+	s.customerRepo = r
 }
 
 // ---------------------------------------------------------
@@ -270,6 +279,46 @@ func (s *ProductConfigService) ApproveTransaction(ctx context.Context, txID stri
 		if err := s.repo.SaveAccountType(ctx, &accType); err != nil {
 			return err
 		}
+
+	case "CUSTOMER":
+		// 09-53: lane duyệt KH qua approval_transactions (spec §2.4.1).
+		// 9999 = tạo KH (duyệt → ACTIVE); 9998 = sửa (giữ status);
+		// 9997 = đóng KH (→ CLOSED).
+		if s.customerRepo == nil {
+			return errors.New("customer repository chưa được cấu hình")
+		}
+		checkerID, _ := strconv.ParseInt(actor.UserID, 10, 64)
+		cust, err := s.customerRepo.GetByID(ctx, tx.EntityID)
+		if err != nil {
+			return ErrTxNotFound
+		}
+		if strings.TrimSpace(tx.NewData) != "" {
+			if err := json.Unmarshal([]byte(tx.NewData), cust); err != nil {
+				return err
+			}
+		}
+		switch tx.TransCode {
+		case "9997":
+			if err := s.customerRepo.Update(ctx, cust); err != nil {
+				return err
+			}
+			if err := s.customerRepo.UpdateStatus(ctx, tx.EntityID, entity.CustomerStatusClosed, checkerID, "GD 9997 đóng hồ sơ"); err != nil {
+				return err
+			}
+		case "9998":
+			cust.CheckerID = checkerID
+			if err := s.customerRepo.Update(ctx, cust); err != nil {
+				return err
+			}
+		default: // 9999
+			cust.CheckerID = checkerID
+			if err := s.customerRepo.Update(ctx, cust); err != nil {
+				return err
+			}
+			if err := s.customerRepo.UpdateStatus(ctx, tx.EntityID, entity.CustomerStatusActive, checkerID, ""); err != nil {
+				return err
+			}
+		}
 	}
 
 	// 3. Cập nhật trạng thái Approval Transaction thành APPROVED
@@ -295,6 +344,17 @@ func (s *ProductConfigService) RejectTransaction(ctx context.Context, txID strin
 		return ErrSoDViolation
 	}
 
+	// 09-53: lane CUSTOMER — từ chối tạo KH (9999) → REJECTED (spec §2.4.1
+	// image37: từ chối không duyệt); sửa/đóng KH từ chối → không áp dữ liệu.
+	if tx.EntityType == "CUSTOMER" && s.customerRepo != nil {
+		checkerID, _ := strconv.ParseInt(actor.UserID, 10, 64)
+		if tx.TransCode == "9999" {
+			if err := s.customerRepo.UpdateStatus(ctx, tx.EntityID, entity.CustomerStatusRejected, checkerID, reason); err != nil {
+				return err
+			}
+		}
+	}
+
 	tx.Status = "REJECTED"
 	tx.CheckerID = actor.UserID
 	tx.RejectReason = reason
@@ -306,6 +366,14 @@ func (s *ProductConfigService) RejectTransaction(ctx context.Context, txID strin
 
 func (s *ProductConfigService) GetPendingApprovalQueue(ctx context.Context) ([]entity.ApprovalTransaction, error) {
 	return s.repo.ListPendingApprovalTransactions(ctx)
+}
+
+// GetAccountType đọc1 loại hình theo id hoặc account_type_code — pass-through
+// cho AC-5 09-57 (handler CreateSubAccount kiểm tra account_type_id tồn tại
+// trước khi ghi tiểu khoản; key = id hoặc code, repo trả
+// persistence.ErrProductConfigNotFound khi không có).
+func (s *ProductConfigService) GetAccountType(ctx context.Context, key string) (*entity.AccountTypeConfig, error) {
+	return s.repo.GetAccountType(ctx, key)
 }
 
 // ValidateProductPackageHierarchy kiểm tra tính hợp lệ của tham số gói sản phẩm theo HDSD 2.2.4 (SYSTEM >= NORMAL >= COMPLIANCE)

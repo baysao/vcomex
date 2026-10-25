@@ -665,8 +665,13 @@ func TestPgCustomerRepositoryPendingKYCThreshold(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetPendingKYCOlderThanDays(0): %v", err)
 	}
-	if len(got) != 0 {
-		t.Errorf("hồ sơ đã ACTIVE không được tính pending, nhận %v", sortedIDs0922(got))
+	// DB dev dùng chung: chỉ soi row của fixture này. Assert `len(got)==0` là
+	// assert cả bảng customers — một hồ sơ PENDING_KYC khác (vd. tạo từ UI lúc
+	// verify) làm test đỏ dù code đúng.
+	for _, r := range got {
+		if strings.HasPrefix(r.CustomerID, cust0922Prefix) {
+			t.Errorf("hồ sơ đã ACTIVE không được tính pending, nhận %s", r.CustomerID)
+		}
 	}
 }
 

@@ -665,3 +665,9 @@ select:focus {
 .bo-ok-text { font-size: 14px; font-weight: 700; color: var(--trading-up, #0ecb81); }
 .bo-code-primary { font-size: 14px; font-family: var(--font-mono); font-weight: 700; color: var(--primary, #fcd535); }
 .span-all { grid-column: 1 / -1; }
+.bo-img-preview { width: 96px; height: 96px; object-fit: contain; border-radius: var(--radius-md, 6px); border: 1px solid var(--hairline-on-dark, #2b3139); background: var(--canvas-dark, #0b0e11); }
+.bo-tree { display: flex; flex-direction: column; gap: 4px; }
+.bo-tree-group { border: 1px solid var(--hairline-on-dark, #2b3139); border-radius: var(--radius-md, 6px); background: var(--canvas-dark, #0b0e11); }
+.bo-tree-header { display: flex; align-items: center; gap: 8px; padding: 10px 12px; cursor: pointer; }
+.bo-tree-children { display: flex; flex-direction: column; gap: 4px; padding: 0 12px 10px 28px; }
+.bo-tree-item { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: var(--radius-sm, 4px); }

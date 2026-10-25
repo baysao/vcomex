@@ -16,13 +16,14 @@ import { ArbitrageSidebar } from '@/components/trading-bots/ArbitrageSidebar';
 import { TwapSidebar } from '@/components/trading-bots/TwapSidebar';
 import { TYPE_SLUG_MAP, DEFAULT_BOT_SYMBOL, type BotDetailSlug } from '@/lib/tradingBots';
 
-export default function BotDetailPage({ params }: { params: { type: string; symbol: string } }) {
-  const slug = params.type as BotDetailSlug;
+export default function BotDetailPage({ params }: { params: Promise<{ type: string; symbol: string }> }) {
+  const { type, symbol } = React.use(params);
+  const slug = type as BotDetailSlug;
   const internal = TYPE_SLUG_MAP[slug];
   if (!internal) notFound();
 
   const { contracts, selectedContract, candles, candlesStatus, handleSelectContract } = useTradingState();
-  const wanted = (params.symbol ?? DEFAULT_BOT_SYMBOL).toUpperCase();
+  const wanted = (symbol ?? DEFAULT_BOT_SYMBOL).toUpperCase();
 
   useEffect(() => {
     const match = contracts.find((c) => c.symbol.toUpperCase() === wanted);

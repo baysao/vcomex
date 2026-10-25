@@ -36,6 +36,20 @@ type SubAccount struct {
 	Status              string          `db:"status" json:"status"` // ACTIVE, LOCKED, CLOSED
 	CreatedAt           time.Time       `db:"created_at" json:"created_at"`
 	UpdatedAt           time.Time       `db:"updated_at" json:"updated_at"`
+
+	// 09-57: cot nullable bo sung cho CRUD tieu khoan (listing 18 cot).
+	// Moi field pointer/nullable de doc duong cu (row truoc migration) khong panic.
+	MXVAccountTypeID    *string          `db:"mxv_account_type_id" json:"mxv_account_type_id,omitempty"`
+	MXVSafeRatio        *decimal.Decimal `db:"mxv_safe_ratio" json:"mxv_safe_ratio,omitempty"`
+	MXVLiquidationRatio *decimal.Decimal `db:"mxv_liquidation_ratio" json:"mxv_liquidation_ratio,omitempty"`
+	MXVWarningRatio     *decimal.Decimal `db:"mxv_warning_ratio" json:"mxv_warning_ratio,omitempty"`
+	SubAccountName      *string          `db:"sub_account_name" json:"sub_account_name,omitempty"`
+	MarginGroup         *string          `db:"margin_group" json:"margin_group,omitempty"`
+	LimitGroup          *string          `db:"limit_group" json:"limit_group,omitempty"`
+	SafeRatio           *decimal.Decimal `db:"safe_ratio" json:"safe_ratio,omitempty"`
+	WarningRatio        *decimal.Decimal `db:"warning_ratio" json:"warning_ratio,omitempty"`
+	LiquidationRatio    *decimal.Decimal `db:"liquidation_ratio" json:"liquidation_ratio,omitempty"`
+	ClosedAt            *time.Time       `db:"closed_at" json:"closed_at,omitempty"`
 }
 
 // DepositTVKD nộp tiền vào số dư TVKD và tăng version_id
