@@ -80,7 +80,13 @@ func writeCustomerDomainError(w http.ResponseWriter, err error) {
 		WriteError(w, http.StatusForbidden, ErrCodeCustomerBusinessRule, msg)
 	case errors.Is(err, security.ErrUnauthorized):
 		WriteError(w, http.StatusUnauthorized, ErrCodeAuthInvalidCredentials, msg)
-	case strings.Contains(msg, "invalid ") ||
+	case errors.Is(err, entity.ErrInvalidCustomerName) ||
+		errors.Is(err, entity.ErrInvalidCustomerType) ||
+		errors.Is(err, entity.ErrInvalidIDNumber) ||
+		errors.Is(err, entity.ErrInvalidAge) ||
+		errors.Is(err, entity.ErrInvalidTaxCode) ||
+		errors.Is(err, entity.ErrInvalidEmail) ||
+		strings.Contains(msg, "invalid ") ||
 		strings.Contains(msg, "not valid") ||
 		strings.Contains(msg, "already exists") ||
 		strings.Contains(msg, "required") ||
@@ -226,7 +232,16 @@ func (h *CustomerHandler) UpdateCustomer(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	var cust entity.Customer
+	// PUT nhận body partial (frontend chỉ gửi các trường sửa): đọc customer
+	// hiện có rồi overlay các key xuất hiện trong body — thiếu key giữ nguyên,
+	// nhờ vậy Validate() và repo.Update (full-replace, kể cả call_pin json:"-")
+	// không mất dữ liệu cũ.
+	detail, err := h.service.GetCustomerDetail(r.Context(), id)
+	if err != nil {
+		writeCustomerDomainError(w, err)
+		return
+	}
+	cust := *detail.Customer
 	if !decodeBody(w, r, &cust) {
 		return
 	}
@@ -236,7 +251,7 @@ func (h *CustomerHandler) UpdateCustomer(w http.ResponseWriter, r *http.Request)
 		writeCustomerDomainError(w, err)
 		return
 	}
-	detail, err := h.service.GetCustomerDetail(r.Context(), id)
+	detail, err = h.service.GetCustomerDetail(r.Context(), id)
 	if err != nil {
 		writeCustomerDomainError(w, err)
 		return

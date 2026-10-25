@@ -387,12 +387,21 @@ func (s *CustomerService) GetCustomerDetail(ctx context.Context, customerID stri
 
 	return &CustomerDetailResponse{
 		Customer:     cust,
-		Documents:    docs,
-		BankAccounts: banks,
-		AuthPersons:  auths,
-		Services:     svcs,
-		Commodities:  comms,
+		Documents:    nonNil(docs),
+		BankAccounts: nonNil(banks),
+		AuthPersons:  nonNil(auths),
+		Services:     nonNil(svcs),
+		Commodities:  nonNil(comms),
 	}, nil
+}
+
+// nonNil đổi nil slice thành [] để json marshal ra [] thay vì null
+// (repo Pg trả nil khi 0 dòng; frontend TS khai báo mảng bắt buộc).
+func nonNil[T any](s []T) []T {
+	if s == nil {
+		return []T{}
+	}
+	return s
 }
 
 // --- 09-22 APPLY additive passthroughs (boundary amended 2026-10-04) ---

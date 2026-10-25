@@ -350,7 +350,10 @@ func (r *PgCustomerRepository) Update(ctx context.Context, customer *entity.Cust
 		nationality = $17,
 		marital_status = $18,
 		tax_code = $19,
-		call_pin = $20,
+		-- call_pin là bí mật, read path không trả về (customerColumns): caller
+		-- luôn mang CallPIN rỗng. Giữ pin cũ khi caller không truyền — không có
+		-- đường nào "xóa pin" qua Update (chưa ai cần).
+		call_pin = COALESCE($20, call_pin),
 		status = $21,
 		is_online_trading = $22,
 		is_call_trading = $23,

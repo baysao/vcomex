@@ -237,3 +237,39 @@ func TestCustomerService_GetCustomerDetail(t *testing.T) {
 	assert.Len(t, detail.Documents, 1)
 	assert.Len(t, detail.BankAccounts, 1)
 }
+
+func TestCustomerService_GetCustomerDetail_KhongCoSubRowTraVeMangRong(t *testing.T) {
+	svc, _, _, _ := setupService()
+	ctx := context.Background()
+
+	dob := time.Now().AddDate(-30, 0, 0)
+	maker := security.Actor{
+		UserID:   "1001",
+		Username: "maker1",
+		Role:     security.RoleMaker,
+	}
+
+	cust, err := svc.CreateCustomer(ctx, customer.CreateCustomerRequest{
+		FullName:     "Lý Văn F",
+		DOB:          &dob,
+		CustomerType: entity.CustomerTypeIndividual,
+		IDNumber:     "012345678906",
+		Email:        "f@example.com",
+		Actor:        maker,
+	})
+	require.NoError(t, err)
+
+	detail, err := svc.GetCustomerDetail(ctx, cust.CustomerID)
+	require.NoError(t, err)
+
+	assert.NotNil(t, detail.Documents)
+	assert.NotNil(t, detail.BankAccounts)
+	assert.NotNil(t, detail.AuthPersons)
+	assert.NotNil(t, detail.Services)
+	assert.NotNil(t, detail.Commodities)
+	assert.Len(t, detail.Documents, 0)
+	assert.Len(t, detail.BankAccounts, 0)
+	assert.Len(t, detail.AuthPersons, 0)
+	assert.Len(t, detail.Services, 0)
+	assert.Len(t, detail.Commodities, 0)
+}

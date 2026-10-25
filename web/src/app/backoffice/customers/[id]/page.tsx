@@ -73,7 +73,7 @@ export default function CustomerDetailPage() {
       const session = getStoredSession();
       const updated = await updateCustomer(
         id,
-        { full_name: fullName.trim(), email: email.trim(), phone_number: phone.trim(), address: address.trim() || undefined },
+        { full_name: fullName.trim(), email: email.trim(), phone_number: phone.trim(), address: address.trim() },
         session?.user.id,
       );
       setDetail((prev) => (prev ? { ...prev, customer: updated } : prev));

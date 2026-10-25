@@ -1204,13 +1204,17 @@ func requireBackofficeAuth(issuer *security.TokenIssuer, revoker deliveryhttp.Re
 		// `/` để không vô tình bắt `/administrator` hay `/params-something`.
 		// 09-26 Task 2: `/risk` cũng phải có token — đọc số dư + tỷ lệ ký quỹ
 		// và ghi trạng thái hạng mục ký quỹ.
+		// `/customers` (09-22): service Enforce (ActionCreate) ở mọi route ghi
+		// nhưng list bảo vệ quên prefix này — request không qua xác thực nên
+		// actor rỗng ⇒ 401 "missing user_id or role" kể cả khi frontend gửi Bearer.
 		protected := strings.HasPrefix(path, "/api/v1/backoffice/users") ||
 			strings.HasPrefix(path, "/api/v1/backoffice/permission-groups") ||
 			strings.HasPrefix(path, "/api/v1/backoffice/permissions") ||
 			strings.HasPrefix(path, "/api/v1/backoffice/careby-groups") ||
 			strings.HasPrefix(path, "/api/v1/backoffice/admin/") ||
 			strings.HasPrefix(path, "/api/v1/backoffice/params/") ||
-			strings.HasPrefix(path, "/api/v1/backoffice/risk/")
+			strings.HasPrefix(path, "/api/v1/backoffice/risk/") ||
+			strings.HasPrefix(path, "/api/v1/backoffice/customers")
 		if !protected {
 			next.ServeHTTP(w, r)
 			return
