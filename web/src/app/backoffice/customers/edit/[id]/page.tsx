@@ -58,7 +58,13 @@ export default function EditCustomerPage() {
     input.selected_commodities = formData.selectedCommodities;
 
     const updated = await updateCustomer(id, input, session?.user.id);
-    setDetail((prev) => (prev ? { ...prev, customer: updated } : prev));
+    // updateCustomer nhận cả luồng 9998 (ApprovalTransaction) — chỉ patch
+    // detail khi server trả Customer thật.
+    if ('customer_id' in updated) {
+      setDetail((prev) => (prev ? { ...prev, customer: updated } : prev));
+    } else {
+      await load();
+    }
     setTimeout(() => {
       router.push('/backoffice/customers');
     }, 1500);

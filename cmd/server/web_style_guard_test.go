@@ -54,7 +54,7 @@ var fdsStyleScreens = []string{
 	// 09-56: tab bar 8 tab chi tiết (controlled mode từ màn chi tiết).
 	"customers/CustomerDetailTabs.tsx",
 	// 09-60: CustomerForm dùng chung create+edit (10 tab) — đưa vào guard.
-	"../customers/edit/CustomerForm.tsx",
+	"customers/edit/CustomerForm.tsx",
 }
 
 // Mẫu cấm: màu/size viết cứng thay vì lấy từ class house / token.

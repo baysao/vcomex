@@ -89,9 +89,15 @@ func (r *PgInvestorAuthRepository) ResetFailedLogin(ctx context.Context, userID 
 // phone bịa rỗng không được đè dữ liệu thật. Không có gì để update nên không
 // update gì — "ghi đè" ở đây là no-op có chủ đích, không phải thiếu sót.
 func (r *PgInvestorAuthRepository) UpsertSACTUser(ctx context.Context, username, email, phone string) (*entity.User, error) {
+	// Email rỗng và `uq_users_email_lower` khi hàng SACT khác cùng để trống —
+	// bịa email theo username (unique theo construction). Đặt tại Go vì dùng
+	// `$1 ||` trong SQL làm PG deduce `$1` hai kiểu (text/varchar) → 42P08.
+	if email == "" {
+		email = username + "@sact.local"
+	}
 	_, err := r.pool.Exec(ctx,
 		`INSERT INTO users (username, password_hash, email, phone_number, status, failed_login_count)
-		 VALUES ($1, 'SACT-EXTERNAL', CASE WHEN $2 = '' THEN $1 || '@sact.local' ELSE $2 END, $3, 'ACTIVE', 0)
+		 VALUES ($1, 'SACT-EXTERNAL', $2, $3, 'ACTIVE', 0)
 		 ON CONFLICT (username) DO NOTHING`,
 		username, email, phone)
 	if err != nil {
@@ -102,9 +108,12 @@ func (r *PgInvestorAuthRepository) UpsertSACTUser(ctx context.Context, username,
 
 // UpsertSACTUserWithCredentials chèn hoặc cập nhật user SACT kèm credentials SACT.
 func (r *PgInvestorAuthRepository) UpsertSACTUserWithCredentials(ctx context.Context, username, email, phone, sactAccessToken, sactRefreshToken string, sactTokenExpiry time.Time, sactAccountID string) (*entity.User, error) {
+	if email == "" {
+		email = username + "@sact.local"
+	}
 	_, err := r.pool.Exec(ctx,
 		`INSERT INTO users (username, password_hash, email, phone_number, status, failed_login_count, sact_access_token, sact_refresh_token, sact_token_expiry, sact_account_id)
-		 VALUES ($1, 'SACT-EXTERNAL', CASE WHEN $2 = '' THEN $1 || '@sact.local' ELSE $2 END, $3, 'ACTIVE', 0, $4, $5, $6, $7)
+		 VALUES ($1, 'SACT-EXTERNAL', $2, $3, 'ACTIVE', 0, $4, $5, $6, $7)
 		 ON CONFLICT (username) DO UPDATE SET
 			sact_access_token = EXCLUDED.sact_access_token,
 			sact_refresh_token = EXCLUDED.sact_refresh_token,
