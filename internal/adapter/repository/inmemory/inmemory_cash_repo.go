@@ -13,8 +13,8 @@ import (
 type InMemoryCashRepository struct {
 	mu           sync.RWMutex
 	transactions map[int64]*entity.CashTransaction
-	balances     map[string]*entity.CashBalance          // Key: SubAccountNo
-	costBases    map[string]*entity.PositionCostBasis    // Key: SubAccountNo + ":" + ContractCode
+	balances     map[string]*entity.CashBalance       // Key: SubAccountNo
+	costBases    map[string]*entity.PositionCostBasis // Key: SubAccountNo + ":" + ContractCode
 	nextTransID  int64
 	nextCostID   int64
 }

@@ -3,6 +3,7 @@ package inmemory
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -21,11 +22,15 @@ type InMemoryCustomerRepository struct {
 	authPersons   map[string][]*entity.AuthorizedPerson
 	services      map[string][]*entity.OnlineService
 	commodities   map[string][]*entity.CommodityRegistration
+	signatures    map[string][]*entity.CustomerSignature
+	smsEmailRegs  map[string][]*entity.CustomerSMSEmailReg
 	docIDCounter  int64
 	bankIDCounter int64
 	authIDCounter int64
 	svcIDCounter  int64
 	commIDCounter int64
+	sigIDCounter  int64
+	smsIDCounter  int64
 }
 
 func NewInMemoryCustomerRepository() *InMemoryCustomerRepository {
@@ -36,6 +41,8 @@ func NewInMemoryCustomerRepository() *InMemoryCustomerRepository {
 		authPersons:  make(map[string][]*entity.AuthorizedPerson),
 		services:     make(map[string][]*entity.OnlineService),
 		commodities:  make(map[string][]*entity.CommodityRegistration),
+		signatures:   make(map[string][]*entity.CustomerSignature),
+		smsEmailRegs: make(map[string][]*entity.CustomerSMSEmailReg),
 	}
 }
 
@@ -96,6 +103,56 @@ func (r *InMemoryCustomerRepository) GetByIdNumber(ctx context.Context, idNumber
 		}
 	}
 	return nil, ErrCustomerNotFound
+}
+
+func (r *InMemoryCustomerRepository) GetByCustodyAccount(ctx context.Context, custody string) (*entity.Customer, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	custUpper := strings.ToUpper(strings.TrimSpace(custody))
+	for _, cust := range r.customers {
+		if strings.ToUpper(cust.CustodyAccount) == custUpper {
+			copied := *cust
+			return &copied, nil
+		}
+	}
+	return nil, ErrCustomerNotFound
+}
+
+// NextCustomerCode trả về mã KH kế tiếp dạng KH%06d chưa tồn tại.
+func (r *InMemoryCustomerRepository) NextCustomerCode(ctx context.Context) (string, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	max := 0
+	for _, cust := range r.customers {
+		code := cust.CustomerCode
+		if len(code) == 8 && strings.HasPrefix(code, "KH") {
+			var n int
+			if _, err := fmt.Sscanf(code, "KH%d", &n); err == nil && n > max {
+				max = n
+			}
+		}
+	}
+	return fmt.Sprintf("KH%06d", max+1), nil
+}
+
+// NextCustodyAccount trả về số lưu ký kế tiếp dạng TK%06d chưa tồn tại.
+func (r *InMemoryCustomerRepository) NextCustodyAccount(ctx context.Context) (string, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	max := 0
+	for _, cust := range r.customers {
+		code := cust.CustodyAccount
+		if len(code) == 8 && strings.HasPrefix(code, "TK") {
+			var n int
+			if _, err := fmt.Sscanf(code, "TK%d", &n); err == nil && n > max {
+				max = n
+			}
+		}
+	}
+	return fmt.Sprintf("TK%06d", max+1), nil
 }
 
 func (r *InMemoryCustomerRepository) List(ctx context.Context, filter port.CustomerFilter) ([]*entity.Customer, int, error) {
@@ -191,6 +248,7 @@ func (r *InMemoryCustomerRepository) AddDocument(ctx context.Context, doc *entit
 	copied.CreatedAt = time.Now()
 
 	r.documents[doc.CustomerID] = append(r.documents[doc.CustomerID], &copied)
+	doc.ID = copied.ID // write-back
 	return nil
 }
 
@@ -217,6 +275,7 @@ func (r *InMemoryCustomerRepository) AddBankAccount(ctx context.Context, bank *e
 	copied.CreatedAt = time.Now()
 
 	r.bankAccounts[bank.CustomerID] = append(r.bankAccounts[bank.CustomerID], &copied)
+	bank.ID = copied.ID // write-back như PG RETURNING id
 	return nil
 }
 
@@ -241,8 +300,13 @@ func (r *InMemoryCustomerRepository) AddAuthorizedPerson(ctx context.Context, au
 	copied := *auth
 	copied.ID = r.authIDCounter
 	copied.CreatedAt = time.Now()
+	if copied.VersionID == 0 {
+		copied.VersionID = 1 // mirror PG default
+	}
 
 	r.authPersons[auth.CustomerID] = append(r.authPersons[auth.CustomerID], &copied)
+	auth.ID = copied.ID // write-back
+	auth.VersionID = copied.VersionID
 	return nil
 }
 
@@ -269,6 +333,7 @@ func (r *InMemoryCustomerRepository) RegisterOnlineService(ctx context.Context, 
 	copied.RegisteredAt = time.Now()
 
 	r.services[svc.CustomerID] = append(r.services[svc.CustomerID], &copied)
+	svc.ID = copied.ID // write-back
 	return nil
 }
 
@@ -295,6 +360,7 @@ func (r *InMemoryCustomerRepository) RegisterCommodity(ctx context.Context, reg 
 	copied.RegisteredAt = time.Now()
 
 	r.commodities[reg.CustomerID] = append(r.commodities[reg.CustomerID], &copied)
+	reg.ID = copied.ID // write-back
 	return nil
 }
 
@@ -326,6 +392,265 @@ func (r *InMemoryCustomerRepository) GetPendingKYCOlderThanDays(ctx context.Cont
 	}
 
 	return res, nil
+}
+
+// --- 09-54: chữ ký -----------------------------------------------------------
+
+func (r *InMemoryCustomerRepository) AddSignature(ctx context.Context, sig *entity.CustomerSignature) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.sigIDCounter++
+	copied := *sig
+	copied.ID = r.sigIDCounter
+	copied.CreatedAt = time.Now()
+	copied.UpdatedAt = time.Now()
+	if copied.VersionID == 0 {
+		copied.VersionID = 1
+	}
+	if copied.Status == "" {
+		copied.Status = "ACTIVE"
+	}
+	r.signatures[sig.CustomerID] = append(r.signatures[sig.CustomerID], &copied)
+	sig.ID = copied.ID // write-back
+	return nil
+}
+
+func (r *InMemoryCustomerRepository) GetSignaturesByCustomerID(ctx context.Context, customerID string) ([]*entity.CustomerSignature, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	var res []*entity.CustomerSignature
+	for _, s := range r.signatures[customerID] {
+		if s.Status == "DELETED" {
+			continue // soft-delete D3: ẩn khỏi list
+		}
+		copied := *s
+		res = append(res, &copied)
+	}
+	return res, nil
+}
+
+func (r *InMemoryCustomerRepository) UpdateSignature(ctx context.Context, sig *entity.CustomerSignature) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	list := r.signatures[sig.CustomerID]
+	for _, s := range list {
+		if s.ID == sig.ID {
+			if sig.VersionID != 0 && s.VersionID != sig.VersionID {
+				return errors.New("version conflict")
+			}
+			s.ImageURL = sig.ImageURL
+			s.UpdatedAt = time.Now()
+			s.VersionID++
+			return nil
+		}
+	}
+	return ErrCustomerNotFound
+}
+
+func (r *InMemoryCustomerRepository) DeleteSignature(ctx context.Context, customerID string, sigID int64) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, s := range r.signatures[customerID] {
+		if s.ID == sigID {
+			s.Status = "DELETED"
+			s.UpdatedAt = time.Now()
+			s.VersionID++
+			return nil
+		}
+	}
+	return ErrCustomerNotFound
+}
+
+// --- 09-54: SMS/Email --------------------------------------------------------
+
+func (r *InMemoryCustomerRepository) AddSMSEmailReg(ctx context.Context, reg *entity.CustomerSMSEmailReg) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.smsIDCounter++
+	copied := *reg
+	copied.ID = r.smsIDCounter
+	copied.CreatedAt = time.Now()
+	copied.UpdatedAt = time.Now()
+	if copied.VersionID == 0 {
+		copied.VersionID = 1
+	}
+	if copied.Status == "" {
+		copied.Status = "ACTIVE"
+	}
+	r.smsEmailRegs[reg.CustomerID] = append(r.smsEmailRegs[reg.CustomerID], &copied)
+	reg.ID = copied.ID // write-back
+	return nil
+}
+
+func (r *InMemoryCustomerRepository) GetSMSEmailRegsByCustomerID(ctx context.Context, customerID string) ([]*entity.CustomerSMSEmailReg, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	var res []*entity.CustomerSMSEmailReg
+	for _, s := range r.smsEmailRegs[customerID] {
+		if s.Status == "DELETED" {
+			continue // soft-delete D3: ẩn khỏi list
+		}
+		copied := *s
+		res = append(res, &copied)
+	}
+	return res, nil
+}
+
+func (r *InMemoryCustomerRepository) UpdateSMSEmailReg(ctx context.Context, reg *entity.CustomerSMSEmailReg) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, s := range r.smsEmailRegs[reg.CustomerID] {
+		if s.ID == reg.ID {
+			if reg.VersionID != 0 && s.VersionID != reg.VersionID {
+				return errors.New("version conflict")
+			}
+			s.TemplateCode = reg.TemplateCode
+			s.TemplateName = reg.TemplateName
+			s.Channel = reg.Channel
+			s.Period = reg.Period
+			s.HasFee = reg.HasFee
+			s.UpdatedAt = time.Now()
+			s.VersionID++
+			return nil
+		}
+	}
+	return ErrCustomerNotFound
+}
+
+func (r *InMemoryCustomerRepository) DeleteSMSEmailReg(ctx context.Context, customerID string, regID int64) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, s := range r.smsEmailRegs[customerID] {
+		if s.ID == regID {
+			s.Status = "DELETED"
+			s.UpdatedAt = time.Now()
+			s.VersionID++
+			return nil
+		}
+	}
+	return ErrCustomerNotFound
+}
+
+// --- 09-54: PUT/DELETE mở rộng sub-resource cũ -------------------------------
+
+func (r *InMemoryCustomerRepository) UpdateBankAccount(ctx context.Context, bank *entity.CustomerBankAccount) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, b := range r.bankAccounts[bank.CustomerID] {
+		if b.ID == bank.ID {
+			b.AccountNumber = bank.AccountNumber
+			b.AccountHolder = bank.AccountHolder
+			b.BankCode = bank.BankCode
+			b.BankName = bank.BankName
+			b.IsDefault = bank.IsDefault
+			return nil
+		}
+	}
+	return ErrCustomerNotFound
+}
+
+func (r *InMemoryCustomerRepository) DeleteBankAccount(ctx context.Context, customerID string, bankID int64) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	list := r.bankAccounts[customerID]
+	for i, b := range list {
+		if b.ID == bankID {
+			r.bankAccounts[customerID] = append(list[:i], list[i+1:]...)
+			return nil
+		}
+	}
+	return ErrCustomerNotFound
+}
+
+func (r *InMemoryCustomerRepository) UpdateAuthorizedPerson(ctx context.Context, auth *entity.AuthorizedPerson) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, a := range r.authPersons[auth.CustomerID] {
+		if a.ID == auth.ID {
+			if auth.VersionID != 0 && a.VersionID != auth.VersionID {
+				return errors.New("version conflict")
+			}
+			a.IDNumber = auth.IDNumber
+			a.CustomerCodeRef = auth.CustomerCodeRef
+			a.FullName = auth.FullName
+			a.Relationship = auth.Relationship
+			a.PhoneNumber = auth.PhoneNumber
+			a.Address = auth.Address
+			a.IDIssuePlace = auth.IDIssuePlace
+			a.IDIssueDate = auth.IDIssueDate
+			a.EffectiveDate = auth.EffectiveDate
+			a.ExpiryDate = auth.ExpiryDate
+			a.VersionID++
+			return nil
+		}
+	}
+	return ErrCustomerNotFound
+}
+
+func (r *InMemoryCustomerRepository) DeleteAuthorizedPerson(ctx context.Context, customerID string, authID int64) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	list := r.authPersons[customerID]
+	for i, a := range list {
+		if a.ID == authID {
+			r.authPersons[customerID] = append(list[:i], list[i+1:]...)
+			return nil
+		}
+	}
+	return ErrCustomerNotFound
+}
+
+func (r *InMemoryCustomerRepository) UpdateOnlineService(ctx context.Context, svc *entity.OnlineService) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, s := range r.services[svc.CustomerID] {
+		if s.ID == svc.ID {
+			s.ServiceType = svc.ServiceType
+			s.AuthMethod = svc.AuthMethod
+			s.Status = svc.Status
+			return nil
+		}
+	}
+	return ErrCustomerNotFound
+}
+
+func (r *InMemoryCustomerRepository) DeleteOnlineService(ctx context.Context, customerID string, svcID int64) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	list := r.services[customerID]
+	for i, s := range list {
+		if s.ID == svcID {
+			r.services[customerID] = append(list[:i], list[i+1:]...)
+			return nil
+		}
+	}
+	return ErrCustomerNotFound
+}
+
+func (r *InMemoryCustomerRepository) UpdateCommodityRegistration(ctx context.Context, reg *entity.CommodityRegistration) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, c := range r.commodities[reg.CustomerID] {
+		if c.ID == reg.ID {
+			c.CommodityGroup = reg.CommodityGroup
+			c.CommodityCode = reg.CommodityCode
+			return nil
+		}
+	}
+	return ErrCustomerNotFound
+}
+
+func (r *InMemoryCustomerRepository) DeleteCommodityRegistration(ctx context.Context, customerID string, regID int64) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	list := r.commodities[customerID]
+	for i, c := range list {
+		if c.ID == regID {
+			r.commodities[customerID] = append(list[:i], list[i+1:]...)
+			return nil
+		}
+	}
+	return ErrCustomerNotFound
 }
 
 var _ port.CustomerRepository = (*InMemoryCustomerRepository)(nil)

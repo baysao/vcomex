@@ -106,6 +106,17 @@ func (m *mockSubAcctRepo) Save(_ context.Context, a *entity.SubAccount) error {
 	return nil
 }
 
+func (m *mockSubAcctRepo) ListByCustomerID(_ context.Context, customerID string) ([]*entity.SubAccount, error) {
+	list := make([]*entity.SubAccount, 0)
+	for _, a := range m.accounts {
+		if a.CustomerID == customerID {
+			copied := *a
+			list = append(list, &copied)
+		}
+	}
+	return list, nil
+}
+
 func (m *mockSubAcctRepo) UpdateBalanceWithVersion(_ context.Context, account *entity.SubAccount, expectedVersion int64) error {
 	current, ok := m.accounts[account.SubAccountNo]
 	if !ok {
@@ -116,6 +127,20 @@ func (m *mockSubAcctRepo) UpdateBalanceWithVersion(_ context.Context, account *e
 	}
 	copied := *account
 	m.accounts[account.SubAccountNo] = &copied
+	return nil
+}
+
+// CreateSubAccount, UpdateSubAccount, DeleteSubAccount — implement port.SubAccountRepository (09-57).
+func (m *mockSubAcctRepo) CreateSubAccount(_ context.Context, a *entity.SubAccount) error {
+	m.accounts[a.SubAccountNo] = a
+	return nil
+}
+func (m *mockSubAcctRepo) UpdateSubAccount(_ context.Context, a *entity.SubAccount, _ int64) error {
+	m.accounts[a.SubAccountNo] = a
+	return nil
+}
+func (m *mockSubAcctRepo) DeleteSubAccount(_ context.Context, _, no string) error {
+	delete(m.accounts, no)
 	return nil
 }
 

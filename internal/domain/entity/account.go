@@ -2,6 +2,7 @@ package entity
 
 import (
 	"errors"
+	"regexp"
 	"strings"
 	"time"
 
@@ -35,7 +36,10 @@ var (
 	ErrInvalidTaxCode      = errors.New("mã số thuế doanh nghiệp không được để trống")
 	ErrInvalidEmail        = errors.New("địa chỉ email không hợp lệ")
 	ErrInvalidStatusChange = errors.New("chuyển đổi trạng thái khách hàng không hợp lệ")
+	ErrInvalidCallPIN      = errors.New("mã PIN gọi lệnh phải gồm đúng 6 chữ số")
 )
+
+var emailRe = regexp.MustCompile(`^[^@\s]+@[^@\s]+\.[^@\s]+$`)
 
 // Customer đại diện cho hồ sơ định danh của khách hàng (HDSD 2.3)
 type Customer struct {
@@ -53,11 +57,18 @@ type Customer struct {
 	Gender          string       `db:"gender" json:"gender"`
 	Email           string       `db:"email" json:"email"`
 	PhoneNumber     string       `db:"phone_number" json:"phone_number"`
+	PhoneNumber2    string       `db:"phone_number2" json:"phone_number2,omitempty"`
+	IntlName        string       `db:"intl_name" json:"intl_name,omitempty"`
 	Address         string       `db:"address" json:"address,omitempty"`
+	Province        string       `db:"province" json:"province,omitempty"`
 	MailingAddress  string       `db:"mailing_address" json:"mailing_address,omitempty"`
 	Nationality     string       `db:"nationality" json:"nationality,omitempty"`
 	MaritalStatus   string       `db:"marital_status" json:"marital_status,omitempty"`
 	TaxCode         string       `db:"tax_code" json:"tax_code,omitempty"`
+	TaxWithholding  bool         `db:"tax_withholding" json:"tax_withholding"`
+	CarebyGroupID   *string      `db:"careby_group_id" json:"careby_group_id,omitempty"`
+	Description     string       `db:"description" json:"description,omitempty"`
+	CustodyAccount  string       `db:"custody_account" json:"custody_account,omitempty"`
 	CallPIN         string       `db:"call_pin" json:"-"`
 	Status          string       `db:"status" json:"status"` // PENDING_KYC, ACTIVE, REJECTED, CLOSED
 	IsOnlineTrading bool         `db:"is_online_trading" json:"is_online_trading"`
@@ -90,7 +101,7 @@ func (c *Customer) Validate() error {
 	if strings.TrimSpace(c.IDNumber) == "" {
 		return ErrInvalidIDNumber
 	}
-	if strings.TrimSpace(c.Email) == "" || !strings.Contains(c.Email, "@") {
+	if strings.TrimSpace(c.Email) == "" || !emailRe.MatchString(c.Email) {
 		return ErrInvalidEmail
 	}
 
@@ -106,9 +117,15 @@ func (c *Customer) Validate() error {
 			return ErrInvalidAge
 		}
 	} else if c.IsCorporate() {
-		if strings.TrimSpace(c.TaxCode) == "" && strings.TrimSpace(c.IDNumber) == "" {
+		// Spec: MST bắt buộc khi Loại KH = Tổ chức (không còn cho phép thay bằng IDNumber).
+		if strings.TrimSpace(c.TaxCode) == "" {
 			return ErrInvalidTaxCode
 		}
+	}
+
+	// Spec: nếu đăng ký GD qua điện thoại = Có thì PIN bắt buộc 6 chữ số.
+	if c.IsCallTrading && !regexp.MustCompile(`^\d{6}$`).MatchString(c.CallPIN) {
+		return ErrInvalidCallPIN
 	}
 
 	return nil

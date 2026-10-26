@@ -72,11 +72,18 @@ const customerColumns = `customer_id,
 	gender,
 	email,
 	phone_number,
+	COALESCE(phone_number2, ''),
+	COALESCE(intl_name, ''),
 	COALESCE(address, ''),
+	COALESCE(province, ''),
 	COALESCE(mailing_address, ''),
 	COALESCE(nationality, ''),
 	COALESCE(marital_status, ''),
 	COALESCE(tax_code, ''),
+	tax_withholding,
+	careby_group_id,
+	COALESCE(description, ''),
+	COALESCE(custody_account, ''),
 	status,
 	is_online_trading,
 	is_call_trading,
@@ -92,10 +99,11 @@ const customerColumns = `customer_id,
 // customerWriteColumns gồm cả call_pin — chỉ dùng khi ghi.
 const customerWriteColumns = `customer_id, customer_code, user_id, full_name, customer_type,
 	resident_status, id_type, id_number, id_issue_date, id_issue_place, dob,
-	gender, email, phone_number, address, mailing_address, nationality,
-	marital_status, tax_code, call_pin, status, is_online_trading,
-	is_call_trading, maker_id, checker_id, approved_at, rejected_at,
-	reject_reason`
+	gender, email, phone_number, phone_number2, intl_name, address, province,
+	mailing_address, nationality, marital_status, tax_code, tax_withholding,
+	careby_group_id, description, custody_account, call_pin, status,
+	is_online_trading, is_call_trading, maker_id, checker_id, approved_at,
+	rejected_at, reject_reason`
 
 // dateArg biến zero-time thành SQL NULL.
 //
@@ -132,6 +140,24 @@ func nullIfZeroInt64(v int64) any {
 	return v
 }
 
+// nullTimePtr biến *time.Time thành SQL NULL khi nil — dùng cho cột DATE
+// nullable của authorized_persons (09-54). Khác nullTime (system_admin_repo)
+// vốn nhận time.Time không pointer.
+func nullTimePtr(t *time.Time) any {
+	if t == nil || t.IsZero() {
+		return nil
+	}
+	return t
+}
+
+// maxInt64 trả v nếu > 0, ngược lại fallback (default version_id = 1).
+func maxInt64(v, fallback int64) int64 {
+	if v > 0 {
+		return v
+	}
+	return fallback
+}
+
 // escapeLike trung hoà ký tự đặc biệt của LIKE để nếm tìm theo nghĩa đen.
 func escapeLike(s string) string {
 	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(s)
@@ -154,11 +180,18 @@ func scanCustomer(row pgx.Row) (*entity.Customer, error) {
 		&c.Gender,
 		&c.Email,
 		&c.PhoneNumber,
+		&c.PhoneNumber2,
+		&c.IntlName,
 		&c.Address,
+		&c.Province,
 		&c.MailingAddress,
 		&c.Nationality,
 		&c.MaritalStatus,
 		&c.TaxCode,
+		&c.TaxWithholding,
+		&c.CarebyGroupID,
+		&c.Description,
+		&c.CustodyAccount,
 		&c.Status,
 		&c.IsOnlineTrading,
 		&c.IsCallTrading,
@@ -189,7 +222,7 @@ func (r *PgCustomerRepository) Create(ctx context.Context, customer *entity.Cust
 	}
 
 	const query = `INSERT INTO customers (` + customerWriteColumns + `)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35)
 		RETURNING created_at, updated_at, version_id`
 
 	return r.pool.QueryRow(ctx, query,
@@ -207,11 +240,18 @@ func (r *PgCustomerRepository) Create(ctx context.Context, customer *entity.Cust
 		customer.Gender,
 		customer.Email,
 		customer.PhoneNumber,
+		nullIfEmpty(customer.PhoneNumber2),
+		nullIfEmpty(customer.IntlName),
 		nullIfEmpty(customer.Address),
+		nullIfEmpty(customer.Province),
 		nullIfEmpty(customer.MailingAddress),
 		nullIfEmpty(customer.Nationality),
 		nullIfEmpty(customer.MaritalStatus),
 		nullIfEmpty(customer.TaxCode),
+		customer.TaxWithholding,
+		customer.CarebyGroupID,
+		nullIfEmpty(customer.Description),
+		nullIfEmpty(customer.CustodyAccount),
 		nullIfEmpty(customer.CallPIN),
 		customer.Status,
 		customer.IsOnlineTrading,
@@ -238,6 +278,32 @@ func (r *PgCustomerRepository) GetByCode(ctx context.Context, code string) (*ent
 // uq_customers_id_number trên UPPER(id_number).
 func (r *PgCustomerRepository) GetByIdNumber(ctx context.Context, idNumber string) (*entity.Customer, error) {
 	return r.getOne(ctx, `upper(id_number) = upper($1)`, strings.TrimSpace(idNumber))
+}
+
+// GetByCustodyAccount so khớp không phân biệt hoa/thường, dùng được index
+// uq_customers_custody_account trên UPPER(custody_account).
+func (r *PgCustomerRepository) GetByCustodyAccount(ctx context.Context, custody string) (*entity.Customer, error) {
+	return r.getOne(ctx, `upper(custody_account) = upper($1)`, strings.TrimSpace(custody))
+}
+
+// NextCustomerCode trả về mã KH kế tiếp dạng KH%06d chưa tồn tại trong DB.
+func (r *PgCustomerRepository) NextCustomerCode(ctx context.Context) (string, error) {
+	var max int
+	err := r.pool.QueryRow(ctx, `SELECT COALESCE(MAX(SUBSTRING(customer_code FROM 3)::bigint), 0) FROM customers WHERE customer_code ~ '^KH[0-9]{6}$'`).Scan(&max)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("KH%06d", max+1), nil
+}
+
+// NextCustodyAccount trả về số lưu ký kế tiếp dạng TK%06d chưa tồn tại trong DB.
+func (r *PgCustomerRepository) NextCustodyAccount(ctx context.Context) (string, error) {
+	var max int
+	err := r.pool.QueryRow(ctx, `SELECT COALESCE(MAX(SUBSTRING(custody_account FROM 3)::bigint), 0) FROM customers WHERE custody_account ~ '^TK[0-9]{6}$'`).Scan(&max)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("TK%06d", max+1), nil
 }
 
 func (r *PgCustomerRepository) getOne(ctx context.Context, where, arg string) (*entity.Customer, error) {
@@ -345,23 +411,30 @@ func (r *PgCustomerRepository) Update(ctx context.Context, customer *entity.Cust
 		gender = $12,
 		email = $13,
 		phone_number = $14,
-		address = $15,
-		mailing_address = $16,
-		nationality = $17,
-		marital_status = $18,
-		tax_code = $19,
+		phone_number2 = $15,
+		intl_name = $16,
+		address = $17,
+		province = $18,
+		mailing_address = $19,
+		nationality = $20,
+		marital_status = $21,
+		tax_code = $22,
+		tax_withholding = $23,
+		careby_group_id = $24,
+		description = $25,
+		custody_account = $26,
 		-- call_pin là bí mật, read path không trả về (customerColumns): caller
 		-- luôn mang CallPIN rỗng. Giữ pin cũ khi caller không truyền — không có
 		-- đường nào "xóa pin" qua Update (chưa ai cần).
-		call_pin = COALESCE($20, call_pin),
-		status = $21,
-		is_online_trading = $22,
-		is_call_trading = $23,
-		maker_id = $24,
-		checker_id = $25,
-		approved_at = $26,
-		rejected_at = $27,
-		reject_reason = $28,
+		call_pin = COALESCE($27, call_pin),
+		status = $28,
+		is_online_trading = $29,
+		is_call_trading = $30,
+		maker_id = $31,
+		checker_id = $32,
+		approved_at = $33,
+		rejected_at = $34,
+		reject_reason = $35,
 		updated_at = clock_timestamp(),
 		version_id = version_id + 1
 	WHERE customer_id = $1`
@@ -381,11 +454,18 @@ func (r *PgCustomerRepository) Update(ctx context.Context, customer *entity.Cust
 		customer.Gender,
 		customer.Email,
 		customer.PhoneNumber,
+		nullIfEmpty(customer.PhoneNumber2),
+		nullIfEmpty(customer.IntlName),
 		nullIfEmpty(customer.Address),
+		nullIfEmpty(customer.Province),
 		nullIfEmpty(customer.MailingAddress),
 		nullIfEmpty(customer.Nationality),
 		nullIfEmpty(customer.MaritalStatus),
 		nullIfEmpty(customer.TaxCode),
+		customer.TaxWithholding,
+		customer.CarebyGroupID,
+		nullIfEmpty(customer.Description),
+		nullIfEmpty(customer.CustodyAccount),
 		nullIfEmpty(customer.CallPIN),
 		customer.Status,
 		customer.IsOnlineTrading,
@@ -599,11 +679,17 @@ func (r *PgCustomerRepository) GetBankAccountsByCustomerID(ctx context.Context, 
 
 // --- Người được uỷ quyền --------------------------------------------------
 
+// 09-54: +6 cột nullable + version_id (09_38). COALESCE strings về ” cho
+// scan NULL-safe; dates giữ pointer (JSON null an toàn — bài học lặp 4 lần).
 const authorizedPersonColumns = `id, customer_id, id_number,
-	COALESCE(customer_code_ref, ''), full_name, COALESCE(relationship, ''), created_at`
+	COALESCE(customer_code_ref, ''), full_name, COALESCE(relationship, ''),
+	COALESCE(phone_number, ''), COALESCE(address, ''),
+	COALESCE(id_issue_place, ''), id_issue_date, effective_date, expiry_date,
+	version_id, created_at`
 
 func scanAuthorizedPerson(row pgx.Row) (*entity.AuthorizedPerson, error) {
 	a := &entity.AuthorizedPerson{}
+	var idIssueDate, effectiveDate, expiryDate *time.Time
 	err := row.Scan(
 		&a.ID,
 		&a.CustomerID,
@@ -611,26 +697,45 @@ func scanAuthorizedPerson(row pgx.Row) (*entity.AuthorizedPerson, error) {
 		&a.CustomerCodeRef,
 		&a.FullName,
 		&a.Relationship,
+		&a.PhoneNumber,
+		&a.Address,
+		&a.IDIssuePlace,
+		&idIssueDate,
+		&effectiveDate,
+		&expiryDate,
+		&a.VersionID,
 		&a.CreatedAt,
 	)
 	if err != nil {
 		return nil, err
 	}
+	a.IDIssueDate = idIssueDate
+	a.EffectiveDate = effectiveDate
+	a.ExpiryDate = expiryDate
 	return a, nil
 }
 
 func (r *PgCustomerRepository) AddAuthorizedPerson(ctx context.Context, auth *entity.AuthorizedPerson) error {
 	const query = `INSERT INTO customer_authorized_persons
-		(customer_id, id_number, customer_code_ref, full_name, relationship)
-		VALUES ($1,$2,$3,$4,$5)
-		RETURNING id, created_at`
+		(customer_id, id_number, customer_code_ref, full_name, relationship,
+		 phone_number, address, id_issue_place, id_issue_date,
+		 effective_date, expiry_date, version_id)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+		RETURNING id, created_at, version_id`
 	return r.pool.QueryRow(ctx, query,
 		auth.CustomerID,
 		auth.IDNumber,
 		nullIfEmpty(auth.CustomerCodeRef),
 		auth.FullName,
 		nullIfEmpty(auth.Relationship),
-	).Scan(&auth.ID, &auth.CreatedAt)
+		nullIfEmpty(auth.PhoneNumber),
+		nullIfEmpty(auth.Address),
+		nullIfEmpty(auth.IDIssuePlace),
+		nullTimePtr(auth.IDIssueDate),
+		nullTimePtr(auth.EffectiveDate),
+		nullTimePtr(auth.ExpiryDate),
+		maxInt64(auth.VersionID, 1),
+	).Scan(&auth.ID, &auth.CreatedAt, &auth.VersionID)
 }
 
 func (r *PgCustomerRepository) GetAuthorizedPersonsByCustomerID(ctx context.Context, customerID string) ([]*entity.AuthorizedPerson, error) {
@@ -653,6 +758,40 @@ func (r *PgCustomerRepository) GetAuthorizedPersonsByCustomerID(ctx context.Cont
 		return nil, err
 	}
 	return results, nil
+}
+
+func (r *PgCustomerRepository) UpdateAuthorizedPerson(ctx context.Context, auth *entity.AuthorizedPerson) error {
+	const query = `UPDATE customer_authorized_persons SET
+		id_number=$3, customer_code_ref=$4, full_name=$5, relationship=$6,
+		phone_number=$7, address=$8, id_issue_place=$9, id_issue_date=$10,
+		effective_date=$11, expiry_date=$12, version_id=version_id+1
+		WHERE id=$1 AND customer_id=$2
+		RETURNING version_id`
+	err := r.pool.QueryRow(ctx, query,
+		auth.ID, auth.CustomerID, auth.IDNumber,
+		nullIfEmpty(auth.CustomerCodeRef), auth.FullName, nullIfEmpty(auth.Relationship),
+		nullIfEmpty(auth.PhoneNumber), nullIfEmpty(auth.Address), nullIfEmpty(auth.IDIssuePlace),
+		nullTimePtr(auth.IDIssueDate), nullTimePtr(auth.EffectiveDate), nullTimePtr(auth.ExpiryDate),
+	).Scan(&auth.VersionID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrCustomerNotFound
+		}
+		return err
+	}
+	return nil
+}
+
+func (r *PgCustomerRepository) DeleteAuthorizedPerson(ctx context.Context, customerID string, authID int64) error {
+	const query = `DELETE FROM customer_authorized_persons WHERE id=$1 AND customer_id=$2`
+	tag, err := r.pool.Exec(ctx, query, authID, customerID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrCustomerNotFound
+	}
+	return nil
 }
 
 // --- Dịch vụ trực tuyến ----------------------------------------------------
@@ -761,4 +900,265 @@ func (r *PgCustomerRepository) GetCommodityRegistrationsByCustomerID(ctx context
 		return nil, err
 	}
 	return results, nil
+}
+
+// --- 09-54: PUT/DELETE mở rộng sub-resource cũ (D1: direct write) ------------
+
+func (r *PgCustomerRepository) UpdateBankAccount(ctx context.Context, bank *entity.CustomerBankAccount) error {
+	const query = `UPDATE customer_bank_accounts SET
+		account_number=$3, account_holder=$4, bank_code=$5, bank_name=$6, is_default=$7
+		WHERE id=$1 AND customer_id=$2`
+	tag, err := r.pool.Exec(ctx, query,
+		bank.ID, bank.CustomerID, bank.AccountNumber, bank.AccountHolder,
+		bank.BankCode, bank.BankName, bank.IsDefault)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrCustomerNotFound
+	}
+	return nil
+}
+
+func (r *PgCustomerRepository) DeleteBankAccount(ctx context.Context, customerID string, bankID int64) error {
+	const query = `DELETE FROM customer_bank_accounts WHERE id=$1 AND customer_id=$2`
+	tag, err := r.pool.Exec(ctx, query, bankID, customerID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrCustomerNotFound
+	}
+	return nil
+}
+
+func (r *PgCustomerRepository) UpdateOnlineService(ctx context.Context, svc *entity.OnlineService) error {
+	const query = `UPDATE customer_online_services SET
+		service_type=$3, auth_method=$4, status=$5
+		WHERE id=$1 AND customer_id=$2`
+	tag, err := r.pool.Exec(ctx, query,
+		svc.ID, svc.CustomerID, svc.ServiceType, svc.AuthMethod, svc.Status)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrCustomerNotFound
+	}
+	return nil
+}
+
+func (r *PgCustomerRepository) DeleteOnlineService(ctx context.Context, customerID string, svcID int64) error {
+	const query = `DELETE FROM customer_online_services WHERE id=$1 AND customer_id=$2`
+	tag, err := r.pool.Exec(ctx, query, svcID, customerID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrCustomerNotFound
+	}
+	return nil
+}
+
+func (r *PgCustomerRepository) UpdateCommodityRegistration(ctx context.Context, reg *entity.CommodityRegistration) error {
+	const query = `UPDATE customer_commodity_registrations SET
+		commodity_group=$3, commodity_code=$4
+		WHERE id=$1 AND customer_id=$2`
+	tag, err := r.pool.Exec(ctx, query,
+		reg.ID, reg.CustomerID, reg.CommodityGroup, reg.CommodityCode)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrCustomerNotFound
+	}
+	return nil
+}
+
+func (r *PgCustomerRepository) DeleteCommodityRegistration(ctx context.Context, customerID string, regID int64) error {
+	const query = `DELETE FROM customer_commodity_registrations WHERE id=$1 AND customer_id=$2`
+	tag, err := r.pool.Exec(ctx, query, regID, customerID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrCustomerNotFound
+	}
+	return nil
+}
+
+// --- 09-54: Chữ ký (customer_signatures) ------------------------------------
+
+const signatureColumns = `id, customer_id, image_url, status, version_id, created_at, updated_at`
+
+func scanSignature(row pgx.Row) (*entity.CustomerSignature, error) {
+	s := &entity.CustomerSignature{}
+	err := row.Scan(&s.ID, &s.CustomerID, &s.ImageURL, &s.Status, &s.VersionID, &s.CreatedAt, &s.UpdatedAt)
+	if err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+func (r *PgCustomerRepository) AddSignature(ctx context.Context, sig *entity.CustomerSignature) error {
+	const query = `INSERT INTO customer_signatures (customer_id, image_url, status, version_id)
+		VALUES ($1,$2,COALESCE(NULLIF($3,''),'ACTIVE'),COALESCE(NULLIF($4,0),1))
+		RETURNING id, status, version_id, created_at, updated_at`
+	return r.pool.QueryRow(ctx, query,
+		sig.CustomerID, sig.ImageURL, sig.Status, sig.VersionID,
+	).Scan(&sig.ID, &sig.Status, &sig.VersionID, &sig.CreatedAt, &sig.UpdatedAt)
+}
+
+func (r *PgCustomerRepository) GetSignaturesByCustomerID(ctx context.Context, customerID string) ([]*entity.CustomerSignature, error) {
+	// Soft-delete D3: ẩn status='DELETED' khỏi list.
+	const query = `SELECT ` + signatureColumns + ` FROM customer_signatures WHERE customer_id=$1 AND status <> 'DELETED' ORDER BY id`
+	rows, err := r.pool.Query(ctx, query, customerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var results []*entity.CustomerSignature
+	for rows.Next() {
+		s, err := scanSignature(rows)
+		if err != nil {
+			return nil, err
+		}
+		results = append(results, s)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return results, nil
+}
+
+func (r *PgCustomerRepository) UpdateSignature(ctx context.Context, sig *entity.CustomerSignature) error {
+	// Version-guard theo D2: chỉ bump khi version_id khớp (khách gửi version
+	// hiện tại). NULLIF để chấp nhận version_id=0 (bỏ guard).
+	const query = `UPDATE customer_signatures SET image_url=$3, updated_at=now(),
+		version_id=version_id+1
+		WHERE id=$1 AND customer_id=$2
+		  AND ($4::bigint IS NULL OR version_id=$4)
+		RETURNING version_id`
+	err := r.pool.QueryRow(ctx, query,
+		sig.ID, sig.CustomerID, sig.ImageURL, nullIfZeroInt64(sig.VersionID),
+	).Scan(&sig.VersionID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			// Phân biệt 404 (dòng chưa có) vs 409 (version lệch) cho handler map đúng.
+			var exists bool
+			if e := r.pool.QueryRow(ctx,
+				`SELECT EXISTS(SELECT 1 FROM customer_signatures WHERE id=$1 AND customer_id=$2)`,
+				sig.ID, sig.CustomerID,
+			).Scan(&exists); e == nil && exists {
+				return errors.New("version conflict")
+			}
+			return ErrCustomerNotFound
+		}
+		return err
+	}
+	return nil
+}
+
+func (r *PgCustomerRepository) DeleteSignature(ctx context.Context, customerID string, sigID int64) error {
+	// Soft-delete theo D3: status='DELETED'.
+	const query = `UPDATE customer_signatures SET status='DELETED', updated_at=now(),
+		version_id=version_id+1
+		WHERE id=$1 AND customer_id=$2`
+	tag, err := r.pool.Exec(ctx, query, sigID, customerID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrCustomerNotFound
+	}
+	return nil
+}
+
+// --- 09-54: SMS/Email (customer_sms_email_regs) ------------------------------
+
+const smsEmailRegColumns = `id, customer_id, template_code, template_name, channel,
+	period, has_fee, status, version_id, created_at, updated_at`
+
+func scanSMSEmailReg(row pgx.Row) (*entity.CustomerSMSEmailReg, error) {
+	s := &entity.CustomerSMSEmailReg{}
+	err := row.Scan(&s.ID, &s.CustomerID, &s.TemplateCode, &s.TemplateName, &s.Channel,
+		&s.Period, &s.HasFee, &s.Status, &s.VersionID, &s.CreatedAt, &s.UpdatedAt)
+	if err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+func (r *PgCustomerRepository) AddSMSEmailReg(ctx context.Context, reg *entity.CustomerSMSEmailReg) error {
+	const query = `INSERT INTO customer_sms_email_regs
+		(customer_id, template_code, template_name, channel, period, has_fee, status, version_id)
+		VALUES ($1,$2,$3,$4,$5,$6,COALESCE(NULLIF($7,''),'ACTIVE'),COALESCE(NULLIF($8,0),1))
+		RETURNING id, status, version_id, created_at, updated_at`
+	return r.pool.QueryRow(ctx, query,
+		reg.CustomerID, reg.TemplateCode, reg.TemplateName, reg.Channel,
+		reg.Period, reg.HasFee, reg.Status, reg.VersionID,
+	).Scan(&reg.ID, &reg.Status, &reg.VersionID, &reg.CreatedAt, &reg.UpdatedAt)
+}
+
+func (r *PgCustomerRepository) GetSMSEmailRegsByCustomerID(ctx context.Context, customerID string) ([]*entity.CustomerSMSEmailReg, error) {
+	// Soft-delete D3: ẩn status='DELETED' khỏi list.
+	const query = `SELECT ` + smsEmailRegColumns + ` FROM customer_sms_email_regs WHERE customer_id=$1 AND status <> 'DELETED' ORDER BY id`
+	rows, err := r.pool.Query(ctx, query, customerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var results []*entity.CustomerSMSEmailReg
+	for rows.Next() {
+		s, err := scanSMSEmailReg(rows)
+		if err != nil {
+			return nil, err
+		}
+		results = append(results, s)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return results, nil
+}
+
+func (r *PgCustomerRepository) UpdateSMSEmailReg(ctx context.Context, reg *entity.CustomerSMSEmailReg) error {
+	const query = `UPDATE customer_sms_email_regs SET
+		template_code=$3, template_name=$4, channel=$5, period=$6, has_fee=$7,
+		updated_at=now(), version_id=version_id+1
+		WHERE id=$1 AND customer_id=$2
+		  AND ($8::bigint IS NULL OR version_id=$8)
+		RETURNING version_id`
+	err := r.pool.QueryRow(ctx, query,
+		reg.ID, reg.CustomerID, reg.TemplateCode, reg.TemplateName, reg.Channel,
+		reg.Period, reg.HasFee, nullIfZeroInt64(reg.VersionID),
+	).Scan(&reg.VersionID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			// Phân biệt 404 vs 409 (version lệch) như UpdateSignature.
+			var exists bool
+			if e := r.pool.QueryRow(ctx,
+				`SELECT EXISTS(SELECT 1 FROM customer_sms_email_regs WHERE id=$1 AND customer_id=$2)`,
+				reg.ID, reg.CustomerID,
+			).Scan(&exists); e == nil && exists {
+				return errors.New("version conflict")
+			}
+			return ErrCustomerNotFound
+		}
+		return err
+	}
+	return nil
+}
+
+func (r *PgCustomerRepository) DeleteSMSEmailReg(ctx context.Context, customerID string, regID int64) error {
+	const query = `UPDATE customer_sms_email_regs SET status='DELETED', updated_at=now(),
+		version_id=version_id+1
+		WHERE id=$1 AND customer_id=$2`
+	tag, err := r.pool.Exec(ctx, query, regID, customerID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrCustomerNotFound
+	}
+	return nil
 }

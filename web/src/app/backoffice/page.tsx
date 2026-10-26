@@ -20,9 +20,16 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 
-import { listPendingApprovals } from '@/lib/paramsApi';
+import {
+  listPendingApprovals,
+  approveTransaction,
+  rejectTransaction,
+  UsersApiError,
+  type ApprovalTransaction,
+} from '@/lib/paramsApi';
 import { listReconciliationResults } from '@/lib/operationsApi';
 import { listMarginViolations, listAccountRiskStatus, errText } from '@/lib/riskApi';
+import { useBackoffice } from './context';
 
 /** 13 danh mục đối chiếu HDSD — chỉ để hiện tên, số liệu là thật/khoảng trống. */
 const CATALOG_NAMES = [
@@ -43,9 +50,39 @@ const CATALOG_NAMES = [
 
 type Slot = { value: string; color: string; icon: string; error?: string };
 
+const TRANS_LABEL: Record<string, string> = {
+  '9999': 'Thêm mới',
+  '9998': 'Sửa',
+  '9997': 'Xoá',
+};
+
+const ENTITY_LABEL: Record<string, string> = {
+  CUSTOMER: 'Khách hàng',
+  ACCOUNT_TYPE: 'Loại hình TK',
+  FEE: 'Phí',
+  CURRENCY: 'Tỷ giá',
+  COMMODITY: 'Hàng hóa',
+  CONTRACT: 'Hợp đồng',
+  MARGIN_BASKET: 'Rổ ký quỹ',
+  LIMIT_BASKET: 'Rổ hạn mức',
+  SYSTEM_PARAM: 'Tham số HT',
+  MEMBER: 'Thành viên',
+};
+
+type Message = { text: string; type: 'success' | 'error' | 'warn' };
+
 export default function BackofficeDashboardPage() {
+  const { currentUserId, currentRole } = useBackoffice();
+  const canAct = currentRole !== 'ROLE_MAKER';
   const [loading, setLoading] = useState(true);
   const [cards, setCards] = useState<Record<string, Slot>>({});
+  const [pendingList, setPendingList] = useState<ApprovalTransaction[]>([]);
+  const [actingId, setActingId] = useState<string | null>(null);
+  const [rejecting, setRejecting] = useState<ApprovalTransaction | null>(null);
+  const [rejectReason, setRejectReason] = useState('');
+  const [formErr2, setFormErr2] = useState<string | null>(null);
+  const [submittingReject, setSubmittingReject] = useState(false);
+  const [message, setMessage] = useState<Message | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -62,6 +99,7 @@ export default function BackofficeDashboardPage() {
     next['GD Chờ Duyệt'] = approvals instanceof Error
       ? { value: '—', color: '#707a8a', icon: '⏳', error: errText(approvals) }
       : { value: String(approvals.length), color: approvals.length > 0 ? '#f5ac37' : '#0ecb81', icon: '⏳' };
+    setPendingList(approvals instanceof Error ? [] : approvals);
 
     if (recon instanceof Error) {
       next['EOD Đối Chiếu'] = { value: '—', color: '#707a8a', icon: '✅', error: errText(recon) };
@@ -91,6 +129,60 @@ export default function BackofficeDashboardPage() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  const handleApprove = async (tx: ApprovalTransaction) => {
+    if (!window.confirm(`Duyệt GD ${tx.trans_code} (${ENTITY_LABEL[tx.entity_type] ?? tx.entity_type} ${tx.entity_id})?`)) return;
+    setActingId(tx.id);
+    setMessage(null);
+    try {
+      await approveTransaction(tx.id, currentUserId || undefined);
+      setMessage({ text: `Đã duyệt GD ${tx.trans_code} (${tx.entity_id}).`, type: 'success' });
+      await load();
+    } catch (err) {
+      if (err instanceof UsersApiError && err.httpStatus === 403) {
+        setMessage({ text: err.message || 'Bạn không có quyền duyệt yêu cầu này.', type: 'error' });
+      } else if (err instanceof UsersApiError && err.httpStatus === 409) {
+        setMessage({ text: err.message || 'Dữ liệu đã thay đổi, đang tải lại...', type: 'warn' });
+        void load();
+      } else {
+        setMessage({ text: errText(err), type: 'error' });
+      }
+    } finally {
+      setActingId(null);
+    }
+  };
+
+  const openReject = (tx: ApprovalTransaction) => {
+    setFormErr2(null);
+    setRejectReason('');
+    setRejecting(tx);
+  };
+
+  const submitReject = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!rejecting) return;
+    if (!rejectReason.trim()) {
+      setFormErr2('Lý do từ chối là bắt buộc.');
+      return;
+    }
+    setSubmittingReject(true);
+    setFormErr2(null);
+    try {
+      await rejectTransaction(rejecting.id, rejectReason.trim(), currentUserId || undefined);
+      setMessage({ text: `Đã từ chối GD ${rejecting.trans_code} (${rejecting.entity_id}).`, type: 'success' });
+      setRejecting(null);
+      await load();
+    } catch (err) {
+      if (err instanceof UsersApiError && err.httpStatus === 409) {
+        setFormErr2(err.message || 'Dữ liệu đã thay đổi, đang tải lại...');
+        void load();
+      } else {
+        setFormErr2(errText(err));
+      }
+    } finally {
+      setSubmittingReject(false);
+    }
+  };
 
   const cardOrder = ['GD Chờ Duyệt', 'EOD Đối Chiếu', 'Cảnh Báo Ký Quỹ', 'SEV-1 Alerts'];
 
@@ -135,6 +227,82 @@ export default function BackofficeDashboardPage() {
             </div>
           );
         })}
+      </div>
+
+      {/* GD Chờ Duyệt — Maker/Checker lane (09-53: CUSTOMER + mọi entity) */}
+      <div className="bo-card">
+        <div className="bo-header-row bordered">
+          <h2 className="bo-h2">Giao Dịch Chờ Duyệt</h2>
+          <span className="bo-sub-sm">Tổng: {pendingList.length}</span>
+        </div>
+        {message && (
+          <div role="alert" className={`bo-banner ${message.type === 'success' ? 'is-ok' : message.type === 'warn' ? 'is-warn' : 'is-err'}`}>
+            {message.text}
+          </div>
+        )}
+        <div className="bo-table-wrap">
+          <table className="bo-table">
+            <thead>
+              <tr>
+                <th>Thao tác</th>
+                <th>Mã GD</th>
+                <th>Loại GD</th>
+                <th>Đối tượng</th>
+                <th>Mã đối tượng</th>
+                <th>Người tạo</th>
+                <th>Thời gian</th>
+              </tr>
+            </thead>
+            <tbody>
+              {loading && pendingList.length === 0 && (
+                <tr><td colSpan={7} className="bo-empty">Đang tải...</td></tr>
+              )}
+              {!loading && pendingList.length === 0 && (
+                <tr><td colSpan={7} className="bo-empty">Không có giao dịch chờ duyệt.</td></tr>
+              )}
+              {pendingList.map((tx) => (
+                <tr key={tx.id}>
+                  <td>
+                    <div className="bo-row">
+                      {canAct ? (
+                        <>
+                          <button
+                            onClick={() => void handleApprove(tx)}
+                            disabled={actingId === tx.id}
+                            aria-label={`Duyệt GD ${tx.trans_code} ${tx.entity_id}`}
+                            title="Duyệt"
+                            className="bo-btn is-sm is-primary"
+                            style={{ minHeight: 28 }}
+                          >
+                            Duyệt
+                          </button>
+                          <button
+                            onClick={() => openReject(tx)}
+                            disabled={actingId === tx.id}
+                            aria-label={`Từ chối GD ${tx.trans_code} ${tx.entity_id}`}
+                            title="Từ chối"
+                            className="bo-btn is-sm down"
+                            style={{ minHeight: 28 }}
+                          >
+                            Từ chối
+                          </button>
+                        </>
+                      ) : (
+                        <span className="bo-pill warn">Chờ duyệt</span>
+                      )}
+                    </div>
+                  </td>
+                  <td className="strong">{tx.trans_code}</td>
+                  <td className="muted">{TRANS_LABEL[tx.trans_code] ?? tx.trans_code}</td>
+                  <td className="muted">{ENTITY_LABEL[tx.entity_type] ?? tx.entity_type}</td>
+                  <td className="bo-code-primary">{tx.entity_id}</td>
+                  <td className="muted">{tx.maker_id}</td>
+                  <td className="num muted">{tx.created_at}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       </div>
 
       {/* 13 Catalog Status Table */}
@@ -196,6 +364,51 @@ export default function BackofficeDashboardPage() {
           </tbody>
         </table>
       </div>
+
+      {rejecting && (
+        <div className="modal-overlay">
+          <div className="modal-card" style={{ maxWidth: '520px' }}>
+            <h3 className="bo-h4">
+              Từ chối GD {rejecting.trans_code} ({rejecting.entity_id})
+            </h3>
+            <form onSubmit={submitReject} className="bo-stack-sm">
+              <div>
+                <label htmlFor="dash-reason" className="bo-label">
+                  Lý do từ chối (*)
+                </label>
+                <textarea
+                  id="dash-reason"
+                  className="bo-field"
+                  value={rejectReason}
+                  onChange={(e) => setRejectReason(e.target.value)}
+                  required
+                  rows={3}
+                  maxLength={500}
+                  placeholder="VD: thông tin chưa chính xác"
+                />
+              </div>
+              {formErr2 && (
+                <div role="alert" className="bo-banner is-err">
+                  {formErr2}
+                </div>
+              )}
+              <div className="bo-row" style={{ justifyContent: 'flex-end' }}>
+                <button
+                  type="button"
+                  onClick={() => setRejecting(null)}
+                  disabled={submittingReject}
+                  className="bo-btn is-ghost"
+                >
+                  Đóng
+                </button>
+                <button type="submit" disabled={submittingReject} className="bo-btn is-primary is-lg">
+                  {submittingReject ? 'Đang từ chối...' : 'Từ chối'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

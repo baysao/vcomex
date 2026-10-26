@@ -30,6 +30,16 @@ func (m *mockSubAccountRepo) Save(_ context.Context, subAccount *entity.SubAccou
 	return nil
 }
 
+func (m *mockSubAccountRepo) ListByCustomerID(_ context.Context, customerID string) ([]*entity.SubAccount, error) {
+	list := make([]*entity.SubAccount, 0)
+	for _, acc := range m.subAccounts {
+		if acc.CustomerID == customerID {
+			list = append(list, acc)
+		}
+	}
+	return list, nil
+}
+
 func (m *mockSubAccountRepo) UpdateBalanceWithVersion(_ context.Context, subAccount *entity.SubAccount, expectedVersion int64) error {
 	acc, ok := m.subAccounts[subAccount.SubAccountNo]
 	if !ok {
@@ -39,6 +49,20 @@ func (m *mockSubAccountRepo) UpdateBalanceWithVersion(_ context.Context, subAcco
 		return entity.ErrOptimisticLockConflict
 	}
 	m.subAccounts[subAccount.SubAccountNo] = subAccount
+	return nil
+}
+
+// CreateSubAccount, UpdateSubAccount, DeleteSubAccount — implement port.SubAccountRepository (09-57).
+func (m *mockSubAccountRepo) CreateSubAccount(_ context.Context, a *entity.SubAccount) error {
+	m.subAccounts[a.SubAccountNo] = a
+	return nil
+}
+func (m *mockSubAccountRepo) UpdateSubAccount(_ context.Context, a *entity.SubAccount, _ int64) error {
+	m.subAccounts[a.SubAccountNo] = a
+	return nil
+}
+func (m *mockSubAccountRepo) DeleteSubAccount(_ context.Context, _, no string) error {
+	delete(m.subAccounts, no)
 	return nil
 }
 

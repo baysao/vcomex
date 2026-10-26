@@ -22,6 +22,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -693,14 +694,25 @@ func main() {
 	// `custGuard` giữ tham chiếu để gắn WORM logger sau (09-28) — xem
 	// `RBACGuard.SetAuditLogger`.
 	custGuard := security.NewRBACGuard(nil)
+	// 09-54: CustomerService cần sub_accounts từ PG khi DB bật (detail tab
+	// "Tiểu khoản giao dịch" — ListByCustomerID). `subRepo` in-memory seed
+	// không có CustomerID nên tab luôn rỗng. Order/loan/copy giữ in-memory.
+	var custSubRepo port.SubAccountRepository = subRepo
+	if dbPool != nil {
+		custSubRepo = postgres.NewPgSubAccountRepository(dbPool)
+	}
 	custService := customer.NewCustomerService(
 		custRepo,
-		subRepo,
+		custSubRepo,
 		custGuard,
 		&customer.MockEventPublisher{},
 		&customer.MockMXVClient{},
 	)
 	custHandler := deliveryhttp.NewCustomerHandler(custService)
+	// 09-54: đảm bảo thư mục upload tồn tại khi boot (multipart → disk).
+	if err := os.MkdirAll(filepath.Join(".", "data", "uploads", "customers"), 0o755); err != nil {
+		log.Printf("customer: cannot create upload dir: %v", err)
+	}
 
 	// ── 09-28: Audit trail (chuỗi băm bất biến) ────────────────────────────
 	//
@@ -813,6 +825,10 @@ func main() {
 	// dòng 734) — SoD Checker ≠ Maker của luồng duyệt account-types đi qua
 	// RBACGuard.EnforceSoD nên vi phạm được ghi SEV-1 WORM.
 	paramsPCS := param.NewProductConfigService(productConfigRepo, paramsGuard)
+	// 09-53: lane duyệt CUSTOMER 9999/9998/9997 — engine ApplyTransaction
+	// cần repo KH; handler customers cần PCS để submit GD.
+	paramsPCS.SetCustomerRepository(custRepo)
+	custHandler.SetApprovalService(paramsPCS)
 	paramsHandler := deliveryhttp.NewParamsHandler(productConfigRepo, paramsGuard, paramsPCS)
 	// Màn RBAC & Audit Trail: đọc chuỗi băm + xác thực toàn vẹn thật (09-28).
 	// `auditChainSvc` dùng chung `auditTrailRepo` với `ChainAuditLogger` nên

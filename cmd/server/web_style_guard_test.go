@@ -23,25 +23,36 @@ import (
 // Ranh giới: các màn đã chuyển. `loan-products` còn hex ⇒ TODO: mở rộng
 // danh sách khi màn đó được chuẩn hoá.
 var fdsStyleScreens = []string{
-	"system/page.tsx",
-	"currency/page.tsx",
-	"members/page.tsx",
+	"params/system/page.tsx",
+	"params/currency/page.tsx",
+	"params/members/page.tsx",
 	// 09-38: màn hàng hóa dựng lại bằng class house (`.bo-*` + `var(--…)`).
-	"commodities/page.tsx",
+	"params/commodities/page.tsx",
 	// 09-39: tab thứ 2 "Hợp đồng" (file riêng, cùng thư mục).
-	"commodities/contracts-tab.tsx",
+	"params/commodities/contracts-tab.tsx",
 	// 09-41: màn "Rổ hệ số ký quỹ" (2 tab: file røi + tab con).
-	"margin-baskets/page.tsx",
-	"margin-baskets/items-tab.tsx",
+	"params/margin-baskets/page.tsx",
+	"params/margin-baskets/items-tab.tsx",
 	// 09-42: màn "Rổ hạn mức" (2 tab: file røi + tab con).
-	"limit-baskets/page.tsx",
-	"limit-baskets/items-tab.tsx",
+	"params/limit-baskets/page.tsx",
+	"params/limit-baskets/items-tab.tsx",
 	// 09-44: màn "Biểu phí" (2 tab: file røi + tab con).
-	"fees/page.tsx",
-	"fees/details-tab.tsx",
+	"params/fees/page.tsx",
+	"params/fees/details-tab.tsx",
 	// 09-47: màn "Loại hình tài khoản" (2 tab: file røi + tab con).
-	"account-types/page.tsx",
+	"params/account-types/page.tsx",
 	// 09-48: bỏ tab "Chờ duyệt" — approvals-tab.tsx XOÁ, chỉ page.tsx còn lại.
+	// 09-53: màn Khách hàng dựng lại bằng class house (danh sách 18 cột +
+	// form 29 trường Thông tin chung).
+	"customers/page.tsx",
+	"customers/create/page.tsx",
+	// 09-54: màn chi tiết khách hàng (8 tab: chữ ký, SMS/Email, tiểu khoản,
+	// hàng hóa tree, tài khoản NH, người ủy quyền, dịch vụ online).
+	"customers/[id]/page.tsx",
+	// 09-56: form 29 trường dùng chung cho tạo mới + tab "Thông tin chung".
+	"customers/CustomerGeneralInfoForm.tsx",
+	// 09-56: tab bar 8 tab chi tiết (controlled mode từ màn chi tiết).
+	"customers/CustomerDetailTabs.tsx",
 	// 09-60: CustomerForm dùng chung create+edit (10 tab) — đưa vào guard.
 	"../customers/edit/CustomerForm.tsx",
 }
@@ -57,7 +68,7 @@ var fdsStylePatterns = []*regexp.Regexp{
 }
 
 func TestWebStyleDungDesignSystem(t *testing.T) {
-	webRoot := filepath.Join("..", "..", "web", "src", "app", "backoffice", "params")
+	webRoot := filepath.Join("..", "..", "web", "src", "app", "backoffice")
 	if _, err := os.Stat(webRoot); err != nil {
 		t.Skipf("không thấy thư mục web (%v) — bỏ qua kiểm style", err)
 	}

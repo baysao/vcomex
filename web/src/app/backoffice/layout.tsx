@@ -17,6 +17,10 @@ const NAV_ITEMS = [
   { href: '/backoffice/cash/withdraw-list', label: 'Danh sách rút MXV', icon: '📤' },
   { href: '/backoffice/cash/adjust-balance', label: 'Thay đổi thông tin số dư tài sản', icon: '✏️' },
   { href: '/backoffice/customers', label: 'Quản lý khách hàng', icon: '👥' },
+  // 09-55: entry này KHÔNG còn trong NAV_GROUPS (bỏ khỏi sidebar) nhưng phải GIỮ ở đây —
+  // NAV_LABEL + top-bar title (dòng ~398) đọc từ NAV_ITEMS. Xóa hẳn thì trang create hiện
+  // "Backoffice" ở top-bar. Đường vào duy nhất: nút header trên listing.
+  { href: '/backoffice/customers/create', label: 'Mở Hồ Sơ Mới', icon: '➕' },
   { href: '/backoffice/customers/mxv-submit', label: 'Gửi thông tin mở TKGD lên MXV', icon: '📤' },
   { href: '/backoffice/customers/mxv-complete', label: 'Hoàn tất/Từ chối mở tài khoản', icon: '✅' },
   { href: '/backoffice/customers/summary', label: 'Tổng hợp tài khoản', icon: '📊' },
@@ -80,6 +84,7 @@ const NAV_GROUPS: NavGroup[] = [
     '/backoffice/params/commodities', '/backoffice/params/margin-baskets', '/backoffice/params/limit-baskets',
     '/backoffice/params/fees', '/backoffice/params/loan-products', '/backoffice/params/account-types',
   ] },
+  // 09-55: "Mở Hồ Sơ Mới" gỡ khỏi nhóm này (sidebar) — giải thích ở NAV_ITEMS.
   { label: 'Khách hàng', icon: '👥', hrefs: ['/backoffice/customers', '/backoffice/customers/mxv-submit', '/backoffice/customers/mxv-complete', '/backoffice/customers/summary', '/backoffice/customers/auto-process'] },
   { label: 'Quản trị giao dịch tiền', icon: '💰', hrefs: ['/backoffice/cash/management', '/backoffice/cash', '/backoffice/cash/transfer-nh', '/backoffice/cash/deposit-list', '/backoffice/cash/withdraw-list', '/backoffice/cash/adjust-balance'] },
   { label: 'Lệnh', icon: '📑', hrefs: [
