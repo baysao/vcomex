@@ -42,6 +42,8 @@ var fdsStyleScreens = []string{
 	// 09-47: màn "Loại hình tài khoản" (2 tab: file røi + tab con).
 	"account-types/page.tsx",
 	// 09-48: bỏ tab "Chờ duyệt" — approvals-tab.tsx XOÁ, chỉ page.tsx còn lại.
+	// 09-60: CustomerForm dùng chung create+edit (10 tab) — đưa vào guard.
+	"../customers/edit/CustomerForm.tsx",
 }
 
 // Mẫu cấm: màu/size viết cứng thay vì lấy từ class house / token.

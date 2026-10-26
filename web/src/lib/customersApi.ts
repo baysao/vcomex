@@ -10,6 +10,11 @@
  */
 
 import { usersFetch, UsersApiError, type ApiMeta } from './usersApi';
+import type {
+  KYCDocument as FormKYCDocument,
+  CustomerBankAccount as FormBankAccount,
+  AuthorizedPerson as FormAuthPerson,
+} from '@/types/customer';
 
 export const CUSTOMERS_API = '/api/v1/backoffice/customers';
 
@@ -161,6 +166,36 @@ export interface UpdateCustomerInput {
   marital_status?: string;
   is_online_trading?: boolean;
   is_call_trading?: boolean;
+  /** Nhóm dữ liệu chi tiết (5 tab phụ) — backend bỏ qua cho đến 09-61 wire persist. */
+  documents?: FormKYCDocument[];
+  bank_accounts?: FormBankAccount[];
+  sub_accounts?: { acct_type: string; acc_kind: string; mxv_kind: string }[];
+  auth_persons?: FormAuthPerson[];
+  selected_commodities?: string[];
+}
+
+// ── Input tab mới (09-60) — capture client-side; backend persist = 09-61 ─────
+
+export interface TradingTermsInput {
+  agreed_terms: boolean;
+  agreed_privacy: boolean;
+  agreed_mxv_sharing: boolean;
+  effective_date: string;
+  expiry_date: string;
+}
+
+export interface SignatureInput {
+  file?: File;
+  previewUrl?: string;
+  uploaded_at?: string;
+}
+
+export interface SmsEmailInput {
+  channel: 'SMS' | 'EMAIL';
+  template_code: string;
+  recipient: string;
+  content: string;
+  is_active: boolean;
 }
 
 // ── API funcs ────────────────────────────────────────────────────────────────
@@ -243,6 +278,38 @@ export async function completeAccountOpening(id: string, userId?: string): Promi
     base: CUSTOMERS_API,
   });
   return data;
+}
+
+// ── Mapping helper ───────────────────────────────────────────────────────────
+
+const toApiDate = (value: string): string | undefined => {
+  const date = value.trim();
+  if (!date) return undefined;
+  return date.includes('T') ? date : `${date}T00:00:00Z`;
+};
+
+export function mapToUpdateCustomerInput(formData: any): UpdateCustomerInput {
+  return {
+    customer_code: formData.customerCode || undefined,
+    full_name: formData.fullName,
+    gender: formData.gender,
+    dob: toApiDate(formData.dob),
+    customer_type: formData.customerType,
+    resident_status: formData.residentStatus,
+    id_type: formData.idType,
+    id_number: formData.idNumber,
+    id_issue_date: toApiDate(formData.idIssueDate),
+    id_issue_place: formData.idIssuePlace,
+    tax_code: formData.taxCode,
+    nationality: formData.nationality,
+    email: formData.email,
+    phone_number: formData.phoneNumber,
+    address: formData.address,
+    mailing_address: formData.mailingAddress,
+    marital_status: formData.married ? 'MARRIED' : 'SINGLE',
+    is_online_trading: formData.isOnlineTrading,
+    is_call_trading: formData.isCallTrading,
+  };
 }
 
 // ── 5 nhóm phụ (sub-resources) ───────────────────────────────────────────────
