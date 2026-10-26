@@ -91,7 +91,7 @@ func (r *PgInvestorAuthRepository) ResetFailedLogin(ctx context.Context, userID 
 func (r *PgInvestorAuthRepository) UpsertSACTUser(ctx context.Context, username, email, phone string) (*entity.User, error) {
 	_, err := r.pool.Exec(ctx,
 		`INSERT INTO users (username, password_hash, email, phone_number, status, failed_login_count)
-		 VALUES ($1, 'SACT-EXTERNAL', $2, $3, 'ACTIVE', 0)
+		 VALUES ($1, 'SACT-EXTERNAL', CASE WHEN $2 = '' THEN $1 || '@sact.local' ELSE $2 END, $3, 'ACTIVE', 0)
 		 ON CONFLICT (username) DO NOTHING`,
 		username, email, phone)
 	if err != nil {
@@ -104,7 +104,7 @@ func (r *PgInvestorAuthRepository) UpsertSACTUser(ctx context.Context, username,
 func (r *PgInvestorAuthRepository) UpsertSACTUserWithCredentials(ctx context.Context, username, email, phone, sactAccessToken, sactRefreshToken string, sactTokenExpiry time.Time, sactAccountID string) (*entity.User, error) {
 	_, err := r.pool.Exec(ctx,
 		`INSERT INTO users (username, password_hash, email, phone_number, status, failed_login_count, sact_access_token, sact_refresh_token, sact_token_expiry, sact_account_id)
-		 VALUES ($1, 'SACT-EXTERNAL', $2, $3, 'ACTIVE', 0, $4, $5, $6, $7)
+		 VALUES ($1, 'SACT-EXTERNAL', CASE WHEN $2 = '' THEN $1 || '@sact.local' ELSE $2 END, $3, 'ACTIVE', 0, $4, $5, $6, $7)
 		 ON CONFLICT (username) DO UPDATE SET
 			sact_access_token = EXCLUDED.sact_access_token,
 			sact_refresh_token = EXCLUDED.sact_refresh_token,

@@ -20,6 +20,7 @@ package http
 import (
 	"context"
 	"errors"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -116,6 +117,7 @@ func (h *SACTLoginHandler) Login(w http.ResponseWriter, r *http.Request) {
 	user, err := h.store.UpsertSACTUserWithCredentials(r.Context(), req.Username, "", "",
 		tokens.AccessToken, tokens.RefreshToken, tokens.ExpiresAt, userInfo.CustodyCD)
 	if err != nil {
+		log.Printf("sact login: upsert failed user=%s err=%v", req.Username, err)
 		WriteError(w, http.StatusInternalServerError, CodeInternalError,
 			"lỗi nội bộ, vui lòng báo lại mã trace_id")
 		return
@@ -128,6 +130,7 @@ func (h *SACTLoginHandler) Login(w http.ResponseWriter, r *http.Request) {
 
 	token, expiresAt, err := h.issuer.Issue(strconv.FormatInt(user.UserID, 10), InvestorRoleClaim, h.ttl)
 	if err != nil {
+		log.Printf("sact login: issuer failed user=%d err=%v", user.UserID, err)
 		WriteError(w, http.StatusInternalServerError, CodeInternalError,
 			"lỗi nội bộ, vui lòng báo lại mã trace_id")
 		return
