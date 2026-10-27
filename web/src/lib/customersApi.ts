@@ -169,8 +169,10 @@ export interface CustomerDetail {
   auth_persons: AuthorizedPerson[];
   services: OnlineService[];
   commodities: CommodityRegistration[];
+  trading_terms: TradingTerm[];
   signatures: CustomerSignature[];
   sms_email_regs: CustomerSMSEmailReg[];
+  sms_email: SmsEmail[];
   sub_accounts: SubAccount[];
 }
 
@@ -195,6 +197,32 @@ export interface CustomerSMSEmailReg {
   period: string; // Thang, Quy, Nam
   has_fee: boolean;
   status: string; // ACTIVE, DELETED
+  version_id: number;
+  created_at: string;
+  updated_at: string;
+}
+
+/** 09-61: Điều khoản giao dịch. */
+export interface TradingTerm {
+  id: string;
+  customer_id: string;
+  agreed_terms: boolean;
+  agreed_privacy: boolean;
+  agreed_mxv_sharing: boolean;
+  effective_date: string;
+  expiry_date: string;
+  version_id: number;
+}
+
+/** 09-61: Đăng ký nhận SMS/Email. */
+export interface SmsEmail {
+  id: string;
+  customer_id: string;
+  channel: 'SMS' | 'EMAIL';
+  template_code: string;
+  recipient: string;
+  content: string;
+  is_active: boolean;
   version_id: number;
   created_at: string;
   updated_at: string;
@@ -230,6 +258,13 @@ export interface CreateCustomerInput {
   call_pin?: string;
   is_online_trading?: boolean;
   is_call_trading?: boolean;
+  /** 09-61: tab chi tiết — persist cùng lúc tạo KH (chữ ký upload tách flow). */
+  documents?: FormKYCDocument[];
+  bank_accounts?: FormBankAccount[];
+  auth_persons?: FormAuthPerson[];
+  commodities?: { commodity_group: string; commodity_code: string }[];
+  trading_terms?: TradingTermsInput[];
+  sms_email?: SmsEmailInput[];
   /** 09-53: true → sinh GD 9999 chờ CHECKER (không thì lưu thẳng). */
   submit_gd?: boolean;
 }
@@ -267,12 +302,17 @@ export interface UpdateCustomerInput {
   description?: string;
   is_online_trading?: boolean;
   is_call_trading?: boolean;
-  /** Nhóm dữ liệu chi tiết (5 tab phụ) — backend bỏ qua cho đến 09-61 wire persist. */
+  /**
+   * 09-61: tab chi tiết — PUT partial. Slice có trong body → xóa-all + chèn
+   * lại (ReplaceCustomerDetail); key vắng → giữ nguyên. Chữ ký đi flow upload
+   * riêng (multipart), không nằm trong body PUT.
+   */
   documents?: FormKYCDocument[];
   bank_accounts?: FormBankAccount[];
-  sub_accounts?: { acct_type: string; acc_kind: string; mxv_kind: string }[];
   auth_persons?: FormAuthPerson[];
-  selected_commodities?: string[];
+  commodities?: { commodity_group: string; commodity_code: string }[];
+  trading_terms?: TradingTermsInput[];
+  sms_email?: SmsEmailInput[];
 }
 
 // ── Input tab mới (09-60) — capture client-side; backend persist = 09-61 ─────
@@ -281,8 +321,9 @@ export interface TradingTermsInput {
   agreed_terms: boolean;
   agreed_privacy: boolean;
   agreed_mxv_sharing: boolean;
-  effective_date: string;
-  expiry_date: string;
+  // Ô date HTML: 'YYYY-MM-DD' hoặc '' khi để trống.
+  effective_date?: string;
+  expiry_date?: string;
 }
 
 export interface SignatureInput {
@@ -465,7 +506,42 @@ export function mapToUpdateCustomerInput(formData: any): UpdateCustomerInput {
     marital_status: formData.married ? 'MARRIED' : 'SINGLE',
     is_online_trading: formData.isOnlineTrading,
     is_call_trading: formData.isCallTrading,
+    trading_terms: tradingTermsOut(formData.tradingTerms),
+    sms_email: formData.smsEmails,
   };
+}
+
+/** 09-61: form KYC (front/back image) → entity KYCDocument (file_path). */
+export function toEntityDocuments(docs: FormKYCDocument[]): {
+  doc_type: string;
+  doc_number: string;
+  issue_place: string;
+  file_path: string;
+}[] {
+  return (docs || []).map((d) => ({
+    doc_type: d.doc_type,
+    doc_number: d.doc_number,
+    issue_place: d.issue_place || '',
+    file_path: d.front_image_url || d.back_image_url || '',
+  }));
+}
+
+/**
+ * 09-61: ô date HTML gửi 'YYYY-MM-DD' nhưng entity TradingTerm.EffectiveDate là
+ * *time.Time (JSON RFC3339) — chuẩn hoá và bỏ key khi rỗng (Go không nhận "").
+ */
+export function tradingTermsOut(terms: TradingTermsInput[]): TradingTermsInput[] {
+  const iso = (v?: string) => (v ? (v.includes('T') ? v : `${v}T00:00:00Z`) : undefined);
+  return (terms || []).map((t) => {
+    const out: TradingTermsInput = { ...t };
+    const eff = iso(t.effective_date);
+    const exp = iso(t.expiry_date);
+    delete out.effective_date;
+    delete out.expiry_date;
+    if (eff) out.effective_date = eff;
+    if (exp) out.expiry_date = exp;
+    return out;
+  });
 }
 
 // ── 5 nhóm phụ (sub-resources) ───────────────────────────────────────────────

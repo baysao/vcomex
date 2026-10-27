@@ -375,15 +375,29 @@ func (h *CustomerHandler) UpdateCustomer(w http.ResponseWriter, r *http.Request)
 	// hiện có rồi overlay các key xuất hiện trong body — thiếu key giữ nguyên,
 	// nhờ vậy Validate() và repo.Update (full-replace, kể cả call_pin json:"-")
 	// không mất dữ liệu cũ.
+	// 09-61: decode qua wrapper để nhận thêm slice chi tiết tab (documents,
+	// bank_accounts, auth_persons, commodities, trading_terms, sms_email);
+	// decodeBody không DisallowUnknownFields nên key lạ (sub_accounts, …)
+	// bị bỏ qua an toàn.
 	detail, err := h.service.GetCustomerDetail(r.Context(), id)
 	if err != nil {
 		writeCustomerDomainError(w, err)
 		return
 	}
-	cust := *detail.Customer
-	if !decodeBody(w, r, &cust) {
+	var payload struct {
+		entity.Customer
+		Documents    []*entity.KYCDocument           `json:"documents"`
+		BankAccounts []*entity.CustomerBankAccount   `json:"bank_accounts"`
+		AuthPersons  []*entity.AuthorizedPerson      `json:"auth_persons"`
+		Commodities  []*entity.CommodityRegistration `json:"commodities"`
+		TradingTerms []*entity.TradingTerm           `json:"trading_terms"`
+		SmsEmails    []*entity.SmsEmail              `json:"sms_email"`
+	}
+	payload.Customer = *detail.Customer
+	if !decodeBody(w, r, &payload) {
 		return
 	}
+	cust := payload.Customer
 	cust.CustomerID = id
 
 	// 09-56 — PUT là full-replace entity (PgCustomerRepository.Update ghi cả 35
@@ -418,6 +432,18 @@ func (h *CustomerHandler) UpdateCustomer(w http.ResponseWriter, r *http.Request)
 	}
 
 	if err := h.service.UpdateCustomer(r.Context(), actorFrom(r), &cust); err != nil {
+		writeCustomerDomainError(w, err)
+		return
+	}
+	// 09-61: ghi chi tiết tab (xóa-all + chèn lại các slice có trong body).
+	if err := h.service.ReplaceCustomerDetail(r.Context(), actorFrom(r), id, customer.CustomerDetailWrite{
+		Documents:    payload.Documents,
+		BankAccounts: payload.BankAccounts,
+		AuthPersons:  payload.AuthPersons,
+		Commodities:  payload.Commodities,
+		TradingTerms: payload.TradingTerms,
+		SmsEmails:    payload.SmsEmails,
+	}); err != nil {
 		writeCustomerDomainError(w, err)
 		return
 	}

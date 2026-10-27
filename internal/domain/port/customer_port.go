@@ -40,6 +40,17 @@ type CustomerRepository interface {
 
 	RegisterCommodity(ctx context.Context, reg *entity.CommodityRegistration) error
 	GetCommodityRegistrationsByCustomerID(ctx context.Context, customerID string) ([]*entity.CommodityRegistration, error)
+	GetTradingTermsByCustomerID(ctx context.Context, customerID string) ([]*entity.TradingTerm, error)
+
+	// 09-61: ghi chi tiết tab (Create + PUT full-replace — delete-all rồi insert lại).
+	AddTradingTerm(ctx context.Context, term *entity.TradingTerm) error
+	AddSmsEmail(ctx context.Context, sms *entity.SmsEmail) error
+	DeleteDocumentsByCustomerID(ctx context.Context, customerID string) error
+	DeleteBankAccountsByCustomerID(ctx context.Context, customerID string) error
+	DeleteAuthorizedPersonsByCustomerID(ctx context.Context, customerID string) error
+	DeleteCommodityRegistrationsByCustomerID(ctx context.Context, customerID string) error
+	DeleteTradingTermsByCustomerID(ctx context.Context, customerID string) error
+	DeleteSmsEmailsByCustomerID(ctx context.Context, customerID string) error
 
 	// 09-54: chữ ký + SMS/Email — full CRUD sub-entity.
 	AddSignature(ctx context.Context, sig *entity.CustomerSignature) error
@@ -49,10 +60,11 @@ type CustomerRepository interface {
 
 	AddSMSEmailReg(ctx context.Context, reg *entity.CustomerSMSEmailReg) error
 	GetSMSEmailRegsByCustomerID(ctx context.Context, customerID string) ([]*entity.CustomerSMSEmailReg, error)
+	GetSmsEmailsByCustomerID(ctx context.Context, customerID string) ([]*entity.SmsEmail, error)
 	UpdateSMSEmailReg(ctx context.Context, reg *entity.CustomerSMSEmailReg) error
 	DeleteSMSEmailReg(ctx context.Context, customerID string, regID int64) error
 
-	// 09-54: PUT/DELETE mở rộng cho 4 sub-resource cũ.
+	/// 09-54: PUT/DELETE mở rộng cho 4 sub-resource cũ.
 	UpdateBankAccount(ctx context.Context, bank *entity.CustomerBankAccount) error
 	DeleteBankAccount(ctx context.Context, customerID string, bankID int64) error
 	UpdateAuthorizedPerson(ctx context.Context, auth *entity.AuthorizedPerson) error

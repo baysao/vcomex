@@ -2,8 +2,8 @@
 
 import React from 'react';
 import { useRouter } from 'next/navigation';
-import CustomerForm, { type CustomerFormData } from '@/app/backoffice/customers/edit/CustomerForm';
-import { createCustomer, type CreateCustomerInput } from '@/lib/customersApi';
+import CustomerForm, { commoditiesFromCodes, type CustomerFormData } from '@/app/backoffice/customers/edit/CustomerForm';
+import { createCustomer, uploadDocument, addSignature, toEntityDocuments, tradingTermsOut, type CreateCustomerInput } from '@/lib/customersApi';
 import { getStoredSession } from '@/lib/authApi';
 
 const toApiDate = (value: string): string | undefined => {
@@ -40,9 +40,23 @@ export default function CreateCustomerPage() {
       call_pin: data.callPin || undefined,
       is_online_trading: data.isOnlineTrading,
       is_call_trading: data.isCallTrading,
+      // 09-61: chi tiết các tab persist cùng lúc tạo.
+      documents: toEntityDocuments(data.documents),
+      bank_accounts: data.bankAccounts,
+      auth_persons: data.authPersons,
+      commodities: commoditiesFromCodes(data.selectedCommodities),
+      trading_terms: tradingTermsOut(data.tradingTerms),
+      sms_email: data.smsEmails,
     };
 
-    await createCustomer(input, userId);
+    const created = await createCustomer(input, userId);
+    // Chữ ký không nằm trong JSON (File không serialize) — upload file rồi
+    // POST /signatures, đúng flow CustomerDetailTabs 09-54.
+    const sig = data.signatures[0];
+    if (sig?.file && 'customer_id' in created) {
+      const up = await uploadDocument(created.customer_id, sig.file, 'SIGNATURE', userId);
+      await addSignature(created.customer_id, { image_url: up.url }, userId);
+    }
     setTimeout(() => {
       router.push('/backoffice/customers');
     }, 1500);

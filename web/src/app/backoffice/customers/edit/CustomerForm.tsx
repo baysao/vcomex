@@ -3,7 +3,7 @@
 import React, { useState } from 'react';
 import Link from 'next/link';
 import { CustomerType, ResidentStatus, IDType, KYCDocument, CustomerBankAccount, AuthorizedPerson } from '@/types/customer';
-import { UsersApiError } from '@/lib/customersApi';
+import { UsersApiError, type TradingTermsInput, type SignatureInput, type SmsEmailInput } from '@/lib/customersApi';
 
 type Tab =
   | 'GENERAL'
@@ -66,6 +66,10 @@ type CustomerFormProps = {
     isOnlineTrading?: boolean;
     isCallTrading?: boolean;
     selectedCommodities?: string[];
+    /** 09-61: prefill từ detail (trading_terms[0] / signatures ACTIVE / sms_email[0]). */
+    terms?: TradingTermsInput;
+    signaturePreviewUrl?: string;
+    smsEmail?: SmsEmailInput;
   };
   onSave: (data: CustomerFormData) => Promise<void> | void;
   /** Thông báo thành công riêng cho từng route (tạo mới / cập nhật). */
@@ -105,6 +109,10 @@ export type CustomerFormData = {
   isOnlineTrading: boolean;
   isCallTrading: boolean;
   selectedCommodities: string[];
+  /** 09-61: 3 tab phụ mới — persist qua backend (trading_terms / upload chữ ký / sms_email). */
+  tradingTerms: TradingTermsInput[];
+  signatures: SignatureInput[];
+  smsEmails: SmsEmailInput[];
 };
 
 const BANK_NAMES: Record<string, string> = {
@@ -150,6 +158,19 @@ const COMMODITY_GROUPS: { code: string; name: string; children: { code: string; 
   },
 ];
 const ALL_COMMODITY_CODES = COMMODITY_GROUPS.flatMap((g) => g.children.map((c) => c.code));
+
+/** 09-61: mã hàng hóa → nhóm DB (chuẩn comment entity: NONG_SAN/KIM_LOAI/…). */
+const VN_BY_GROUP: Record<string, string> = {
+  AGRI: 'NONG_SAN', METAL: 'KIM_LOAI', ENERGY: 'NANG_LUONG', RAW: 'NGUYEN_LIEU',
+};
+export const COMMODITY_CODE_GROUP: Record<string, string> = Object.fromEntries(
+  COMMODITY_GROUPS.flatMap((g) => g.children.map((c) => [c.code, VN_BY_GROUP[g.code] || 'NONG_SAN']))
+);
+
+/** 09-61: selectedCommodities (mã) → rows đăng ký entity gửi backend. */
+export function commoditiesFromCodes(codes: string[]): { commodity_group: string; commodity_code: string }[] {
+  return codes.map((code) => ({ commodity_group: COMMODITY_CODE_GROUP[code] || 'NONG_SAN', commodity_code: code }));
+}
 
 export default function CustomerForm({ initialData = {}, onSave, successMessage: successMessageProp, submitLabel }: CustomerFormProps) {
   // Tab state
@@ -241,22 +262,28 @@ export default function CustomerForm({ initialData = {}, onSave, successMessage:
     }
   };
 
-  // 6. Terms / Signature / SmsEmail (09-60) — capture state, persist = 09-61.
-  const [terms, setTerms] = useState({
-    agreed_terms: false,
-    agreed_privacy: false,
-    agreed_mxv_sharing: false,
-    effective_date: '',
-    expiry_date: '',
-  });
-  const [signature, setSignature] = useState<{ file?: File; previewUrl?: string; uploaded_at?: string }>({});
-  const [smsEmail, setSmsEmail] = useState({
-    channel: 'SMS' as 'SMS' | 'EMAIL',
-    template_code: '',
-    recipient: initialData?.email || '',
-    content: '',
-    is_active: true,
-  });
+  // 6. Terms / Signature / SmsEmail (09-60 capture, 09-61 persist).
+  const [terms, setTerms] = useState<TradingTermsInput>(
+    initialData?.terms || {
+      agreed_terms: false,
+      agreed_privacy: false,
+      agreed_mxv_sharing: false,
+      effective_date: '',
+      expiry_date: '',
+    }
+  );
+  const [signature, setSignature] = useState<SignatureInput>(
+    initialData?.signaturePreviewUrl ? { previewUrl: initialData.signaturePreviewUrl } : {}
+  );
+  const [smsEmail, setSmsEmail] = useState<SmsEmailInput>(
+    initialData?.smsEmail || {
+      channel: 'SMS',
+      template_code: '',
+      recipient: initialData?.email || '',
+      content: '',
+      is_active: true,
+    }
+  );
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -293,6 +320,11 @@ export default function CustomerForm({ initialData = {}, onSave, successMessage:
       isOnlineTrading,
       isCallTrading,
       selectedCommodities,
+      tradingTerms: [terms],
+      // Chỉ gửi chữ ký khi user chọn file mới — preview URL từ prefill không
+      // phải dữ liệu cần upload lại (customer_signatures giữ dòng cũ).
+      signatures: signature.file ? [signature] : [],
+      smsEmails: [smsEmail],
     };
 
     if (!data.fullName.trim()) {

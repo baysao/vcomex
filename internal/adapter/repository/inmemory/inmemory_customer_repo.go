@@ -15,22 +15,26 @@ import (
 var ErrCustomerNotFound = errors.New("không tìm thấy khách hàng")
 
 type InMemoryCustomerRepository struct {
-	mu            sync.RWMutex
-	customers     map[string]*entity.Customer
-	documents     map[string][]*entity.KYCDocument
-	bankAccounts  map[string][]*entity.CustomerBankAccount
-	authPersons   map[string][]*entity.AuthorizedPerson
-	services      map[string][]*entity.OnlineService
-	commodities   map[string][]*entity.CommodityRegistration
-	signatures    map[string][]*entity.CustomerSignature
-	smsEmailRegs  map[string][]*entity.CustomerSMSEmailReg
-	docIDCounter  int64
-	bankIDCounter int64
-	authIDCounter int64
-	svcIDCounter  int64
-	commIDCounter int64
-	sigIDCounter  int64
-	smsIDCounter  int64
+	mu               sync.RWMutex
+	customers        map[string]*entity.Customer
+	documents        map[string][]*entity.KYCDocument
+	bankAccounts     map[string][]*entity.CustomerBankAccount
+	authPersons      map[string][]*entity.AuthorizedPerson
+	services         map[string][]*entity.OnlineService
+	commodities      map[string][]*entity.CommodityRegistration
+	signatures       map[string][]*entity.CustomerSignature
+	smsEmailRegs     map[string][]*entity.CustomerSMSEmailReg
+	tradingTerms     map[string][]*entity.TradingTerm
+	smsEmails        map[string][]*entity.SmsEmail
+	docIDCounter     int64
+	bankIDCounter    int64
+	authIDCounter    int64
+	svcIDCounter     int64
+	commIDCounter    int64
+	sigIDCounter     int64
+	smsIDCounter     int64
+	tradingIDCounter int64
+	smsEmailCounter  int64
 }
 
 func NewInMemoryCustomerRepository() *InMemoryCustomerRepository {
@@ -43,6 +47,8 @@ func NewInMemoryCustomerRepository() *InMemoryCustomerRepository {
 		commodities:  make(map[string][]*entity.CommodityRegistration),
 		signatures:   make(map[string][]*entity.CustomerSignature),
 		smsEmailRegs: make(map[string][]*entity.CustomerSMSEmailReg),
+		tradingTerms: make(map[string][]*entity.TradingTerm),
+		smsEmails:    make(map[string][]*entity.SmsEmail),
 	}
 }
 
@@ -651,6 +657,170 @@ func (r *InMemoryCustomerRepository) DeleteCommodityRegistration(ctx context.Con
 		}
 	}
 	return ErrCustomerNotFound
+}
+
+// --- 09-61: 3 tab mới ------------------------------------------------------
+
+func (r *InMemoryCustomerRepository) AddTradingTerm(ctx context.Context, term *entity.TradingTerm) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.tradingIDCounter++
+	copied := *term
+	copied.ID = fmt.Sprintf("%d", r.tradingIDCounter)
+	copied.CreatedAt = time.Now()
+	copied.UpdatedAt = time.Now()
+	if copied.VersionID == 0 {
+		copied.VersionID = 1
+	}
+	r.tradingTerms[term.CustomerID] = append(r.tradingTerms[term.CustomerID], &copied)
+	term.ID = copied.ID // write-back
+	return nil
+}
+
+func (r *InMemoryCustomerRepository) GetTradingTermsByCustomerID(ctx context.Context, customerID string) ([]*entity.TradingTerm, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	var res []*entity.TradingTerm
+	for _, t := range r.tradingTerms[customerID] {
+		copied := *t
+		res = append(res, &copied)
+	}
+	return res, nil
+}
+
+func (r *InMemoryCustomerRepository) UpdateTradingTerm(ctx context.Context, term *entity.TradingTerm) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	list := r.tradingTerms[term.CustomerID]
+	for _, t := range list {
+		if t.ID == term.ID {
+			t.AgreedTerms = term.AgreedTerms
+			t.AgreedPrivacy = term.AgreedPrivacy
+			t.AgreedMxvSharing = term.AgreedMxvSharing
+			t.EffectiveDate = term.EffectiveDate
+			t.ExpiryDate = term.ExpiryDate
+			t.VersionID++
+			return nil
+		}
+	}
+	return ErrCustomerNotFound
+}
+
+func (r *InMemoryCustomerRepository) DeleteTradingTermByCustomerID(ctx context.Context, customerID string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	list := r.tradingTerms[customerID]
+	for i, t := range list {
+		if t.ID != "" {
+			r.tradingTerms[customerID] = append(list[:i], list[i+1:]...)
+			return nil
+		}
+	}
+	return ErrCustomerNotFound
+}
+
+// --- SMS/Email (mới cho 09-61) -----------------------------------------------
+
+func (r *InMemoryCustomerRepository) AddSmsEmail(ctx context.Context, sms *entity.SmsEmail) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.smsEmailCounter++
+	copied := *sms
+	copied.ID = fmt.Sprintf("%d", r.smsEmailCounter)
+	copied.CreatedAt = time.Now()
+	copied.UpdatedAt = time.Now()
+	if copied.VersionID == 0 {
+		copied.VersionID = 1
+	}
+	r.smsEmails[sms.CustomerID] = append(r.smsEmails[sms.CustomerID], &copied)
+	sms.ID = copied.ID // write-back
+	return nil
+}
+
+func (r *InMemoryCustomerRepository) GetSmsEmailsByCustomerID(ctx context.Context, customerID string) ([]*entity.SmsEmail, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	var res []*entity.SmsEmail
+	for _, s := range r.smsEmails[customerID] {
+		copied := *s
+		res = append(res, &copied)
+	}
+	return res, nil
+}
+
+func (r *InMemoryCustomerRepository) UpdateSmsEmail(ctx context.Context, sms *entity.SmsEmail) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	list := r.smsEmails[sms.CustomerID]
+	for _, s := range list {
+		if s.ID == sms.ID {
+			s.Channel = sms.Channel
+			s.TemplateCode = sms.TemplateCode
+			s.Recipient = sms.Recipient
+			s.Content = sms.Content
+			s.IsActive = sms.IsActive
+			s.VersionID++
+			return nil
+		}
+	}
+	return ErrCustomerNotFound
+}
+
+func (r *InMemoryCustomerRepository) DeleteSmsEmailByCustomerID(ctx context.Context, customerID string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	list := r.smsEmails[customerID]
+	for i, s := range list {
+		if s.ID != "" {
+			r.smsEmails[customerID] = append(list[:i], list[i+1:]...)
+			return nil
+		}
+	}
+	return ErrCustomerNotFound
+}
+
+// --- 09-61: delete-all (PUT full-replace chi tiết tab) -----------------------
+
+func (r *InMemoryCustomerRepository) DeleteDocumentsByCustomerID(ctx context.Context, customerID string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.documents, customerID)
+	return nil
+}
+
+func (r *InMemoryCustomerRepository) DeleteBankAccountsByCustomerID(ctx context.Context, customerID string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.bankAccounts, customerID)
+	return nil
+}
+
+func (r *InMemoryCustomerRepository) DeleteAuthorizedPersonsByCustomerID(ctx context.Context, customerID string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.authPersons, customerID)
+	return nil
+}
+
+func (r *InMemoryCustomerRepository) DeleteCommodityRegistrationsByCustomerID(ctx context.Context, customerID string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.commodities, customerID)
+	return nil
+}
+
+func (r *InMemoryCustomerRepository) DeleteTradingTermsByCustomerID(ctx context.Context, customerID string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.tradingTerms, customerID)
+	return nil
+}
+
+func (r *InMemoryCustomerRepository) DeleteSmsEmailsByCustomerID(ctx context.Context, customerID string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.smsEmails, customerID)
+	return nil
 }
 
 var _ port.CustomerRepository = (*InMemoryCustomerRepository)(nil)

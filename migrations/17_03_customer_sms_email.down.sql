@@ -1,0 +1,1 @@
+DROP TABLE IF EXISTS customer_sms_email CASCADE;

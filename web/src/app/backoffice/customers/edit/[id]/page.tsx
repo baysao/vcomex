@@ -8,10 +8,13 @@ import {
   getCustomerDetail,
   updateCustomer,
   mapToUpdateCustomerInput,
+  toEntityDocuments,
+  uploadDocument,
+  addSignature,
   UsersApiError,
   type CustomerDetail,
 } from '@/lib/customersApi';
-import CustomerForm, { type CustomerFormData } from '@/app/backoffice/customers/edit/CustomerForm';
+import CustomerForm, { commoditiesFromCodes, type CustomerFormData } from '@/app/backoffice/customers/edit/CustomerForm';
 
 function errText(err: unknown): string {
   if (err instanceof UsersApiError) return err.traceId ? `${err.message} (trace ${err.traceId})` : err.message;
@@ -48,20 +51,28 @@ export default function EditCustomerPage() {
     const session = getStoredSession();
     const input = mapToUpdateCustomerInput(formData);
 
-    // 5 nhóm dữ liệu chi tiết
-    input.documents = formData.documents;
+    // 09-61: chi tiết tab — slice trong body → backend xóa-all + chèn lại.
+    input.documents = toEntityDocuments(formData.documents);
     input.bank_accounts = formData.bankAccounts;
-    input.sub_accounts = formData.subAccounts;
     input.auth_persons = formData.authPersons;
+    input.commodities = commoditiesFromCodes(formData.selectedCommodities);
     input.is_online_trading = formData.isOnlineTrading;
     input.is_call_trading = formData.isCallTrading;
-    input.selected_commodities = formData.selectedCommodities;
+    // sub_accounts KHÔNG gửi: lưới form {acct_type,acc_kind,mxv_kind} không đủ
+    // trường entity.SubAccount (cần account_type_id hợp lệ) — mở tiểu khoản
+    // qua tab "Tiểu khoản" ở màn chi tiết (CRUD 09-57).
 
     const updated = await updateCustomer(id, input, session?.user.id);
     // updateCustomer nhận cả luồng 9998 (ApprovalTransaction) — chỉ patch
     // detail khi server trả Customer thật.
     if ('customer_id' in updated) {
-      setDetail((prev) => (prev ? { ...prev, customer: updated } : prev));
+      // Chữ ký mới: upload file rồi POST /signatures (File không nằm trong PUT).
+      const sig = formData.signatures[0];
+      if (sig?.file) {
+        const up = await uploadDocument(id, sig.file, 'SIGNATURE', session?.user.id);
+        await addSignature(id, { image_url: up.url }, session?.user.id);
+      }
+      await load(); // nạp lại detail để thấy chữ ký/tab mới
     } else {
       await load();
     }
@@ -125,6 +136,27 @@ export default function EditCustomerPage() {
         })),
         isOnlineTrading: c.is_online_trading,
         isCallTrading: c.is_call_trading,
+        // 09-61: prefill 3 tab mới từ detail để edit → Lưu không mất dữ liệu.
+        selectedCommodities: (detail.commodities || []).map((r) => r.commodity_code),
+        terms: detail.trading_terms?.[0]
+          ? {
+              agreed_terms: detail.trading_terms[0].agreed_terms,
+              agreed_privacy: detail.trading_terms[0].agreed_privacy,
+              agreed_mxv_sharing: detail.trading_terms[0].agreed_mxv_sharing,
+              effective_date: (detail.trading_terms[0].effective_date || '').slice(0, 10),
+              expiry_date: (detail.trading_terms[0].expiry_date || '').slice(0, 10),
+            }
+          : undefined,
+        signaturePreviewUrl: (detail.signatures || []).find((s) => s.status === 'ACTIVE')?.image_url,
+        smsEmail: detail.sms_email?.[0]
+          ? {
+              channel: detail.sms_email[0].channel,
+              template_code: detail.sms_email[0].template_code,
+              recipient: detail.sms_email[0].recipient,
+              content: detail.sms_email[0].content,
+              is_active: detail.sms_email[0].is_active,
+            }
+          : undefined,
       }}
       onSave={handleSave}
       submitLabel="Lưu thay đổi"

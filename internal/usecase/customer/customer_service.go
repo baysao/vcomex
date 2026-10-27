@@ -83,6 +83,8 @@ type CreateCustomerRequest struct {
 	AuthPersons     []entity.AuthorizedPerson      `json:"auth_persons"`
 	Services        []entity.OnlineService         `json:"services"`
 	Commodities     []entity.CommodityRegistration `json:"commodities"`
+	TradingTerms    []entity.TradingTerm           `json:"trading_terms"`
+	SmsEmails       []entity.SmsEmail              `json:"sms_email"`
 	SubmitGD        bool                           `json:"submit_gd"` // 09-53: true → sinh GD 9999 sau khi tạo row
 	Actor           security.Actor                 `json:"-"`
 }
@@ -94,9 +96,24 @@ type CustomerDetailResponse struct {
 	AuthPersons  []*entity.AuthorizedPerson      `json:"auth_persons"`
 	Services     []*entity.OnlineService         `json:"services"`
 	Commodities  []*entity.CommodityRegistration `json:"commodities"`
+	TradingTerms []*entity.TradingTerm           `json:"trading_terms"`
 	Signatures   []*entity.CustomerSignature     `json:"signatures"`
-	SMSEmailRegs []*entity.CustomerSMSEmailReg   `json:"sms_email_regs"`
-	SubAccounts  []*entity.SubAccount            `json:"sub_accounts"`
+	// sms_email_regs = bảng cũ 09-54 (template/period/fee, render CustomerDetailTabs);
+	// sms_email = bảng mới 17_03 (AC-2 key). Hai bảng khác nhau, không gộp.
+	SMSEmailRegs []*entity.CustomerSMSEmailReg `json:"sms_email_regs"`
+	SmsEmails    []*entity.SmsEmail            `json:"sms_email"`
+	SubAccounts  []*entity.SubAccount          `json:"sub_accounts"`
+}
+
+// CustomerDetailWrite nhận các slice chi tiết tab cho PUT full-replace:
+// slice != nil → xóa hết rồi chèn lại; nil (key vắng trong body) → giữ nguyên.
+type CustomerDetailWrite struct {
+	Documents    []*entity.KYCDocument
+	BankAccounts []*entity.CustomerBankAccount
+	AuthPersons  []*entity.AuthorizedPerson
+	Commodities  []*entity.CommodityRegistration
+	TradingTerms []*entity.TradingTerm
+	SmsEmails    []*entity.SmsEmail
 }
 
 type CustomerService struct {
@@ -216,6 +233,22 @@ func (s *CustomerService) CreateCustomer(ctx context.Context, req CreateCustomer
 	for _, comm := range req.Commodities {
 		comm.CustomerID = custID
 		_ = s.repo.RegisterCommodity(ctx, &comm)
+	}
+	// 09-61: tab Điều khoản + SMS/Email (bảng 17_01/17_03) — id sinh service-side
+	// (cả 2 bảng đều id VARCHAR PK, repo không tự sinh).
+	for i := range req.TradingTerms {
+		t := &req.TradingTerms[i]
+		t.CustomerID = custID
+		s.idCounter++
+		t.ID = fmt.Sprintf("TT-%d", s.idCounter)
+		_ = s.repo.AddTradingTerm(ctx, t)
+	}
+	for i := range req.SmsEmails {
+		e := &req.SmsEmails[i]
+		e.CustomerID = custID
+		s.idCounter++
+		e.ID = fmt.Sprintf("SE-%d", s.idCounter)
+		_ = s.repo.AddSmsEmail(ctx, e)
 	}
 
 	if s.publisher != nil {
@@ -417,7 +450,9 @@ func (s *CustomerService) GetCustomerDetail(ctx context.Context, customerID stri
 	svcs, _ := s.repo.GetOnlineServicesByCustomerID(ctx, customerID)
 	comms, _ := s.repo.GetCommodityRegistrationsByCustomerID(ctx, customerID)
 	sigs, _ := s.repo.GetSignaturesByCustomerID(ctx, customerID)
-	smsRegs, _ := s.repo.GetSMSEmailRegsByCustomerID(ctx, customerID)
+	tradingTerms, _ := s.repo.GetTradingTermsByCustomerID(ctx, customerID)
+	smsEmails, _ := s.repo.GetSmsEmailsByCustomerID(ctx, customerID)
+	regs, _ := s.repo.GetSMSEmailRegsByCustomerID(ctx, customerID)
 	subAccs, _ := s.subAccRepo.ListByCustomerID(ctx, customerID)
 
 	return &CustomerDetailResponse{
@@ -427,8 +462,10 @@ func (s *CustomerService) GetCustomerDetail(ctx context.Context, customerID stri
 		AuthPersons:  nonNil(auths),
 		Services:     nonNil(svcs),
 		Commodities:  nonNil(comms),
+		TradingTerms: nonNil(tradingTerms),
 		Signatures:   nonNil(sigs),
-		SMSEmailRegs: nonNil(smsRegs),
+		SMSEmailRegs: nonNil(regs),
+		SmsEmails:    nonNil(smsEmails),
 		SubAccounts:  nonNil(subAccs),
 	}, nil
 }
@@ -471,6 +508,90 @@ func (s *CustomerService) UpdateCustomer(ctx context.Context, actor security.Act
 		return err
 	}
 	return s.repo.Update(ctx, cust)
+}
+
+// ReplaceCustomerDetail PUT full-replace các tab chi tiết (09-61): slice nào
+// khác nil (client gửi key) thì xóa hết bản ghi cũ của khách rồi chèn lại;
+// nil (key vắng) giữ nguyên — mirror semantics partial-PUT của handler.
+func (s *CustomerService) ReplaceCustomerDetail(ctx context.Context, actor security.Actor, customerID string, in CustomerDetailWrite) error {
+	if err := s.rbacGuard.Enforce(actor, security.ActionCreate, "CUSTOMER"); err != nil {
+		return err
+	}
+	if _, err := s.repo.GetByID(ctx, customerID); err != nil {
+		return ErrCustomerNotFound
+	}
+
+	if in.Documents != nil {
+		if err := s.repo.DeleteDocumentsByCustomerID(ctx, customerID); err != nil {
+			return err
+		}
+		for i := range in.Documents {
+			in.Documents[i].CustomerID = customerID
+			if err := s.repo.AddDocument(ctx, in.Documents[i]); err != nil {
+				return err
+			}
+		}
+	}
+	if in.BankAccounts != nil {
+		if err := s.repo.DeleteBankAccountsByCustomerID(ctx, customerID); err != nil {
+			return err
+		}
+		for i := range in.BankAccounts {
+			in.BankAccounts[i].CustomerID = customerID
+			if err := s.repo.AddBankAccount(ctx, in.BankAccounts[i]); err != nil {
+				return err
+			}
+		}
+	}
+	if in.AuthPersons != nil {
+		if err := s.repo.DeleteAuthorizedPersonsByCustomerID(ctx, customerID); err != nil {
+			return err
+		}
+		for i := range in.AuthPersons {
+			in.AuthPersons[i].CustomerID = customerID
+			if err := s.repo.AddAuthorizedPerson(ctx, in.AuthPersons[i]); err != nil {
+				return err
+			}
+		}
+	}
+	if in.Commodities != nil {
+		if err := s.repo.DeleteCommodityRegistrationsByCustomerID(ctx, customerID); err != nil {
+			return err
+		}
+		for i := range in.Commodities {
+			in.Commodities[i].CustomerID = customerID
+			if err := s.repo.RegisterCommodity(ctx, in.Commodities[i]); err != nil {
+				return err
+			}
+		}
+	}
+	if in.TradingTerms != nil {
+		if err := s.repo.DeleteTradingTermsByCustomerID(ctx, customerID); err != nil {
+			return err
+		}
+		for i := range in.TradingTerms {
+			t := in.TradingTerms[i]
+			t.CustomerID = customerID
+			t.ID = "" // id VARCHAR PK — repo sinh mới, không nhận id cũ của client
+			if err := s.repo.AddTradingTerm(ctx, t); err != nil {
+				return err
+			}
+		}
+	}
+	if in.SmsEmails != nil {
+		if err := s.repo.DeleteSmsEmailsByCustomerID(ctx, customerID); err != nil {
+			return err
+		}
+		for i := range in.SmsEmails {
+			e := in.SmsEmails[i]
+			e.CustomerID = customerID
+			e.ID = ""
+			if err := s.repo.AddSmsEmail(ctx, e); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // AddDocument thêm giấy tờ KYC cho khách hàng.
