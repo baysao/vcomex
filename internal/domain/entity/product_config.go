@@ -12,6 +12,7 @@ const (
 	TransCodeAdd    = "9999" // Thêm mới
 	TransCodeEdit   = "9998" // Chỉnh sửa
 	TransCodeDelete = "9997" // Chấm dứt / Xóa
+	TransCodeDC01   = "DC01" // 09-68: yêu cầu mở TKGD lên MXV (HDSD §2.3.2)
 
 	NatureSystem     = "SYSTEM"
 	NatureCompliance = "COMPLIANCE"

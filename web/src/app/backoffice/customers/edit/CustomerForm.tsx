@@ -1,13 +1,15 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { CustomerType, ResidentStatus, IDType, KYCDocument, CustomerBankAccount, AuthorizedPerson } from '@/types/customer';
-import { UsersApiError, type TradingTermsInput, type SignatureInput, type SmsEmailInput } from '@/lib/customersApi';
+import { UsersApiError, getOnlineServices, registerOnlineService, deleteOnlineService, lookupCustomerByIdNumber, type OnlineService, type SignatureInput, type SmsEmailInput, type SubAccount } from '@/lib/customersApi';
+import { getStoredSession } from '@/lib/authApi';
+import { SubAccountsPanel } from '../SubAccountsPanel';
 
 type Tab =
   | 'GENERAL'
-  | 'TERMS'
   | 'COMMODITY'
   | 'BANK'
   | 'ONLINESVC'
@@ -17,10 +19,10 @@ type Tab =
   | 'SMSEMAIL'
   | 'SUBACCT';
 
-/** Thứ tự tab khớp ảnh user (09-60): 8 tab chi tiết ngay sau "1. Thông tin chung", SUBACCT giữ cuối. */
+/** Thứ tự tab theo 09-62: Thông tin chung đầu, SUBACCT #2, TERMS đã gỡ. */
 const TAB_ORDER: { id: Tab; label: string }[] = [
-  { id: 'GENERAL', label: '1. Thông tin chung' },
-  { id: 'TERMS', label: 'Điều khoản giao dịch' },
+  { id: 'GENERAL', label: 'Thông tin chung' },
+  { id: 'SUBACCT', label: 'Tiểu Khoản Giao Dịch' },
   { id: 'COMMODITY', label: 'Đăng ký giao dịch hàng hóa' },
   { id: 'BANK', label: 'Chuyển tiền trực tiếp' },
   { id: 'ONLINESVC', label: 'TT đăng ký ĐTVC trực tuyến' },
@@ -28,10 +30,9 @@ const TAB_ORDER: { id: Tab; label: string }[] = [
   { id: 'SIGNATURE', label: 'Chữ ký' },
   { id: 'KYC', label: 'CCCD' },
   { id: 'SMSEMAIL', label: 'Đăng ký nhận SMS, Email' },
-  { id: 'SUBACCT', label: 'Tiểu Khoản Giao Dịch' },
 ];
 
-type CustomerFormProps = {
+export type CustomerFormProps = {
   initialData?: {
     customerType?: CustomerType;
     customerCode?: string;
@@ -61,13 +62,13 @@ type CustomerFormProps = {
     description?: string;
     documents?: KYCDocument[];
     bankAccounts?: CustomerBankAccount[];
-    subAccounts?: { acct_type: string; acc_kind: string; mxv_kind: string }[];
+    /** 09-62: buffer local (create) hoặc seed từ detail.sub_accounts (edit). */
+    subAccounts?: SubAccount[];
     authPersons?: AuthorizedPerson[];
     isOnlineTrading?: boolean;
     isCallTrading?: boolean;
     selectedCommodities?: string[];
-    /** 09-61: prefill từ detail (trading_terms[0] / signatures ACTIVE / sms_email[0]). */
-    terms?: TradingTermsInput;
+    /** 09-61: prefill từ detail (signatures ACTIVE / sms_email[0]). */
     signaturePreviewUrl?: string;
     smsEmail?: SmsEmailInput;
   };
@@ -76,6 +77,18 @@ type CustomerFormProps = {
   successMessage?: string;
   /** Nhãn nút submit riêng cho từng route. */
   submitLabel?: string;
+  /** 09-62: có customerId ⇒ SUBACCT panel chạy mode server (CRUD thật). */
+  customerId?: string;
+  /** 09-62: local buffer rows đẩy lên parent (create page flush sau khi tạo KH). */
+  onSubAccountsChange?: (rows: SubAccount[]) => void;
+  /** 09-62: server mode CRUD xong ⇒ parent reload detail. */
+  onSubAccountsChanged?: () => void;
+  /** 09-66: màn Xem — fieldset disabled toàn form, 0 nút ghi. */
+  readOnly?: boolean;
+  /** 09-66: nút bổ sung bên phải header (Lịch sử duyệt / Thay đổi thông tin). */
+  headerActions?: React.ReactNode;
+  /** 09-66: slot ngay dưới header, trên tabs (status row full-width). */
+  topSlot?: React.ReactNode;
 };
 
 /** Blob dữ liệu form CustomerForm gửi lên route wrapper (tạo mới / cập nhật). */
@@ -104,13 +117,13 @@ export type CustomerFormData = {
   description: string;
   documents: KYCDocument[];
   bankAccounts: CustomerBankAccount[];
-  subAccounts: { acct_type: string; acc_kind: string; mxv_kind: string }[];
+  /** 09-62: SubAccount entity — create page flush buffer sau khi tạo KH. */
+  subAccounts: SubAccount[];
   authPersons: AuthorizedPerson[];
   isOnlineTrading: boolean;
   isCallTrading: boolean;
   selectedCommodities: string[];
-  /** 09-61: 3 tab phụ mới — persist qua backend (trading_terms / upload chữ ký / sms_email). */
-  tradingTerms: TradingTermsInput[];
+  /** 09-61: tab phụ mới — persist qua backend (upload chữ ký / sms_email). */
   signatures: SignatureInput[];
   smsEmails: SmsEmailInput[];
 };
@@ -172,9 +185,35 @@ export function commoditiesFromCodes(codes: string[]): { commodity_group: string
   return codes.map((code) => ({ commodity_group: COMMODITY_CODE_GROUP[code] || 'NONG_SAN', commodity_code: code }));
 }
 
-export default function CustomerForm({ initialData = {}, onSave, successMessage: successMessageProp, submitLabel }: CustomerFormProps) {
-  // Tab state
-  const [activeTab, setActiveTab] = useState<Tab>('GENERAL');
+export default function CustomerForm({
+  initialData = {},
+  onSave,
+  successMessage: successMessageProp,
+  submitLabel,
+  customerId,
+  onSubAccountsChange,
+  onSubAccountsChanged,
+  readOnly = false,
+  headerActions,
+  topSlot,
+}: CustomerFormProps) {
+  // 09-67: tab khởi tạo từ URL ?tab=<TAB_ID> (thiếu/không hợp lệ → GENERAL).
+  const searchParams = useSearchParams();
+  const router = useRouter();
+  const pathname = usePathname();
+  const [activeTab, setActiveTab] = useState<Tab>(() => {
+    const t = searchParams.get('tab');
+    return TAB_ORDER.find((x) => x.id === t)?.id ?? 'GENERAL';
+  });
+  // 09-67: đồng bộ tab đang chọn lên URL — replace để back = rời route,
+  // phủ toàn bộ ~25 call site setActiveTab mà không sửa call site nào.
+  useEffect(() => {
+    const urlTab = searchParams.get('tab');
+    const current = TAB_ORDER.find((x) => x.id === urlTab)?.id ?? 'GENERAL';
+    if (current !== activeTab) {
+      router.replace(`${pathname}?tab=${activeTab}`, { scroll: false });
+    }
+  }, [activeTab, searchParams, router, pathname]);
   const [errorMessage, setErrorMessage] = useState('');
   const [successMessage, setSuccessMessage] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -226,15 +265,74 @@ export default function CustomerForm({ initialData = {}, onSave, successMessage:
         ]
   );
 
-  // 3b. Sub Accounts State
-  const [subAccounts, setSubAccounts] = useState<{ acct_type: string; acc_kind: string; mxv_kind: string }[]>(initialData?.subAccounts || []);
+  // 3b. Sub Accounts State (09-62: buffer local SubAccount[] — panel push via onLocalChange)
+  const [subAccounts, setSubAccounts] = useState<SubAccount[]>(initialData?.subAccounts || []);
+  // 09-62: sync khi parent silent/full reload detail (edit mode) — rows prop mới từ initialData.
+  useEffect(() => {
+    setSubAccounts(initialData?.subAccounts || []);
+  }, [initialData?.subAccounts]);
 
   // 4. Authorized Persons State
   const [authPersons, setAuthPersons] = useState<AuthorizedPerson[]>(initialData?.authPersons || []);
 
+  // 09-66-FIX3: xác nhận xóa block tab BANK/AUTH (styled modal)
+  const [pendingDelete, setPendingDelete] = useState<{ kind: 'bank' | 'auth'; idx: number } | null>(null);
+
   // 5. Services & Commodities State
-  const [isOnlineTrading, setIsOnlineTrading] = useState(!!initialData?.isOnlineTrading);
-  const [isCallTrading, setIsCallTrading] = useState(!!initialData?.isCallTrading);
+  // isOnlineTrading/isCallTrading: giữ giá trị từ initialData, không còn UI toggle (09-64).
+  const [isOnlineTrading] = useState(!!initialData?.isOnlineTrading);
+  const [isCallTrading] = useState(!!initialData?.isCallTrading);
+
+  // 5b. Online services (09-64): 4 checkbox synced qua /online-services API.
+  const ONLINE_SVC_OPTIONS = [
+    { type: 'TRADE_INQUIRY', label: 'Tra cứu giao dịch' },
+    { type: 'CONDITIONAL_ORDER', label: 'Đặt lệnh điều kiện' },
+    { type: 'PLACE_ORDER', label: 'Đặt lệnh' },
+    { type: 'TRANSFER', label: 'Chuyển tiền' },
+  ] as const;
+  const [onlineSvcServer, setOnlineSvcServer] = useState<OnlineService[]>([]);
+  const [onlineChecked, setOnlineChecked] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    if (!customerId) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const session = getStoredSession();
+        const svcs = await getOnlineServices(customerId, session?.user.id);
+        if (cancelled) return;
+        setOnlineSvcServer(svcs);
+        const checked: Record<string, boolean> = {};
+        ONLINE_SVC_OPTIONS.forEach((o) => {
+          checked[o.type] = svcs.some((s) => s.service_type === o.type && s.status === 'ACTIVE');
+        });
+        setOnlineChecked(checked);
+      } catch {
+        /* fetch fail → checkbox unchecked */
+      }
+    })();
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [customerId]);
+
+  /** Sync 4 checkbox ↔ online_services. Gọi từ handleSubmit sau khi Lưu thành công. */
+  const syncOnlineServices = async () => {
+    if (!customerId) return;
+    const session = getStoredSession();
+    const uid = session?.user.id;
+    const toAdd = ONLINE_SVC_OPTIONS.filter((o) => onlineChecked[o.type] && !onlineSvcServer.some((s) => s.service_type === o.type && s.status === 'ACTIVE'));
+    const toRemove = onlineSvcServer.filter((s) => s.status === 'ACTIVE' && ONLINE_SVC_OPTIONS.some((o) => o.type === s.service_type) && !onlineChecked[s.service_type]);
+    for (const svc of toAdd) {
+      await registerOnlineService(customerId, { customer_id: customerId, service_type: svc.type, auth_method: 'PIN', status: 'ACTIVE' }, uid);
+    }
+    for (const svc of toRemove) {
+      await deleteOnlineService(customerId, svc.id, uid);
+    }
+    if (toAdd.length > 0 || toRemove.length > 0) {
+      const svcs = await getOnlineServices(customerId, uid);
+      setOnlineSvcServer(svcs);
+    }
+  };
   const [selectedCommodities, setSelectedCommodities] = useState<string[]>(
     initialData?.selectedCommodities?.length ? initialData.selectedCommodities : ALL_COMMODITY_CODES
   );
@@ -262,16 +360,7 @@ export default function CustomerForm({ initialData = {}, onSave, successMessage:
     }
   };
 
-  // 6. Terms / Signature / SmsEmail (09-60 capture, 09-61 persist).
-  const [terms, setTerms] = useState<TradingTermsInput>(
-    initialData?.terms || {
-      agreed_terms: false,
-      agreed_privacy: false,
-      agreed_mxv_sharing: false,
-      effective_date: '',
-      expiry_date: '',
-    }
-  );
+  // 6. Signature / SmsEmail (09-60 capture, 09-61 persist).
   const [signature, setSignature] = useState<SignatureInput>(
     initialData?.signaturePreviewUrl ? { previewUrl: initialData.signaturePreviewUrl } : {}
   );
@@ -287,6 +376,7 @@ export default function CustomerForm({ initialData = {}, onSave, successMessage:
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (readOnly) return;
     setErrorMessage('');
     setSuccessMessage('');
 
@@ -320,7 +410,6 @@ export default function CustomerForm({ initialData = {}, onSave, successMessage:
       isOnlineTrading,
       isCallTrading,
       selectedCommodities,
-      tradingTerms: [terms],
       // Chỉ gửi chữ ký khi user chọn file mới — preview URL từ prefill không
       // phải dữ liệu cần upload lại (customer_signatures giữ dòng cũ).
       signatures: signature.file ? [signature] : [],
@@ -360,10 +449,29 @@ export default function CustomerForm({ initialData = {}, onSave, successMessage:
       setActiveTab('GENERAL');
       return;
     }
+    // 09-65: validate người ủy quyền trước khi submit (bắt buộc theo HDSD).
+    for (const p of data.authPersons) {
+      if (!p.full_name.trim() || !p.id_number.trim() || !p.id_issue_place?.trim() || !p.effective_date || !p.expiry_date) {
+        setErrorMessage('Người ủy quyền: họ tên, CCCD, nơi cấp, ngày hiệu lực và hết hiệu lực là bắt buộc.');
+        setActiveTab('AUTH');
+        return;
+      }
+      if (p.expiry_date && p.effective_date && p.expiry_date <= p.effective_date) {
+        setErrorMessage('Người ủy quyền: ngày hết hiệu lực phải sau ngày hiệu lực.');
+        setActiveTab('AUTH');
+        return;
+      }
+    }
 
     setIsSubmitting(true);
     try {
       await onSave(data);
+      // 09-64: sync 4 checkbox online-services sau khi Lưu thành công (edit mode).
+      try {
+        await syncOnlineServices();
+      } catch {
+        /* online-services sync fail không chặn save chính */
+      }
       setSuccessMessage(successMessageProp || 'Lưu hồ sơ khách hàng thành công!');
     } catch (err) {
       if (err instanceof UsersApiError) {
@@ -388,17 +496,28 @@ export default function CustomerForm({ initialData = {}, onSave, successMessage:
               Quản lý Khách hàng
             </Link>
             <span>/</span>
-            <span>{activeTab === 'GENERAL' ? 'Mở hồ sơ mới' : 'Cập nhật thông tin'}</span>
+            <span>{readOnly ? 'Xem hồ sơ' : activeTab === 'GENERAL' ? 'Mở hồ sơ mới' : 'Cập nhật thông tin'}</span>
           </div>
-          <h1 className="bo-h1">{activeTab === 'GENERAL' ? 'Đăng ký Mở Hồ sơ Khách Hàng' : 'Cập nhật Thông tin Khách hàng'}</h1>
+          <h1 className="bo-h1">
+            {readOnly
+              ? initialData?.fullName || 'Hồ sơ khách hàng'
+              : activeTab === 'GENERAL'
+                ? 'Đăng ký Mở Hồ sơ Khách Hàng'
+                : 'Cập nhật Thông tin Khách hàng'}
+          </h1>
         </div>
-        <Link
-          href="/backoffice/customers"
-          className="bo-btn is-ghost"
-        >
-          Quay lại danh sách
-        </Link>
+        <div className="bo-row">
+          {headerActions}
+          <Link
+            href="/backoffice/customers"
+            className="bo-btn is-ghost"
+          >
+            Quay lại danh sách
+          </Link>
+        </div>
       </div>
+
+      {topSlot}
 
       {/* Tabs Header */}
       <div className="bo-tabs">
@@ -429,6 +548,7 @@ export default function CustomerForm({ initialData = {}, onSave, successMessage:
       )}
 
       <form onSubmit={(e) => void handleSubmit(e)} className="bo-card bo-stack-sm">
+        <fieldset disabled={readOnly} className="bo-fs-flat">
         {/* Tab 1: General Info */}
         {activeTab === 'GENERAL' && (
           <div className="bo-grid2">
@@ -880,105 +1000,60 @@ export default function CustomerForm({ initialData = {}, onSave, successMessage:
                     className="bo.field"
                   />
                 </div>
+                <div className="bo-right" style={{ gridColumn: '1 / -1' }}>
+                  <button
+                    type="button"
+                    className="bo-btn is-sm is-danger"
+                    onClick={() => setPendingDelete({ kind: 'bank', idx })}
+                  >
+                    Xóa
+                  </button>
+                </div>
               </div>
             ))}
           </div>
         )}
 
-        {/* Tab 4: Sub Accounts */}
+        {/* Tab: Tiểu Khoản Giao Dịch (09-62 — CRUD thật tái sử dụng 09-57) */}
         {activeTab === 'SUBACCT' && (
-          <div className="bo-stack-sm">
-            <div className="bo-between">
-              <h3 className="bo-h3">Tiểu Khoản Giao Dịch Muốn Mở</h3>
-              <button
-                type="button"
-                onClick={() => setSubAccounts([...subAccounts, { acct_type: 'MARGIN', acc_kind: 'STANDARD', mxv_kind: 'STANDARD' }])}
-                className="bo-btn is-sm is-ghost"
-              >
-                + Thêm Tiểu Khoản
-              </button>
-            </div>
-
-            {subAccounts.length === 0 ? (
-              <div className="bo-well bo-empty">
-                Chưa có tiểu khoản. Nhấn nút "+ Thêm Tiểu Khoản" để khai báo.
-              </div>
-            ) : (
-              subAccounts.map((s, idx) => (
-                <div key={idx} className="bo-well bo-grid3">
-                  <div>
-                    <label className="bo-label">Loại TKGD muốn mở *</label>
-                    <select
-                      value={s.acct_type}
-                      onChange={(e) => {
-                        const updated = [...subAccounts];
-                        updated[idx].acct_type = e.target.value;
-                        setSubAccounts(updated);
-                      }}
-                      className="bo.field"
-                    >
-                      <option value="MARGIN">Tài khoản Ký quỹ (M)</option>
-                      <option value="TRADING">Tài khoản Giao dịch (T)</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label className="bo-label">Loại hình *</label>
-                    <select
-                      value={s.acc_kind}
-                      onChange={(e) => {
-                        const updated = [...subAccounts];
-                        updated[idx].acc_kind = e.target.value;
-                        setSubAccounts(updated);
-                      }}
-                      className="bo.field"
-                    >
-                      <option value="STANDARD">Sân tiêu chuẩn</option>
-                      <option value="LME">LME</option>
-                      <option value="SPREAD">Spread</option>
-                      <option value="NANO">Nano-sized</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label className="bo-label">Loại hình MXV *</label>
-                    <select
-                      value={s.mxv_kind}
-                      onChange={(e) => {
-                        const updated = [...subAccounts];
-                        updated[idx].mxv_kind = e.target.value;
-                        setSubAccounts(updated);
-                      }}
-                      className="bo.field"
-                    >
-                      <option value="STANDARD">Sân tiêu chuẩn</option>
-                      <option value="LME">LME</option>
-                      <option value="SPREAD">Spread</option>
-                      <option value="NANO">Nano-sized</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label className="bo-label">&nbsp;</label>
-                    <button
-                      type="button"
-                      onClick={() => setSubAccounts(subAccounts.filter((_, i) => i !== idx))}
-                      className="bo-btn is-sm is-danger"
-                    >
-                      Xóa
-                    </button>
-                  </div>
-                </div>
-              ))
-            )}
-          </div>
+          <SubAccountsPanel
+            customerId={customerId}
+            rows={subAccounts}
+            mode={customerId ? 'server' : 'local'}
+            readonly={readOnly}
+            onLocalChange={(rows) => {
+              setSubAccounts(rows);
+              onSubAccountsChange?.(rows);
+            }}
+            onChanged={onSubAccountsChanged}
+          />
         )}
 
-        {/* Tab 5: Authorized Persons */}
+        {/* Tab 5: Authorized Persons — 09-65: 9 field HDSD + auto-fill theo CCCD */}
         {activeTab === 'AUTH' && (
           <div className="bo-stack-sm">
             <div className="bo-between">
               <h3 className="bo-h3">Danh Sách Người Được Ủy Quyền Giao Dịch</h3>
               <button
                 type="button"
-                onClick={() => setAuthPersons([...authPersons, { full_name: '', id_number: '', id_type: 'CCCD', relationship: 'Ủy quyền giao dịch', authorization_scope: 'Toàn phần' }])}
+                onClick={() =>
+                  setAuthPersons([
+                    ...authPersons,
+                    {
+                      full_name: '',
+                      id_number: '',
+                      id_type: 'CCCD',
+                      relationship: 'Ủy quyền giao dịch',
+                      customer_code_ref: '',
+                      phone_number: '',
+                      address: '',
+                      id_issue_place: '',
+                      id_issue_date: '',
+                      effective_date: '',
+                      expiry_date: '',
+                    },
+                  ])
+                }
                 className="bo-btn is-sm is-ghost"
               >
                 + Thêm Người Ủy Quyền
@@ -993,7 +1068,7 @@ export default function CustomerForm({ initialData = {}, onSave, successMessage:
               authPersons.map((a, idx) => (
                 <div key={idx} className="bo-well bo-grid3">
                   <div>
-                    <label className="bo-label">Họ tên Người Uyết Quyền</label>
+                    <label className="bo-label">Họ tên Người Ủy Quyền</label>
                     <input
                       type="text"
                       placeholder="Nguyễn Văn B"
@@ -1003,11 +1078,11 @@ export default function CustomerForm({ initialData = {}, onSave, successMessage:
                         updated[idx].full_name = e.target.value;
                         setAuthPersons(updated);
                       }}
-                      className="bo.field"
+                      className="bo-field"
                     />
                   </div>
                   <div>
-                    <label className="bo-label">Số CCCD / CMND</label>
+                    <label className="bo-label">Số CCCD / CMND *</label>
                     <input
                       type="text"
                       placeholder="0123456789..."
@@ -1017,79 +1092,127 @@ export default function CustomerForm({ initialData = {}, onSave, successMessage:
                         updated[idx].id_number = e.target.value;
                         setAuthPersons(updated);
                       }}
-                      className="bo.field"
+                      onBlur={async (e) => {
+                        // Auto-fill hệ thống theo CCCD (ACTIVE) — 09-65.
+                        const idNum = e.target.value.trim();
+                        if (!idNum) return;
+                        const hit = await lookupCustomerByIdNumber(idNum);
+                        if (!hit) return;
+                        const updated = [...authPersons];
+                        if (hit.full_name && !updated[idx].full_name) updated[idx].full_name = hit.full_name;
+                        if (hit.phone_number && !updated[idx].phone_number) updated[idx].phone_number = hit.phone_number;
+                        if (hit.address && !updated[idx].address) updated[idx].address = hit.address;
+                        if (hit.id_issue_place && !updated[idx].id_issue_place) updated[idx].id_issue_place = hit.id_issue_place;
+                        if (hit.id_issue_date && !updated[idx].id_issue_date) updated[idx].id_issue_date = hit.id_issue_date;
+                        if (hit.customer_code_ref && !updated[idx].customer_code_ref) updated[idx].customer_code_ref = hit.customer_code_ref;
+                        setAuthPersons(updated);
+                      }}
+                      className="bo-field"
                     />
                   </div>
                   <div>
-                    <label className="bo-label">Phạm vi ủy quyền</label>
+                    <label className="bo-label">Mã KH tham chiếu</label>
                     <input
                       type="text"
-                      value={a.authorization_scope}
+                      value={a.customer_code_ref ?? ''}
                       onChange={(e) => {
                         const updated = [...authPersons];
-                        updated[idx].authorization_scope = e.target.value;
+                        updated[idx].customer_code_ref = e.target.value;
                         setAuthPersons(updated);
                       }}
-                      className="bo.field"
+                      className="bo-field"
                     />
+                  </div>
+                  <div>
+                    <label className="bo-label">Số điện thoại</label>
+                    <input
+                      type="text"
+                      value={a.phone_number ?? ''}
+                      onChange={(e) => {
+                        const updated = [...authPersons];
+                        updated[idx].phone_number = e.target.value;
+                        setAuthPersons(updated);
+                      }}
+                      className="bo-field"
+                    />
+                  </div>
+                  <div>
+                    <label className="bo-label">Địa chỉ</label>
+                    <input
+                      type="text"
+                      value={a.address ?? ''}
+                      onChange={(e) => {
+                        const updated = [...authPersons];
+                        updated[idx].address = e.target.value;
+                        setAuthPersons(updated);
+                      }}
+                      className="bo-field"
+                    />
+                  </div>
+                  <div>
+                    <label className="bo-label">Nơi cấp *</label>
+                    <input
+                      type="text"
+                      value={a.id_issue_place ?? ''}
+                      onChange={(e) => {
+                        const updated = [...authPersons];
+                        updated[idx].id_issue_place = e.target.value;
+                        setAuthPersons(updated);
+                      }}
+                      className="bo-field"
+                    />
+                  </div>
+                  <div>
+                    <label className="bo-label">Ngày cấp *</label>
+                    <input
+                      type="date"
+                      value={a.id_issue_date ?? ''}
+                      onChange={(e) => {
+                        const updated = [...authPersons];
+                        updated[idx].id_issue_date = e.target.value;
+                        setAuthPersons(updated);
+                      }}
+                      className="bo-field"
+                    />
+                  </div>
+                  <div>
+                    <label className="bo-label">Ngày hiệu lực *</label>
+                    <input
+                      type="date"
+                      value={a.effective_date ?? ''}
+                      onChange={(e) => {
+                        const updated = [...authPersons];
+                        updated[idx].effective_date = e.target.value;
+                        setAuthPersons(updated);
+                      }}
+                      className="bo-field"
+                    />
+                  </div>
+                  <div>
+                    <label className="bo-label">Ngày hết hiệu lực *</label>
+                    <input
+                      type="date"
+                      value={a.expiry_date ?? ''}
+                      onChange={(e) => {
+                        const updated = [...authPersons];
+                        updated[idx].expiry_date = e.target.value;
+                        setAuthPersons(updated);
+                      }}
+                      className="bo-field"
+                    />
+                  </div>
+                  <div className="bo-right" style={{ gridColumn: '1 / -1' }}>
+                    <button
+                      type="button"
+                      className="bo-btn is-sm is-danger"
+                      onClick={() => setPendingDelete({ kind: 'auth', idx })}
+                    >
+                      Xóa
+                    </button>
                   </div>
                 </div>
               ))
             )}
-          </div>
-        )}
-
-        {/* Tab: Điều khoản giao dịch (09-60 — capture only, persist = 09-61) */}
-        {activeTab === 'TERMS' && (
-          <div className="bo-stack-sm">
-            <h3 className="bo-h3">Điều khoản giao dịch</h3>
-            <label className="bo-row">
-              <input
-                type="checkbox"
-                checked={terms.agreed_terms}
-                onChange={(e) => setTerms({ ...terms, agreed_terms: e.target.checked })}
-                className="bo-check"
-              />
-              <span>Đồng ý Điều khoản giao dịch</span>
-            </label>
-            <label className="bo-row">
-              <input
-                type="checkbox"
-                checked={terms.agreed_privacy}
-                onChange={(e) => setTerms({ ...terms, agreed_privacy: e.target.checked })}
-                className="bo-check"
-              />
-              <span>Đồng ý Điều khoản bảo mật</span>
-            </label>
-            <label className="bo-row">
-              <input
-                type="checkbox"
-                checked={terms.agreed_mxv_sharing}
-                onChange={(e) => setTerms({ ...terms, agreed_mxv_sharing: e.target.checked })}
-                className="bo-check"
-              />
-              <span>Đồng ý chia sẻ dữ liệu MXV</span>
-            </label>
-            <div className="bo-grid2">
-              <div>
-                <label className="bo-label">Ngày hiệu lực</label>
-                <input
-                  type="date"
-                  value={terms.effective_date}
-                  onChange={(e) => setTerms({ ...terms, effective_date: e.target.value })}
-                  className="bo-field"
-                />
-              </div>
-              <div>
-                <label className="bo-label">Ngày hết hiệu lực</label>
-                <input
-                  type="date"
-                  value={terms.expiry_date}
-                  onChange={(e) => setTerms({ ...terms, expiry_date: e.target.value })}
-                  className="bo-field"
-                />
-              </div>
-            </div>
           </div>
         )}
 
@@ -1130,29 +1253,26 @@ export default function CustomerForm({ initialData = {}, onSave, successMessage:
           </div>
         )}
 
-        {/* Tab: TT đăng ký ĐTVC trực tuyến (tách từ SERVICES) */}
+        {/* Tab: TT đăng ký ĐTVC trực tuyến (09-64 — 4 checkbox, lưu qua "Lưu thay đổi") */}
         {activeTab === 'ONLINESVC' && (
           <div className="bo-stack-xs">
             <h3 className="bo-h3">Đăng Kê Kênh Giao Dịch</h3>
-            <div className="bo-row">
-              <label className="bo-row">
-                <input
-                  type="checkbox"
-                  checked={isOnlineTrading}
-                  onChange={(e) => setIsOnlineTrading(e.target.checked)}
-                  className="bo-check"
-                />
-                <span className="bo-h3">Giao dịch Trực tuyến (Web / App Mobile)</span>
-              </label>
-              <label className="bo-row">
-                <input
-                  type="checkbox"
-                  checked={isCallTrading}
-                  onChange={(e) => setIsCallTrading(e.target.checked)}
-                  className="bo-check"
-                />
-                <span className="bo-h3">Giao dịch Qua Điện thoại (Call Trading với Call PIN)</span>
-              </label>
+            {!customerId && (
+              <div className="bo-sub-sm">Lưu hồ sơ trước để đăng ký dịch vụ trực tuyến.</div>
+            )}
+            <div className="bo-row" style={{ gap: 24, flexWrap: 'wrap' }}>
+              {ONLINE_SVC_OPTIONS.map((opt) => (
+                <label key={opt.type} className="bo-row" style={{ gap: 6 }}>
+                  <input
+                    type="checkbox"
+                    className="bo-check"
+                    disabled={!customerId}
+                    checked={!!onlineChecked[opt.type]}
+                    onChange={(e) => setOnlineChecked((prev) => ({ ...prev, [opt.type]: e.target.checked }))}
+                  />
+                  <span>{opt.label}</span>
+                </label>
+              ))}
             </div>
           </div>
         )}
@@ -1257,24 +1377,59 @@ export default function CustomerForm({ initialData = {}, onSave, successMessage:
           </div>
         )}
 
-        {/* Footer Actions */}
-        <div className="bo-between">
-          <Link
-            href="/backoffice/customers"
-            className="bo-btn is-ghost"
-          >
-            Hủy bỏ
-          </Link>
+        {/* Footer Actions — hidden in readOnly (view page has header back link) */}
+        {!readOnly && (
+          <div className="bo-between">
+            <Link
+              href="/backoffice/customers"
+              className="bo-btn is-ghost"
+            >
+              Hủy bỏ
+            </Link>
 
-          <button
-            type="submit"
-            disabled={isSubmitting}
-            className="bo-btn is-primary"
-          >
-            {isSubmitting ? 'Đang lưu hồ sơ...' : submitLabel || 'Tạo Hồ Sơ & Gửi Duyệt KYC'}
-          </button>
-        </div>
+            <button
+              type="submit"
+              disabled={isSubmitting}
+              className="bo-btn is-primary"
+            >
+              {isSubmitting ? 'Đang lưu hồ sơ...' : submitLabel || 'Tạo Hồ Sơ & Gửi Duyệt KYC'}
+            </button>
+          </div>
+        )}
+        </fieldset>
       </form>
+
+      {/* 09-66-FIX3: modal xác nhận xóa block BANK/AUTH */}
+      {pendingDelete && (
+        <div className="modal-overlay" onClick={() => setPendingDelete(null)}>
+          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+            <h3 className="bo-title">Xác nhận xóa</h3>
+            <p className="bo-micro">
+              {pendingDelete.kind === 'bank'
+                ? 'Xoá tài khoản ngân hàng này khỏi hồ sơ?'
+                : 'Xoá người được ủy quyền này?'}
+            </p>
+            <div className="bo-row">
+              <button type="button" onClick={() => setPendingDelete(null)} className="bo-btn is-sm is-ghost">Hủy</button>
+              <button
+                type="button"
+                className="bo-btn is-sm is-danger"
+                onClick={() => {
+                  if (!pendingDelete) return;
+                  if (pendingDelete.kind === 'bank') {
+                    setBankAccounts((arr) => arr.filter((_, i) => i !== pendingDelete.idx));
+                  } else {
+                    setAuthPersons((arr) => arr.filter((_, i) => i !== pendingDelete.idx));
+                  }
+                  setPendingDelete(null);
+                }}
+              >
+                Xóa
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

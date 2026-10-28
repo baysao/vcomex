@@ -17,8 +17,8 @@
  * 09-55: bỏ dropdown `<details>` (FDS không có `.bo-menu` house ⇒ deviation đã ghi 09-53),
  * thay bằng 3 nút icon inline đúng pattern house `params/account-types`. 8 tab Thông tin
  * chi tiết mở từ tab bar của màn chi tiết (09-54) — deep-link `?tab=` gỡ khỏi listing.
- * Xoá → DELETE sinh GD 9997 (soft-close khi Checker duyệt). Sửa → trang chi tiết
- * `?edit=1` (form sửa full nằm ở 09-54).
+ * Xoá → DELETE sinh GD 9997 (soft-close khi Checker duyệt). Sửa → `/edit/{id}`
+ * (09-66-FIX: view page không còn đọc `?edit=1` nên listing trỏ thẳng route sửa).
  */
 
 import React, { useCallback, useEffect, useState } from 'react';
@@ -307,7 +307,7 @@ export default function BackofficeCustomersPage() {
                           </svg>
                         </Link>
                         <Link
-                          href={`/backoffice/customers/${c.customer_id}?edit=1`}
+                          href={`/backoffice/customers/edit/${c.customer_id}`}
                           aria-label={`Sửa ${c.customer_code}`}
                           title="Sửa (GD 9998)"
                           className="bo-btn is-sm"

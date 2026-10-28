@@ -27,6 +27,13 @@ type ProductConfigService struct {
 	repo         persistence.ProductConfigRepository
 	guard        *security.RBACGuard
 	customerRepo port.CustomerRepository // optional — set qua SetCustomerRepository (09-53 lane CUSTOMER)
+	mxvSubmitter MXVSubmitter            // optional — set qua SetMXVSubmitter (09-68 lane DC01)
+}
+
+// MXVSubmitter interface nhỏ để tránh import cycle param ↔ customer (09-68).
+// CustomerService đã có method SubmitToMXV(ctx, customerID, actor) error — fulfill interface này.
+type MXVSubmitter interface {
+	SubmitToMXV(ctx context.Context, customerID string, actor security.Actor) error
 }
 
 func NewProductConfigService(repo persistence.ProductConfigRepository, guard *security.RBACGuard) *ProductConfigService {
@@ -40,6 +47,11 @@ func NewProductConfigService(repo persistence.ProductConfigRepository, guard *se
 // (setter pattern house — tránh đổi constructor).
 func (s *ProductConfigService) SetCustomerRepository(r port.CustomerRepository) {
 	s.customerRepo = r
+}
+
+// SetMXVSubmitter gán submitter cho lane DC01 (09-68) — setter pattern house.
+func (s *ProductConfigService) SetMXVSubmitter(m MXVSubmitter) {
+	s.mxvSubmitter = m
 }
 
 // ---------------------------------------------------------
@@ -319,6 +331,18 @@ func (s *ProductConfigService) ApproveTransaction(ctx context.Context, txID stri
 				return err
 			}
 		}
+
+	case "SUB_ACCOUNT":
+		// 09-68: lane DC01 — duyệt → push MXV thật qua CustomerService.SubmitToMXV.
+		// Gọi SubmitToMXV TRƯỚC khi flip APPROVED: nếu MXV fail → return error,
+		// GD vẫn PENDING để retry, không kẹt APPROVED nhưng chưa push.
+		if s.mxvSubmitter == nil {
+			return errors.New("mxv submitter chưa được cấu hình")
+		}
+		if err := s.mxvSubmitter.SubmitToMXV(ctx, tx.EntityID, actor); err != nil {
+			return fmt.Errorf("push MXV thất bại: %w", err)
+		}
+		// Reject path không cần case riêng — RejectTransaction flip REJECTED chung.
 	}
 
 	// 3. Cập nhật trạng thái Approval Transaction thành APPROVED

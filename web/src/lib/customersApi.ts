@@ -169,7 +169,6 @@ export interface CustomerDetail {
   auth_persons: AuthorizedPerson[];
   services: OnlineService[];
   commodities: CommodityRegistration[];
-  trading_terms: TradingTerm[];
   signatures: CustomerSignature[];
   sms_email_regs: CustomerSMSEmailReg[];
   sms_email: SmsEmail[];
@@ -200,18 +199,6 @@ export interface CustomerSMSEmailReg {
   version_id: number;
   created_at: string;
   updated_at: string;
-}
-
-/** 09-61: Điều khoản giao dịch. */
-export interface TradingTerm {
-  id: string;
-  customer_id: string;
-  agreed_terms: boolean;
-  agreed_privacy: boolean;
-  agreed_mxv_sharing: boolean;
-  effective_date: string;
-  expiry_date: string;
-  version_id: number;
 }
 
 /** 09-61: Đăng ký nhận SMS/Email. */
@@ -263,7 +250,6 @@ export interface CreateCustomerInput {
   bank_accounts?: FormBankAccount[];
   auth_persons?: FormAuthPerson[];
   commodities?: { commodity_group: string; commodity_code: string }[];
-  trading_terms?: TradingTermsInput[];
   sms_email?: SmsEmailInput[];
   /** 09-53: true → sinh GD 9999 chờ CHECKER (không thì lưu thẳng). */
   submit_gd?: boolean;
@@ -311,20 +297,10 @@ export interface UpdateCustomerInput {
   bank_accounts?: FormBankAccount[];
   auth_persons?: FormAuthPerson[];
   commodities?: { commodity_group: string; commodity_code: string }[];
-  trading_terms?: TradingTermsInput[];
   sms_email?: SmsEmailInput[];
 }
 
 // ── Input tab mới (09-60) — capture client-side; backend persist = 09-61 ─────
-
-export interface TradingTermsInput {
-  agreed_terms: boolean;
-  agreed_privacy: boolean;
-  agreed_mxv_sharing: boolean;
-  // Ô date HTML: 'YYYY-MM-DD' hoặc '' khi để trống.
-  effective_date?: string;
-  expiry_date?: string;
-}
 
 export interface SignatureInput {
   file?: File;
@@ -439,8 +415,8 @@ export async function deleteCustomer(id: string, userId?: string): Promise<Appro
   return data;
 }
 
-export async function submitToMxv(id: string, userId?: string): Promise<Customer> {
-  const { data } = await usersFetch<Customer>(`/${encodeURIComponent(id)}/submit`, {
+export async function submitToMxv(id: string, userId?: string): Promise<ApprovalTransaction> {
+  const { data } = await usersFetch<ApprovalTransaction>(`/${encodeURIComponent(id)}/submit`, {
     method: 'POST',
     userId,
     base: CUSTOMERS_API,
@@ -506,7 +482,6 @@ export function mapToUpdateCustomerInput(formData: any): UpdateCustomerInput {
     marital_status: formData.married ? 'MARRIED' : 'SINGLE',
     is_online_trading: formData.isOnlineTrading,
     is_call_trading: formData.isCallTrading,
-    trading_terms: tradingTermsOut(formData.tradingTerms),
     sms_email: formData.smsEmails,
   };
 }
@@ -526,22 +501,14 @@ export function toEntityDocuments(docs: FormKYCDocument[]): {
   }));
 }
 
-/**
- * 09-61: ô date HTML gửi 'YYYY-MM-DD' nhưng entity TradingTerm.EffectiveDate là
- * *time.Time (JSON RFC3339) — chuẩn hoá và bỏ key khi rỗng (Go không nhận "").
- */
-export function tradingTermsOut(terms: TradingTermsInput[]): TradingTermsInput[] {
-  const iso = (v?: string) => (v ? (v.includes('T') ? v : `${v}T00:00:00Z`) : undefined);
-  return (terms || []).map((t) => {
-    const out: TradingTermsInput = { ...t };
-    const eff = iso(t.effective_date);
-    const exp = iso(t.expiry_date);
-    delete out.effective_date;
-    delete out.expiry_date;
-    if (eff) out.effective_date = eff;
-    if (exp) out.expiry_date = exp;
-    return out;
-  });
+// 09-65: form auth_persons (date input → YYYY-MM-DD) → RFC3339 cho *time.Time.
+export function toEntityAuthPersons(persons: FormAuthPerson[]): FormAuthPerson[] {
+  return (persons || []).map((p) => ({
+    ...p,
+    id_issue_date: toApiDate(p.id_issue_date || ''),
+    effective_date: toApiDate(p.effective_date || ''),
+    expiry_date: toApiDate(p.expiry_date || ''),
+  }));
 }
 
 // ── 5 nhóm phụ (sub-resources) ───────────────────────────────────────────────
@@ -579,6 +546,29 @@ export async function addBankAccount(id: string, bank: Omit<CustomerBankAccount,
 export async function getAuthorizedPersons(id: string, userId?: string): Promise<AuthorizedPerson[]> {
   const { data } = await usersFetch<AuthorizedPerson[]>(`/${encodeURIComponent(id)}/authorized-persons`, { userId, base: CUSTOMERS_API });
   return data;
+}
+
+// 09-65: lookup hệ thống theo CCCD/CMND (ACTIVE) để auto-fill form ủy quyền.
+export interface CustomerLookup {
+  customer_code_ref?: string;
+  full_name?: string;
+  phone_number?: string;
+  address?: string;
+  id_issue_place?: string;
+  id_issue_date?: string;
+}
+
+export async function lookupCustomerByIdNumber(idNumber: string): Promise<CustomerLookup | null> {
+  try {
+    const { data } = await usersFetch<CustomerLookup>(
+      `/lookup-by-id-number?id_number=${encodeURIComponent(idNumber)}`,
+      { base: CUSTOMERS_API },
+    );
+    return data;
+  } catch {
+    // 404 = không có KH ACTIVE → form chỉ cần hiển thị empty.
+    return null;
+  }
 }
 
 export async function addAuthorizedPerson(id: string, person: Omit<AuthorizedPerson, 'id' | 'created_at'>, userId?: string): Promise<AuthorizedPerson> {
@@ -800,7 +790,7 @@ export async function createSubAccount(
   },
   userId?: string,
 ): Promise<SubAccount> {
-  const { data } = await usersFetch<SubAccount>(`${CUSTOMERS_API}/${encodeURIComponent(id)}/sub-accounts`, {
+  const { data } = await usersFetch<SubAccount>(`/${encodeURIComponent(id)}/sub-accounts`, {
     method: 'POST',
     body: sub,
     userId,
@@ -817,7 +807,7 @@ export async function updateSubAccount(
   },
   userId?: string,
 ): Promise<SubAccount> {
-  const { data } = await usersFetch<SubAccount>(`${CUSTOMERS_API}/${encodeURIComponent(id)}/sub-accounts/${encodeURIComponent(subAccountNo)}`, {
+  const { data } = await usersFetch<SubAccount>(`/${encodeURIComponent(id)}/sub-accounts/${encodeURIComponent(subAccountNo)}`, {
     method: 'PUT',
     body: sub,
     userId,
@@ -827,7 +817,7 @@ export async function updateSubAccount(
 }
 
 export async function deleteSubAccount(id: string, subAccountNo: string, userId?: string): Promise<void> {
-  await usersFetch<{ deleted: boolean }>(`${CUSTOMERS_API}/${encodeURIComponent(id)}/sub-accounts/${encodeURIComponent(subAccountNo)}`, {
+  await usersFetch<{ deleted: boolean }>(`/${encodeURIComponent(id)}/sub-accounts/${encodeURIComponent(subAccountNo)}`, {
     method: 'DELETE',
     userId,
     base: CUSTOMERS_API,

@@ -83,7 +83,6 @@ type CreateCustomerRequest struct {
 	AuthPersons     []entity.AuthorizedPerson      `json:"auth_persons"`
 	Services        []entity.OnlineService         `json:"services"`
 	Commodities     []entity.CommodityRegistration `json:"commodities"`
-	TradingTerms    []entity.TradingTerm           `json:"trading_terms"`
 	SmsEmails       []entity.SmsEmail              `json:"sms_email"`
 	SubmitGD        bool                           `json:"submit_gd"` // 09-53: true → sinh GD 9999 sau khi tạo row
 	Actor           security.Actor                 `json:"-"`
@@ -96,7 +95,6 @@ type CustomerDetailResponse struct {
 	AuthPersons  []*entity.AuthorizedPerson      `json:"auth_persons"`
 	Services     []*entity.OnlineService         `json:"services"`
 	Commodities  []*entity.CommodityRegistration `json:"commodities"`
-	TradingTerms []*entity.TradingTerm           `json:"trading_terms"`
 	Signatures   []*entity.CustomerSignature     `json:"signatures"`
 	// sms_email_regs = bảng cũ 09-54 (template/period/fee, render CustomerDetailTabs);
 	// sms_email = bảng mới 17_03 (AC-2 key). Hai bảng khác nhau, không gộp.
@@ -112,7 +110,6 @@ type CustomerDetailWrite struct {
 	BankAccounts []*entity.CustomerBankAccount
 	AuthPersons  []*entity.AuthorizedPerson
 	Commodities  []*entity.CommodityRegistration
-	TradingTerms []*entity.TradingTerm
 	SmsEmails    []*entity.SmsEmail
 }
 
@@ -234,15 +231,8 @@ func (s *CustomerService) CreateCustomer(ctx context.Context, req CreateCustomer
 		comm.CustomerID = custID
 		_ = s.repo.RegisterCommodity(ctx, &comm)
 	}
-	// 09-61: tab Điều khoản + SMS/Email (bảng 17_01/17_03) — id sinh service-side
-	// (cả 2 bảng đều id VARCHAR PK, repo không tự sinh).
-	for i := range req.TradingTerms {
-		t := &req.TradingTerms[i]
-		t.CustomerID = custID
-		s.idCounter++
-		t.ID = fmt.Sprintf("TT-%d", s.idCounter)
-		_ = s.repo.AddTradingTerm(ctx, t)
-	}
+	// 09-61: tab SMS/Email (bảng 17_03) — id sinh service-side
+	// (id VARCHAR PK, repo không tự sinh).
 	for i := range req.SmsEmails {
 		e := &req.SmsEmails[i]
 		e.CustomerID = custID
@@ -450,7 +440,6 @@ func (s *CustomerService) GetCustomerDetail(ctx context.Context, customerID stri
 	svcs, _ := s.repo.GetOnlineServicesByCustomerID(ctx, customerID)
 	comms, _ := s.repo.GetCommodityRegistrationsByCustomerID(ctx, customerID)
 	sigs, _ := s.repo.GetSignaturesByCustomerID(ctx, customerID)
-	tradingTerms, _ := s.repo.GetTradingTermsByCustomerID(ctx, customerID)
 	smsEmails, _ := s.repo.GetSmsEmailsByCustomerID(ctx, customerID)
 	regs, _ := s.repo.GetSMSEmailRegsByCustomerID(ctx, customerID)
 	subAccs, _ := s.subAccRepo.ListByCustomerID(ctx, customerID)
@@ -462,7 +451,6 @@ func (s *CustomerService) GetCustomerDetail(ctx context.Context, customerID stri
 		AuthPersons:  nonNil(auths),
 		Services:     nonNil(svcs),
 		Commodities:  nonNil(comms),
-		TradingTerms: nonNil(tradingTerms),
 		Signatures:   nonNil(sigs),
 		SMSEmailRegs: nonNil(regs),
 		SmsEmails:    nonNil(smsEmails),
@@ -565,19 +553,6 @@ func (s *CustomerService) ReplaceCustomerDetail(ctx context.Context, actor secur
 			}
 		}
 	}
-	if in.TradingTerms != nil {
-		if err := s.repo.DeleteTradingTermsByCustomerID(ctx, customerID); err != nil {
-			return err
-		}
-		for i := range in.TradingTerms {
-			t := in.TradingTerms[i]
-			t.CustomerID = customerID
-			t.ID = "" // id VARCHAR PK — repo sinh mới, không nhận id cũ của client
-			if err := s.repo.AddTradingTerm(ctx, t); err != nil {
-				return err
-			}
-		}
-	}
 	if in.SmsEmails != nil {
 		if err := s.repo.DeleteSmsEmailsByCustomerID(ctx, customerID); err != nil {
 			return err
@@ -613,6 +588,9 @@ func (s *CustomerService) AddBankAccount(ctx context.Context, actor security.Act
 // AddAuthorizedPerson thêm người được ủy quyền cho khách hàng.
 func (s *CustomerService) AddAuthorizedPerson(ctx context.Context, actor security.Actor, auth *entity.AuthorizedPerson) error {
 	if err := s.rbacGuard.Enforce(actor, security.ActionCreate, "CUSTOMER"); err != nil {
+		return err
+	}
+	if err := validateAuthPersonDates(auth); err != nil {
 		return err
 	}
 	return s.repo.AddAuthorizedPerson(ctx, auth)
@@ -738,7 +716,56 @@ func (s *CustomerService) UpdateAuthorizedPerson(ctx context.Context, actor secu
 	if strings.TrimSpace(auth.FullName) == "" {
 		return errors.New("full_name is required")
 	}
+	if err := validateAuthPersonDates(auth); err != nil {
+		return err
+	}
 	return s.repo.UpdateAuthorizedPerson(ctx, auth)
+}
+
+// validateAuthPersonDates kiểm tra expiry_date > effective_date (09-65).
+// Message chứa "required" để writeCustomerDomainError map → 400 (house convention).
+func validateAuthPersonDates(auth *entity.AuthorizedPerson) error {
+	if auth.EffectiveDate != nil && auth.ExpiryDate != nil && !auth.ExpiryDate.After(*auth.EffectiveDate) {
+		return errors.New("expiry_date is required to be after effective_date: ngày hết hiệu lực phải sau ngày hiệu lực")
+	}
+	return nil
+}
+
+// CustomerLookupResponse là payload auto-fill form người ủy quyền (09-65).
+type CustomerLookupResponse struct {
+	CustomerCodeRef string     `json:"customer_code_ref"`
+	FullName        string     `json:"full_name"`
+	PhoneNumber     string     `json:"phone_number"`
+	Address         string     `json:"address"`
+	IDIssuePlace    string     `json:"id_issue_place"`
+	IDIssueDate     *time.Time `json:"id_issue_date,omitempty"`
+}
+
+// LookupCustomerByIDNumber tra cứu khách hàng theo số CMT/HC/ĐKKD để auto-fill
+// form người ủy quyền. Chỉ trả khách hàng ACTIVE; không thấy → ErrCustomerNotFound.
+// Đọc không enforce RBAC (giống ListCustomers — Bearer gate ở middleware).
+func (s *CustomerService) LookupCustomerByIDNumber(ctx context.Context, idNumber string) (*CustomerLookupResponse, error) {
+	idNumber = strings.TrimSpace(idNumber)
+	if idNumber == "" {
+		return nil, errors.New("id_number is required")
+	}
+	cust, err := s.repo.GetByIdNumber(ctx, idNumber)
+	if err != nil {
+		// Repo trả ErrCustomerNotFound package-level (postgres) — khác instance
+		// với service. Map mọi lỗi về not-found giống GetCustomerDetail.
+		return nil, ErrCustomerNotFound
+	}
+	if cust.Status != "ACTIVE" {
+		return nil, ErrCustomerNotFound
+	}
+	return &CustomerLookupResponse{
+		CustomerCodeRef: cust.CustomerCode,
+		FullName:        cust.FullName,
+		PhoneNumber:     cust.PhoneNumber,
+		Address:         cust.Address,
+		IDIssuePlace:    cust.IDIssuePlace,
+		IDIssueDate:     cust.IDIssueDate,
+	}, nil
 }
 
 // DeleteAuthorizedPerson xóa cứng (D3: không có status).

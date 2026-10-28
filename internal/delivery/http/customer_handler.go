@@ -65,6 +65,9 @@ func (h *CustomerHandler) Register(mux *http.ServeMux) {
 	// wildcard `/{id}` (ServeMux 1.22+ ưu tiên literal, thứ tự ở đây để đọc).
 	mux.HandleFunc("GET /api/v1/backoffice/customers/next-code", h.NextCustomerCode)
 	mux.HandleFunc("GET /api/v1/backoffice/customers/next-custody-account", h.NextCustodyAccount)
+	// 09-65: lookup auto-fill form người ủy quyền — literal single-segment
+	// (query param) để không đụng multi-segment `{id}/documents`.
+	mux.HandleFunc("GET /api/v1/backoffice/customers/lookup-by-id-number", h.LookupCustomerByIDNumber)
 	mux.HandleFunc("POST /api/v1/backoffice/customers", h.CreateCustomer)
 	mux.HandleFunc("GET /api/v1/backoffice/customers", h.ListCustomers)
 	mux.HandleFunc("GET /api/v1/backoffice/customers/{id}", h.GetCustomerDetail)
@@ -174,9 +177,9 @@ func writeCustomerDomainError(w http.ResponseWriter, err error) {
 	}
 }
 
-// ensureNoPendingCustomer chặn submit trùng (D8 — chỉ 1 GD PENDING cho 1 KH),
-// mirror `params_handler.ensureNoPending`.
-func (h *CustomerHandler) ensureNoPendingCustomer(ctx context.Context, entityID string) error {
+// ensureNoPending chặn submit trùng (09-68: generalize từ ensureNoPendingCustomer,
+// mirror `params_handler.ensureNoPending` — filter theo entityType + entityID).
+func (h *CustomerHandler) ensureNoPending(ctx context.Context, entityType, entityID string) error {
 	if h.pcs == nil {
 		return errors.New("approval service chưa được cấu hình")
 	}
@@ -185,8 +188,11 @@ func (h *CustomerHandler) ensureNoPendingCustomer(ctx context.Context, entityID 
 		return err
 	}
 	for _, tx := range list {
-		if tx.EntityType == "CUSTOMER" && tx.EntityID == entityID {
-			return errors.New("đã có yêu cầu chờ duyệt cho khách hàng này — chờ CHECKER duyệt hoặc từ chối trước khi submit lại")
+		if tx.EntityType == entityType && tx.EntityID == entityID {
+			if entityType == "CUSTOMER" {
+				return errors.New("đã có yêu cầu chờ duyệt cho khách hàng này — chờ CHECKER duyệt hoặc từ chối trước khi submit lại")
+			}
+			return errors.New("đã có yêu cầu chờ duyệt")
 		}
 	}
 	return nil
@@ -198,7 +204,7 @@ func (h *CustomerHandler) submitCustomerApproval(w http.ResponseWriter, r *http.
 		WriteError(w, http.StatusInternalServerError, CodeInternalError, "approval service chưa được cấu hình")
 		return false
 	}
-	if err := h.ensureNoPendingCustomer(r.Context(), entityID); err != nil {
+	if err := h.ensureNoPending(r.Context(), "CUSTOMER", entityID); err != nil {
 		writeCustomerDomainError(w, err)
 		return false
 	}
@@ -277,6 +283,19 @@ func (h *CustomerHandler) NextCustodyAccount(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	WriteSuccess(w, map[string]string{"custody_account": code})
+}
+
+// LookupCustomerByIDNumber tra cứu KH theo số CMT/HC/ĐKKD để auto-fill form
+// người ủy quyền (09-65). Query param id_number. 200 với 6 field hoặc 404.
+func (h *CustomerHandler) LookupCustomerByIDNumber(w http.ResponseWriter, r *http.Request) {
+	appsec.SetSecurityHeaders(w)
+	idNumber := strings.TrimSpace(r.URL.Query().Get("id_number"))
+	result, err := h.service.LookupCustomerByIDNumber(r.Context(), idNumber)
+	if err != nil {
+		writeCustomerDomainError(w, err)
+		return
+	}
+	WriteSuccess(w, result)
 }
 
 func (h *CustomerHandler) ListCustomers(w http.ResponseWriter, r *http.Request) {
@@ -376,7 +395,7 @@ func (h *CustomerHandler) UpdateCustomer(w http.ResponseWriter, r *http.Request)
 	// nhờ vậy Validate() và repo.Update (full-replace, kể cả call_pin json:"-")
 	// không mất dữ liệu cũ.
 	// 09-61: decode qua wrapper để nhận thêm slice chi tiết tab (documents,
-	// bank_accounts, auth_persons, commodities, trading_terms, sms_email);
+	// bank_accounts, auth_persons, commodities, sms_email);
 	// decodeBody không DisallowUnknownFields nên key lạ (sub_accounts, …)
 	// bị bỏ qua an toàn.
 	detail, err := h.service.GetCustomerDetail(r.Context(), id)
@@ -390,7 +409,6 @@ func (h *CustomerHandler) UpdateCustomer(w http.ResponseWriter, r *http.Request)
 		BankAccounts []*entity.CustomerBankAccount   `json:"bank_accounts"`
 		AuthPersons  []*entity.AuthorizedPerson      `json:"auth_persons"`
 		Commodities  []*entity.CommodityRegistration `json:"commodities"`
-		TradingTerms []*entity.TradingTerm           `json:"trading_terms"`
 		SmsEmails    []*entity.SmsEmail              `json:"sms_email"`
 	}
 	payload.Customer = *detail.Customer
@@ -441,7 +459,6 @@ func (h *CustomerHandler) UpdateCustomer(w http.ResponseWriter, r *http.Request)
 		BankAccounts: payload.BankAccounts,
 		AuthPersons:  payload.AuthPersons,
 		Commodities:  payload.Commodities,
-		TradingTerms: payload.TradingTerms,
 		SmsEmails:    payload.SmsEmails,
 	}); err != nil {
 		writeCustomerDomainError(w, err)
@@ -482,16 +499,23 @@ func (h *CustomerHandler) SubmitToMXV(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := h.service.SubmitToMXV(r.Context(), id, actorFrom(r)); err != nil {
+	// 09-68: chuyển từ direct-push → sinh GD DC01 chờ CHECKER duyệt (HDSD §2.3.2).
+	// Checker approve trên Trang chủ → ApproveTransaction case "SUB_ACCOUNT" → push MXV thật.
+	if h.pcs == nil {
+		WriteError(w, http.StatusInternalServerError, CodeInternalError, "approval service chưa được cấu hình")
+		return
+	}
+	if err := h.ensureNoPending(r.Context(), "SUB_ACCOUNT", id); err != nil {
 		writeCustomerDomainError(w, err)
 		return
 	}
-	detail, err := h.service.GetCustomerDetail(r.Context(), id)
+	// new_data bắt buộc (jsonb NOT NULL) — DC01 không có payload dữ liệu, chỉ ra {}.
+	tx, err := h.pcs.SubmitApprovalTransaction(r.Context(), entity.TransCodeDC01, "SUB_ACCOUNT", id, nil, map[string]any{}, actorFrom(r))
 	if err != nil {
 		writeCustomerDomainError(w, err)
 		return
 	}
-	WriteSuccess(w, detail.Customer)
+	WriteCreated(w, tx)
 }
 
 func (h *CustomerHandler) ApproveCustomer(w http.ResponseWriter, r *http.Request) {

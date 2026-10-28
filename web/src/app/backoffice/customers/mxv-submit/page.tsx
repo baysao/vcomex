@@ -31,7 +31,7 @@ export default function MxvSubmitPage() {
     try {
       const session = getStoredSession();
       const res = await listCustomers(
-        { status: 'PENDING', q: searchQuery.trim() || undefined, limit: 100, offset: 0 },
+        { status: 'PENDING_KYC', q: searchQuery.trim() || undefined, limit: 100, offset: 0 },
         session?.user.id,
       );
       setCustomers(res.customers);
@@ -55,9 +55,9 @@ export default function MxvSubmitPage() {
     try {
       const session = getStoredSession();
       await getCustomerDetail(selected.customer_id, session?.user.id);
-      const updated = await submitToMxv(selected.customer_id, session?.user.id);
+      await submitToMxv(selected.customer_id, session?.user.id);
       setErrorMsg('');
-      setSuccessMsg(`Đã gửi yêu cầu mở TKGD cho ${updated.customer_code} lên MXV.`);
+      setSuccessMsg(`Đã sinh GD DC01 chờ CHECKER duyệt cho ${selected.customer_code}.`);
       setSelected(null);
       await load();
     } catch (e) {

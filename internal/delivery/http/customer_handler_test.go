@@ -52,6 +52,7 @@ func setupTestCustomerLaneWithRepo() (*http.ServeMux, *CustomerHandler, *custome
 	pcRepo := persistence.NewInMemoryProductConfigRepository()
 	pcs := param.NewProductConfigService(pcRepo, guard)
 	pcs.SetCustomerRepository(repo)
+	pcs.SetMXVSubmitter(svc) // 09-68: lane DC01 — checker approve → push MXV
 	handler.SetApprovalService(pcs)
 
 	mux := http.NewServeMux()
@@ -1002,6 +1003,83 @@ func TestCustomerHandler_AuthorizedPerson_UpdateDelete_VersionGuard(t *testing.T
 	}
 }
 
+// AC-3: expiry_date phải sau effective_date — client block, server reject 400.
+func TestAuthorizedPerson_ExpiryAfterEffective(t *testing.T) {
+	handler, svc := setupTestCustomerHandler()
+	cust := seedCustomerForSub(t, svc, "KHEXP01", "001095888010")
+	mux := setupTestCustomerMux(handler)
+	base := "/api/v1/backoffice/customers/" + cust.CustomerID + "/authorized-persons"
+
+	// POST với expiry < effective → 400.
+	bad := actorHeaders(httptest.NewRequest(http.MethodPost, base,
+		strings.NewReader(`{"id_number":"001095000910","full_name":"Expiry Bad","effective_date":"2025-01-01T00:00:00Z","expiry_date":"2024-12-31T00:00:00Z"}`)))
+	bw := httptest.NewRecorder()
+	mux.ServeHTTP(bw, bad)
+	if bw.Code != http.StatusBadRequest {
+		t.Fatalf("add expiry < effective: got %d, want 400: %s", bw.Code, bw.Body.String())
+	}
+	if !strings.Contains(bw.Body.String(), "expiry_date") {
+		t.Fatalf("400 body must mention expiry_date: %s", bw.Body.String())
+	}
+
+	// POST với expiry = effective → 400 (phải SAU, không bằng).
+	eq := actorHeaders(httptest.NewRequest(http.MethodPost, base,
+		strings.NewReader(`{"id_number":"001095000911","full_name":"Expiry Eq","effective_date":"2025-01-01T00:00:00Z","expiry_date":"2025-01-01T00:00:00Z"}`)))
+	ew := httptest.NewRecorder()
+	mux.ServeHTTP(ew, eq)
+	if ew.Code != http.StatusBadRequest {
+		t.Fatalf("add expiry = effective: got %d, want 400: %s", ew.Code, ew.Body.String())
+	}
+
+	// POST với expiry > effective → 201.
+	ok := actorHeaders(httptest.NewRequest(http.MethodPost, base,
+		strings.NewReader(`{"id_number":"001095000912","full_name":"Expiry Ok","effective_date":"2025-01-01T00:00:00Z","expiry_date":"2025-06-30T00:00:00Z"}`)))
+	ow := httptest.NewRecorder()
+	mux.ServeHTTP(ow, ok)
+	if ow.Code != http.StatusCreated {
+		t.Fatalf("add expiry > effective: got %d, want 201: %s", ow.Code, ow.Body.String())
+	}
+}
+
+// AC-2: GET /customers/lookup-by-id-number/{idNumber} — 200 với 6 field hoặc 404.
+func TestAuthorizedPerson_LookupByIDNumber(t *testing.T) {
+	handler, svc := setupTestCustomerHandler()
+	// Seed KH để lookup match (Create luôn PENDING_KYC → Approve để ACTIVE).
+	// Không SubmitToMXV: mock MXV sẽ ghi đè CustomerCode bằng MXV-*.
+	cust := seedCustomerForSub(t, svc, "KHLOOK01", "001095888020")
+	checker := security.Actor{UserID: "1002", Role: "ROLE_CHECKER"}
+	if err := svc.ApproveCustomer(httptest.NewRequest(http.MethodPost, "/", nil).Context(), cust.CustomerID, checker, "OK"); err != nil {
+		t.Fatalf("approve customer for ACTIVE: %v", err)
+	}
+	mux := setupTestCustomerMux(handler)
+
+	// Lookup id_number tồn tại + ACTIVE → 200 với customer_code_ref.
+	ok := actorHeaders(httptest.NewRequest(http.MethodGet,
+		"/api/v1/backoffice/customers/lookup-by-id-number?id_number=001095888020", nil))
+	ow := httptest.NewRecorder()
+	mux.ServeHTTP(ow, ok)
+	if ow.Code != http.StatusOK {
+		t.Fatalf("lookup hit: got %d, want 200: %s", ow.Code, ow.Body.String())
+	}
+	env := decodeCustomerEnvelope(t, ow)
+	data, _ := env["data"].(map[string]interface{})
+	if data["customer_code_ref"] != "KHLOOK01" {
+		t.Fatalf("customer_code_ref: got %v, want KHLOOK01", data["customer_code_ref"])
+	}
+	if data["full_name"] != "Sub Entity Test" {
+		t.Fatalf("full_name: got %v", data["full_name"])
+	}
+
+	// Lookup id_number không tồn tại → 404.
+	miss := actorHeaders(httptest.NewRequest(http.MethodGet,
+		"/api/v1/backoffice/customers/lookup-by-id-number?id_number=000000000000", nil))
+	mw := httptest.NewRecorder()
+	mux.ServeHTTP(mw, miss)
+	if mw.Code != http.StatusNotFound {
+		t.Fatalf("lookup miss: got %d, want 404: %s", mw.Code, mw.Body.String())
+	}
+}
+
 // AC-5: online-service + commodity-registrations PUT/DELETE.
 func TestCustomerHandler_OnlineServiceAndCommodity_UpdateDelete(t *testing.T) {
 	handler, svc := setupTestCustomerHandler()
@@ -1377,4 +1455,190 @@ func mustDec(t *testing.T, s string) decimal.Decimal {
 		t.Fatalf("parse decimal %q: %v", s, err)
 	}
 	return d
+}
+
+// --- 09-68: lane DC01 — Submit MXV sinh GD chờ duyệt (HDSD §2.3.2) -------------
+
+// seedPendingKYC tạo KH PENDING_KYC trực tiếp qua svc (không qua GD 9999).
+func seedPendingKYC(t *testing.T, svc *customer.CustomerService, code, idNum string) *entity.Customer {
+	t.Helper()
+	dob := time.Date(1990, 1, 1, 0, 0, 0, 0, time.UTC)
+	ctx := httptest.NewRequest(http.MethodGet, "/", nil).Context()
+	cust, err := svc.CreateCustomer(ctx, customer.CreateCustomerRequest{
+		CustomerCode: code, FullName: "DC01 Seed", DOB: &dob,
+		CustomerType: entity.CustomerTypeIndividual, IDType: "CCCD",
+		IDNumber: idNum, Email: code + "@example.com",
+		Actor: security.Actor{UserID: "1001", Role: "ROLE_MAKER"},
+	})
+	if err != nil {
+		t.Fatalf("seed customer: %v", err)
+	}
+	return cust
+}
+
+// AC-1: Submit MXV → sinh GD DC01 PENDING, customer vẫn PENDING_KYC.
+func TestCustomerHandler_SubmitToMXV_SinhDC01Pending(t *testing.T) {
+	mux, _, svc, _ := setupTestCustomerLane()
+	cust := seedPendingKYC(t, svc, "KHDC01A", "001095888001")
+
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/backoffice/customers/"+cust.CustomerID+"/submit", nil)
+	req.Header.Set("X-User-ID", "1001")
+	req.Header.Set("X-User-Role", "ROLE_MAKER")
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, req)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("submit expected 201, got %d: %s", w.Code, w.Body.String())
+	}
+
+	var resp map[string]interface{}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := resp["data"].(map[string]interface{})
+	if data["trans_code"] != "DC01" {
+		t.Errorf("trans_code: got %v, want DC01", data["trans_code"])
+	}
+	if data["entity_type"] != "SUB_ACCOUNT" {
+		t.Errorf("entity_type: got %v, want SUB_ACCOUNT", data["entity_type"])
+	}
+	if data["status"] != "PENDING" {
+		t.Errorf("status: got %v, want PENDING", data["status"])
+	}
+
+	// customer vẫn PENDING_KYC (chưa push MXV).
+	detail, err := svc.GetCustomerDetail(httptest.NewRequest(http.MethodGet, "/", nil).Context(), cust.CustomerID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if detail.Customer.Status != string(entity.CustomerStatusPendingKYC) {
+		t.Errorf("customer status: got %s, want PENDING_KYC", detail.Customer.Status)
+	}
+}
+
+// AC-5: ensureNoPending — chỉ 1 DC01 PENDING/sub_account, submit lần 2 → 409.
+func TestCustomerHandler_SubmitToMXV_EnsureNoPending409(t *testing.T) {
+	mux, _, svc, _ := setupTestCustomerLane()
+	cust := seedPendingKYC(t, svc, "KHDC01B", "001095888002")
+
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/backoffice/customers/"+cust.CustomerID+"/submit", nil)
+	req.Header.Set("X-User-ID", "1001")
+	req.Header.Set("X-User-Role", "ROLE_MAKER")
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, req)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("first submit expected 201, got %d: %s", w.Code, w.Body.String())
+	}
+
+	// submit lần 2 → 409.
+	req2 := httptest.NewRequest(http.MethodPost, "/api/v1/backoffice/customers/"+cust.CustomerID+"/submit", nil)
+	req2.Header.Set("X-User-ID", "1001")
+	req2.Header.Set("X-User-Role", "ROLE_MAKER")
+	w2 := httptest.NewRecorder()
+	mux.ServeHTTP(w2, req2)
+	if w2.Code != http.StatusConflict {
+		t.Fatalf("second submit expected 409, got %d: %s", w2.Code, w2.Body.String())
+	}
+}
+
+// AC-3: Checker approve DC01 → push MXV thật (MockMXVClient trả "MXV-{id}").
+func TestCustomerHandler_ApproveDC01_PushMXV(t *testing.T) {
+	mux, _, svc, _ := setupTestCustomerLane()
+	cust := seedPendingKYC(t, svc, "KHDC01C", "001095888003")
+
+	// Maker submit DC01.
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/backoffice/customers/"+cust.CustomerID+"/submit", nil)
+	req.Header.Set("X-User-ID", "1001")
+	req.Header.Set("X-User-Role", "ROLE_MAKER")
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, req)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("submit expected 201, got %d: %s", w.Code, w.Body.String())
+	}
+	txID := mustTxID(t, w)
+
+	// Checker approve qua params/approvals.
+	apprBody := `{"action":"APPROVED","note":"ok"}`
+	req2 := httptest.NewRequest(http.MethodPost, "/api/v1/backoffice/params/approvals/"+txID+"/approve", bytes.NewReader([]byte(apprBody)))
+	req2.Header.Set("X-User-ID", "2001")
+	req2.Header.Set("X-User-Role", "ROLE_CHECKER")
+	w2 := httptest.NewRecorder()
+	mux.ServeHTTP(w2, req2)
+	if w2.Code != http.StatusOK {
+		t.Fatalf("approve expected 200, got %d: %s", w2.Code, w2.Body.String())
+	}
+
+	// customer.CustomerCode đã đổi sang "MXV-{id}" (MockMXVClient).
+	detail, err := svc.GetCustomerDetail(httptest.NewRequest(http.MethodGet, "/", nil).Context(), cust.CustomerID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(detail.Customer.CustomerCode, "MXV-") {
+		t.Errorf("customer_code after approve: got %s, want MXV-*", detail.Customer.CustomerCode)
+	}
+}
+
+// AC-2: SoD — Maker tự duyệt DC01 → 403.
+func TestCustomerHandler_ApproveDC01_SoD_MakerCannotSelfApprove(t *testing.T) {
+	mux, _, svc, _ := setupTestCustomerLane()
+	cust := seedPendingKYC(t, svc, "KHDC01D", "001095888004")
+
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/backoffice/customers/"+cust.CustomerID+"/submit", nil)
+	req.Header.Set("X-User-ID", "1001")
+	req.Header.Set("X-User-Role", "ROLE_MAKER")
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, req)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("submit expected 201, got %d: %s", w.Code, w.Body.String())
+	}
+	txID := mustTxID(t, w)
+
+	// Cùng user 1001 (Maker) tự approve → 403 SoD.
+	apprBody := `{"action":"APPROVED","note":"self"}`
+	req2 := httptest.NewRequest(http.MethodPost, "/api/v1/backoffice/params/approvals/"+txID+"/approve", bytes.NewReader([]byte(apprBody)))
+	req2.Header.Set("X-User-ID", "1001")
+	req2.Header.Set("X-User-Role", "ROLE_MAKER")
+	w2 := httptest.NewRecorder()
+	mux.ServeHTTP(w2, req2)
+	if w2.Code != http.StatusForbidden {
+		t.Fatalf("self-approve expected 403, got %d: %s", w2.Code, w2.Body.String())
+	}
+}
+
+// AC-4: Reject DC01 → flip REJECTED, không push MXV.
+func TestCustomerHandler_RejectDC01_FlipRejected(t *testing.T) {
+	mux, _, svc, _ := setupTestCustomerLane()
+	cust := seedPendingKYC(t, svc, "KHDC01E", "001095888005")
+
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/backoffice/customers/"+cust.CustomerID+"/submit", nil)
+	req.Header.Set("X-User-ID", "1001")
+	req.Header.Set("X-User-Role", "ROLE_MAKER")
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, req)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("submit expected 201, got %d: %s", w.Code, w.Body.String())
+	}
+	txID := mustTxID(t, w)
+
+	// Checker reject.
+	rejBody := `{"action":"REJECTED","reason":"thiếu giấy tờ"}`
+	req2 := httptest.NewRequest(http.MethodPost, "/api/v1/backoffice/params/approvals/"+txID+"/reject", bytes.NewReader([]byte(rejBody)))
+	req2.Header.Set("X-User-ID", "2001")
+	req2.Header.Set("X-User-Role", "ROLE_CHECKER")
+	w2 := httptest.NewRecorder()
+	mux.ServeHTTP(w2, req2)
+	if w2.Code != http.StatusOK {
+		t.Fatalf("reject expected 200, got %d: %s", w2.Code, w2.Body.String())
+	}
+
+	// customer vẫn PENDING_KYC (không push, không revert).
+	detail, err := svc.GetCustomerDetail(httptest.NewRequest(http.MethodGet, "/", nil).Context(), cust.CustomerID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if detail.Customer.Status != string(entity.CustomerStatusPendingKYC) {
+		t.Errorf("customer status after reject: got %s, want PENDING_KYC", detail.Customer.Status)
+	}
+	if strings.HasPrefix(detail.Customer.CustomerCode, "MXV-") {
+		t.Errorf("customer_code should NOT change after reject, got %s", detail.Customer.CustomerCode)
+	}
 }

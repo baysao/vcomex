@@ -54,10 +54,12 @@ const TRANS_LABEL: Record<string, string> = {
   '9999': 'Thêm mới',
   '9998': 'Sửa',
   '9997': 'Xoá',
+  DC01: 'Tạo yêu cầu mở TK lên MXV',
 };
 
 const ENTITY_LABEL: Record<string, string> = {
   CUSTOMER: 'Khách hàng',
+  SUB_ACCOUNT: 'Tài khoản giao dịch',
   ACCOUNT_TYPE: 'Loại hình TK',
   FEE: 'Phí',
   CURRENCY: 'Tỷ giá',

@@ -848,3 +848,71 @@ func TestPgCustomerRepositorySentinelErrors(t *testing.T) {
 		t.Errorf("UpdateStatus phải trả ErrCustomerNotFound sentinel, nhận %v", err)
 	}
 }
+
+// TestAuthorizedPerson_PGVersionGuard kiểm chứng UPDATE version-guard trên PG
+// (09-65): version_id khớp → bump; stale → "version conflict"; id không tồn tại
+// → ErrCustomerNotFound. Mirror UpdateSignature.
+func TestAuthorizedPerson_PGVersionGuard(t *testing.T) {
+	pool := requireCustomerPostgres(t)
+	repo := NewPgCustomerRepository(pool)
+	ctx := context.Background()
+	t.Cleanup(func() { cleanCustomerScope(t, pool) })
+
+	cust := new0922Customer(cust0922Prefix+"AV", "HDSD-0922-AV", "Người Ủy Quyền", "0922000091", "0922av@example.com", "ACTIVE")
+	if err := repo.Create(ctx, cust); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+
+	eff := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+	exp := time.Date(2035, 1, 1, 0, 0, 0, 0, time.UTC)
+	auth := &entity.AuthorizedPerson{
+		CustomerID: cust.CustomerID, IDNumber: "0922000091",
+		FullName: "Người Ủy Quyền", Relationship: "VO",
+		PhoneNumber: "0901234567", Address: "HN",
+		IDIssuePlace: "CA Cầu Giấy", EffectiveDate: &eff, ExpiryDate: &exp,
+	}
+	if err := repo.AddAuthorizedPerson(ctx, auth); err != nil {
+		t.Fatalf("AddAuthorizedPerson: %v", err)
+	}
+	if auth.VersionID != 1 {
+		t.Fatalf("Add phải set version_id=1, nhận %d", auth.VersionID)
+	}
+
+	// Version đúng → bump lên 2.
+	auth.FullName = "Người Ủy Quyền Sửa"
+	if err := repo.UpdateAuthorizedPerson(ctx, auth); err != nil {
+		t.Fatalf("Update version đúng: %v", err)
+	}
+	if auth.VersionID != 2 {
+		t.Fatalf("Update phải bump version lên 2, nhận %d", auth.VersionID)
+	}
+
+	// Stale version → "version conflict" (không phải ErrCustomerNotFound).
+	stale := &entity.AuthorizedPerson{
+		ID: auth.ID, CustomerID: cust.CustomerID, IDNumber: "0922000091",
+		FullName: "Stale", VersionID: 1,
+	}
+	err := repo.UpdateAuthorizedPerson(ctx, stale)
+	if err == nil || err.Error() != "version conflict" {
+		t.Fatalf("Update stale version: got %v, want \"version conflict\"", err)
+	}
+
+	// ID không tồn tại → ErrCustomerNotFound.
+	missing := &entity.AuthorizedPerson{ID: 999999, CustomerID: cust.CustomerID, FullName: "X", VersionID: 1}
+	if err := repo.UpdateAuthorizedPerson(ctx, missing); !errors.Is(err, ErrCustomerNotFound) {
+		t.Fatalf("Update missing id: got %v, want ErrCustomerNotFound", err)
+	}
+
+	// Extended fields còn nguyên sau update (AC-5).
+	got, err := repo.GetAuthorizedPersonsByCustomerID(ctx, cust.CustomerID)
+	if err != nil || len(got) != 1 {
+		t.Fatalf("GetAuthorizedPersons: %v, n=%d", err, len(got))
+	}
+	a := got[0]
+	if a.PhoneNumber != "0901234567" || a.Address != "HN" || a.IDIssuePlace != "CA Cầu Giấy" {
+		t.Fatalf("extended fields bị mất: %+v", a)
+	}
+	if a.EffectiveDate == nil || a.ExpiryDate == nil {
+		t.Fatalf("effective/expiry bị null: %+v", a)
+	}
+}

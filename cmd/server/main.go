@@ -828,6 +828,8 @@ func main() {
 	// 09-53: lane duyệt CUSTOMER 9999/9998/9997 — engine ApplyTransaction
 	// cần repo KH; handler customers cần PCS để submit GD.
 	paramsPCS.SetCustomerRepository(custRepo)
+	// 09-68: lane DC01 — SubmitToMXV qua approval; checker approve → push MXV thật.
+	paramsPCS.SetMXVSubmitter(custService)
 	custHandler.SetApprovalService(paramsPCS)
 	paramsHandler := deliveryhttp.NewParamsHandler(productConfigRepo, paramsGuard, paramsPCS)
 	// Màn RBAC & Audit Trail: đọc chuỗi băm + xác thực toàn vẹn thật (09-28).

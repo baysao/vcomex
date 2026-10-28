@@ -237,18 +237,28 @@ func (r *PgSubAccountRepository) CreateSubAccount(ctx context.Context, subAccoun
 	if subAccount.VersionID == 0 {
 		subAccount.VersionID = 1
 	}
-	// Sử dụng upsert ON CONFLICT như Save (seed chạy lại không nhân bản).
+	// 09-62: account_number phải tham chiếu trading_accounts.account_number.
+	// Nếu caller gửi rỗng / không tồn tại (vd. customer_code rỗng ở dev),
+	// tự resolve về trading account đầu tiên của khách hàng thay vì để FK nổ.
+	if subAccount.AccountNumber == "" || !tradingAccountExists(ctx, r.pool, subAccount.AccountNumber) {
+		if resolved, err := firstTradingAccountByCustomer(ctx, r.pool, subAccount.CustomerID); err == nil && resolved != "" {
+			subAccount.AccountNumber = resolved
+		} else {
+			return fmt.Errorf("không tìm thấy tài khoản giao dịch của khách hàng %s", subAccount.CustomerID)
+		}
+	}
 	const query = `INSERT INTO sub_accounts
-		(sub_account_no, account_number, sub_account_type, account_type_id,
+		(customer_id, sub_account_no, account_number, sub_account_type, account_type_id,
 		 fee_scheme_id, cash_balance_tvkd, cash_balance_mxv,
 		 pending_deposit_mxv, pending_withdraw_mxv, pending_withdraw_bank,
 		 version_id, status,
 		 mxv_account_type_id, mxv_safe_ratio, mxv_liquidation_ratio, mxv_warning_ratio,
 		 sub_account_name, margin_group, limit_group,
 		 safe_ratio, warning_ratio, liquidation_ratio, closed_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,
-			$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,
+			$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)
 		ON CONFLICT (sub_account_no) DO UPDATE SET
+			customer_id = EXCLUDED.customer_id,
 			account_number = EXCLUDED.account_number,
 			sub_account_type = EXCLUDED.sub_account_type,
 			account_type_id = EXCLUDED.account_type_id,
@@ -273,6 +283,7 @@ func (r *PgSubAccountRepository) CreateSubAccount(ctx context.Context, subAccoun
 			closed_at = EXCLUDED.closed_at,
 			updated_at = clock_timestamp()`
 	_, err := r.pool.Exec(ctx, query,
+		nullIfEmpty(subAccount.CustomerID),
 		subAccount.SubAccountNo,
 		subAccount.AccountNumber,
 		string(subAccount.SubAccountType),
@@ -404,4 +415,19 @@ func nullableTime(t *time.Time) any {
 		return nil
 	}
 	return *t
+}
+
+func tradingAccountExists(ctx context.Context, pool *pgxpool.Pool, accountNumber string) bool {
+	var n int
+	err := pool.QueryRow(ctx, `SELECT count(*) FROM trading_accounts WHERE account_number = $1`, accountNumber).Scan(&n)
+	return err == nil && n > 0
+}
+
+func firstTradingAccountByCustomer(ctx context.Context, pool *pgxpool.Pool, customerID string) (string, error) {
+	var acc string
+	err := pool.QueryRow(ctx, `SELECT account_number FROM trading_accounts WHERE customer_id = $1 ORDER BY account_number LIMIT 1`, customerID).Scan(&acc)
+	if err != nil {
+		return "", err
+	}
+	return acc, nil
 }

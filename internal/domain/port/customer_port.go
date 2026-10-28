@@ -40,16 +40,13 @@ type CustomerRepository interface {
 
 	RegisterCommodity(ctx context.Context, reg *entity.CommodityRegistration) error
 	GetCommodityRegistrationsByCustomerID(ctx context.Context, customerID string) ([]*entity.CommodityRegistration, error)
-	GetTradingTermsByCustomerID(ctx context.Context, customerID string) ([]*entity.TradingTerm, error)
 
 	// 09-61: ghi chi tiết tab (Create + PUT full-replace — delete-all rồi insert lại).
-	AddTradingTerm(ctx context.Context, term *entity.TradingTerm) error
 	AddSmsEmail(ctx context.Context, sms *entity.SmsEmail) error
 	DeleteDocumentsByCustomerID(ctx context.Context, customerID string) error
 	DeleteBankAccountsByCustomerID(ctx context.Context, customerID string) error
 	DeleteAuthorizedPersonsByCustomerID(ctx context.Context, customerID string) error
 	DeleteCommodityRegistrationsByCustomerID(ctx context.Context, customerID string) error
-	DeleteTradingTermsByCustomerID(ctx context.Context, customerID string) error
 	DeleteSmsEmailsByCustomerID(ctx context.Context, customerID string) error
 
 	// 09-54: chữ ký + SMS/Email — full CRUD sub-entity.

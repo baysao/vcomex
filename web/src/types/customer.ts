@@ -33,8 +33,15 @@ export interface AuthorizedPerson {
   id_number: string;
   id_type: string;
   relationship: string;
-  authorization_scope: string;
+  // 09-65: mở rộng 3 → 9 field theo HDSD (bỏ authorization_scope khỏi form).
+  customer_code_ref?: string;
   phone_number?: string;
+  address?: string;
+  id_issue_place?: string;
+  id_issue_date?: string;
+  effective_date?: string;
+  expiry_date?: string;
+  version_id?: number;
 }
 
 export interface OnlineService {

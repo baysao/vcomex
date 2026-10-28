@@ -660,6 +660,8 @@ select:focus {
 .bo-crumb a { color: var(--text-muted, #707a8a); text-decoration: none; }
 .bo-crumb .cur { color: var(--primary, #fcd535); font-weight: 500; }
 .bo-center-text { text-align: center; }
+/* 09-66: reset UA style của <fieldset disabled> (màn Xem KH) — không border/padding thừa. */
+.bo-fs-flat { border: 0; margin: 0; padding: 0; min-width: 0; display: contents; }
 .bo-table .nowrap { white-space: nowrap; }
 
 .bo-ok-text { font-size: 14px; font-weight: 700; color: var(--trading-up, #0ecb81); }

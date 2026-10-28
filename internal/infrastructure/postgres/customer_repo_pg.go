@@ -761,20 +761,31 @@ func (r *PgCustomerRepository) GetAuthorizedPersonsByCustomerID(ctx context.Cont
 }
 
 func (r *PgCustomerRepository) UpdateAuthorizedPerson(ctx context.Context, auth *entity.AuthorizedPerson) error {
+	// Version-guard (09-65): chỉ bump khi version_id khớp; version_id=0 bỏ guard.
 	const query = `UPDATE customer_authorized_persons SET
 		id_number=$3, customer_code_ref=$4, full_name=$5, relationship=$6,
 		phone_number=$7, address=$8, id_issue_place=$9, id_issue_date=$10,
 		effective_date=$11, expiry_date=$12, version_id=version_id+1
 		WHERE id=$1 AND customer_id=$2
+		  AND ($13::bigint IS NULL OR version_id=$13)
 		RETURNING version_id`
 	err := r.pool.QueryRow(ctx, query,
 		auth.ID, auth.CustomerID, auth.IDNumber,
 		nullIfEmpty(auth.CustomerCodeRef), auth.FullName, nullIfEmpty(auth.Relationship),
 		nullIfEmpty(auth.PhoneNumber), nullIfEmpty(auth.Address), nullIfEmpty(auth.IDIssuePlace),
 		nullTimePtr(auth.IDIssueDate), nullTimePtr(auth.EffectiveDate), nullTimePtr(auth.ExpiryDate),
+		nullIfZeroInt64(auth.VersionID),
 	).Scan(&auth.VersionID)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
+			// Phân biệt 404 (dòng chưa có) vs 409 (version lệch) cho handler map đúng.
+			var exists bool
+			if e := r.pool.QueryRow(ctx,
+				`SELECT EXISTS(SELECT 1 FROM customer_authorized_persons WHERE id=$1 AND customer_id=$2)`,
+				auth.ID, auth.CustomerID,
+			).Scan(&exists); e == nil && exists {
+				return errors.New("version conflict")
+			}
 			return ErrCustomerNotFound
 		}
 		return err
@@ -1163,29 +1174,6 @@ func (r *PgCustomerRepository) DeleteSMSEmailReg(ctx context.Context, customerID
 	return nil
 }
 
-// GetTradingTermsByCustomerID lấy danh sách điều khoản giao dịch (mới - 17_01).
-func (r *PgCustomerRepository) GetTradingTermsByCustomerID(ctx context.Context, customerID string) ([]*entity.TradingTerm, error) {
-	const query = `SELECT id, customer_id, agreed_terms, agreed_privacy, agreed_mxv_sharing, effective_date, expiry_date, version_id, created_at, updated_at FROM customer_trading_terms WHERE customer_id = $1 ORDER BY id`
-	rows, err := r.pool.Query(ctx, query, customerID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var results []*entity.TradingTerm
-	for rows.Next() {
-		t, err := scanTradingTerm(rows)
-		if err != nil {
-			return nil, err
-		}
-		results = append(results, t)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return results, nil
-}
-
 // GetSmsEmailsByCustomerID lấy danh sách đăng ký SMS/Email (mới - 17_03).
 func (r *PgCustomerRepository) GetSmsEmailsByCustomerID(ctx context.Context, customerID string) ([]*entity.SmsEmail, error) {
 	const query = `SELECT id, customer_id, channel, template_code, recipient, content, is_active, version_id, created_at, updated_at FROM customer_sms_email WHERE customer_id = $1 ORDER BY id`
@@ -1210,24 +1198,6 @@ func (r *PgCustomerRepository) GetSmsEmailsByCustomerID(ctx context.Context, cus
 }
 
 // --- 09-61: ghi chi tiết tab — Create + delete-all (PUT full-replace) ---------
-
-func (r *PgCustomerRepository) AddTradingTerm(ctx context.Context, term *entity.TradingTerm) error {
-	if strings.TrimSpace(term.ID) == "" {
-		term.ID = fmt.Sprintf("TT-%d", time.Now().UnixNano())
-	}
-	const query = `INSERT INTO customer_trading_terms
-		(id, customer_id, agreed_terms, agreed_privacy, agreed_mxv_sharing,
-		 effective_date, expiry_date, version_id)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,COALESCE(NULLIF($8,0),1))
-		RETURNING created_at, updated_at, version_id`
-	return r.pool.QueryRow(ctx, query,
-		term.ID, term.CustomerID,
-		term.AgreedTerms, term.AgreedPrivacy, term.AgreedMxvSharing,
-		dateArg(derefTime(term.EffectiveDate)),
-		dateArg(derefTime(term.ExpiryDate)),
-		term.VersionID,
-	).Scan(&term.CreatedAt, &term.UpdatedAt, &term.VersionID)
-}
 
 func (r *PgCustomerRepository) AddSmsEmail(ctx context.Context, sms *entity.SmsEmail) error {
 	if strings.TrimSpace(sms.ID) == "" {
@@ -1261,11 +1231,6 @@ func (r *PgCustomerRepository) DeleteAuthorizedPersonsByCustomerID(ctx context.C
 
 func (r *PgCustomerRepository) DeleteCommodityRegistrationsByCustomerID(ctx context.Context, customerID string) error {
 	_, err := r.pool.Exec(ctx, `DELETE FROM customer_commodity_registrations WHERE customer_id = $1`, customerID)
-	return err
-}
-
-func (r *PgCustomerRepository) DeleteTradingTermsByCustomerID(ctx context.Context, customerID string) error {
-	_, err := r.pool.Exec(ctx, `DELETE FROM customer_trading_terms WHERE customer_id = $1`, customerID)
 	return err
 }
 

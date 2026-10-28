@@ -1,9 +1,9 @@
 'use client';
 
-import React from 'react';
+import React, { Suspense } from 'react';
 import { useRouter } from 'next/navigation';
 import CustomerForm, { commoditiesFromCodes, type CustomerFormData } from '@/app/backoffice/customers/edit/CustomerForm';
-import { createCustomer, uploadDocument, addSignature, toEntityDocuments, tradingTermsOut, type CreateCustomerInput } from '@/lib/customersApi';
+import { createCustomer, uploadDocument, addSignature, toEntityDocuments, toEntityAuthPersons, createSubAccount, type CreateCustomerInput } from '@/lib/customersApi';
 import { getStoredSession } from '@/lib/authApi';
 
 const toApiDate = (value: string): string | undefined => {
@@ -43,9 +43,8 @@ export default function CreateCustomerPage() {
       // 09-61: chi tiết các tab persist cùng lúc tạo.
       documents: toEntityDocuments(data.documents),
       bank_accounts: data.bankAccounts,
-      auth_persons: data.authPersons,
+      auth_persons: toEntityAuthPersons(data.authPersons),
       commodities: commoditiesFromCodes(data.selectedCommodities),
-      trading_terms: tradingTermsOut(data.tradingTerms),
       sms_email: data.smsEmails,
     };
 
@@ -57,15 +56,36 @@ export default function CreateCustomerPage() {
       const up = await uploadDocument(created.customer_id, sig.file, 'SIGNATURE', userId);
       await addSignature(created.customer_id, { image_url: up.url }, userId);
     }
+    // 09-62 D2: flush local buffer tiểu khoản sau khi KH tạo xong.
+    // Lỗi 1 dòng không chặn dòng khác; summary hiển thị qua successMessage.
+    if ('customer_id' in created && data.subAccounts.length > 0) {
+      let ok = 0;
+      const errs: string[] = [];
+      for (const row of data.subAccounts) {
+        try {
+          await createSubAccount(created.customer_id, row, userId);
+          ok++;
+        } catch (e) {
+          errs.push(e instanceof Error ? e.message : String(e));
+        }
+      }
+      if (errs.length > 0) {
+        console.warn('Flush tiểu khoản thất bại một phần:', errs);
+      }
+      console.info(`Đã tạo ${ok}/${data.subAccounts.length} tiểu khoản.`);
+    }
     setTimeout(() => {
       router.push('/backoffice/customers');
     }, 1500);
   };
 
+  // useSearchParams (CustomerForm ?tab=) bắt buộc Suspense boundary.
   return (
-    <CustomerForm
-      onSave={handleSave}
-      successMessage="Tạo mới hồ sơ khách hàng thành công! Trạng thái hồ sơ: CHỜ DUYỆT KYC (Maker-Checker)."
-    />
+    <Suspense fallback={null}>
+      <CustomerForm
+        onSave={handleSave}
+        successMessage="Tạo mới hồ sơ khách hàng thành công! Trạng thái hồ sơ: CHỜ DUYỆT KYC (Maker-Checker)."
+      />
+    </Suspense>
   );
 }
