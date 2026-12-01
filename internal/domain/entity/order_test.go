@@ -14,7 +14,7 @@ func TestOrder_LifecycleAndTransitions(t *testing.T) {
 		1001,
 		"cl-ord-001",
 		"045C000123-1",
-		"ZLEK25",
+		"ZLEK26",
 		SideBuy,
 		OrderTypeLO,
 		price,
@@ -67,15 +67,15 @@ func TestOrder_ValidationInvariants(t *testing.T) {
 	price := decimal.RequireFromString("62.5000")
 
 	// Invalid quantity <= 0
-	_, err := NewOrder(1, "cl-1", "sub-1", "ZLEK25", SideBuy, OrderTypeLO, price, 0)
+	_, err := NewOrder(1, "cl-1", "sub-1", "ZLEK26", SideBuy, OrderTypeLO, price, 0)
 	assert.ErrorIs(t, err, ErrInvalidOrderQuantity)
 
 	// Invalid price for limit order
-	_, err = NewOrder(1, "cl-1", "sub-1", "ZLEK25", SideBuy, OrderTypeLO, decimal.Zero, 5)
+	_, err = NewOrder(1, "cl-1", "sub-1", "ZLEK26", SideBuy, OrderTypeLO, decimal.Zero, 5)
 	assert.ErrorIs(t, err, ErrInvalidOrderPrice)
 
 	// Rejection
-	ord, err := NewOrder(2, "cl-2", "sub-1", "ZLEK25", SideSell, OrderTypeMKT, decimal.Zero, 5)
+	ord, err := NewOrder(2, "cl-2", "sub-1", "ZLEK26", SideSell, OrderTypeMKT, decimal.Zero, 5)
 	require.NoError(t, err)
 	err = ord.Reject("Pre-trade risk failed: margin insufficient")
 	require.NoError(t, err)
@@ -86,38 +86,38 @@ func TestOrder_ValidationInvariants(t *testing.T) {
 
 func TestOrder_SetConditional(t *testing.T) {
 	// LO không hỗ trợ stop price
-	lo, err := NewOrder(1, "cl-1", "sub-1", "ZLEK25", SideBuy, OrderTypeLO, decimal.NewFromInt(62), 5)
+	lo, err := NewOrder(1, "cl-1", "sub-1", "ZLEK26", SideBuy, OrderTypeLO, decimal.NewFromInt(62), 5)
 	require.NoError(t, err)
 	err = lo.SetConditional(decimal.NewFromInt(60))
 	assert.ErrorIs(t, err, ErrInvalidOrderStateTransition)
 
 	// STP stop <= 0 → lỗi
-	stp, err := NewOrder(2, "cl-2", "sub-1", "ZLEK25", SideBuy, OrderTypeSTP, decimal.Zero, 5)
+	stp, err := NewOrder(2, "cl-2", "sub-1", "ZLEK26", SideBuy, OrderTypeSTP, decimal.Zero, 5)
 	require.NoError(t, err)
 	err = stp.SetConditional(decimal.Zero)
 	assert.ErrorIs(t, err, ErrInvalidStopPrice)
 
 	// STL Mua: price < stop → lỗi (ma trận §4)
-	stlBuy, err := NewOrder(3, "cl-3", "sub-1", "ZLEK25", SideBuy, OrderTypeSTL, decimal.NewFromInt(45), 5)
+	stlBuy, err := NewOrder(3, "cl-3", "sub-1", "ZLEK26", SideBuy, OrderTypeSTL, decimal.NewFromInt(45), 5)
 	require.NoError(t, err)
 	err = stlBuy.SetConditional(decimal.NewFromInt(47))
 	assert.ErrorIs(t, err, ErrInvalidStopPrice)
 
 	// STL Bán: price > stop → lỗi (ma trận §4)
-	stlSell, err := NewOrder(4, "cl-4", "sub-1", "ZLEK25", SideSell, OrderTypeSTL, decimal.NewFromInt(45), 5)
+	stlSell, err := NewOrder(4, "cl-4", "sub-1", "ZLEK26", SideSell, OrderTypeSTL, decimal.NewFromInt(45), 5)
 	require.NoError(t, err)
 	err = stlSell.SetConditional(decimal.NewFromInt(43))
 	assert.ErrorIs(t, err, ErrInvalidStopPrice)
 
 	// STP hợp lệ → StopPrice gán đúng
-	stpOK, err := NewOrder(5, "cl-5", "sub-1", "ZLEK25", SideBuy, OrderTypeSTP, decimal.Zero, 5)
+	stpOK, err := NewOrder(5, "cl-5", "sub-1", "ZLEK26", SideBuy, OrderTypeSTP, decimal.Zero, 5)
 	require.NoError(t, err)
 	require.NoError(t, stpOK.SetConditional(decimal.NewFromInt(47)))
 	require.NotNil(t, stpOK.StopPrice)
 	assert.True(t, stpOK.StopPrice.Equal(decimal.NewFromInt(47)))
 
 	// STL Mua hợp lệ: price 48 >= stop 47
-	stlOK, err := NewOrder(6, "cl-6", "sub-1", "ZLEK25", SideBuy, OrderTypeSTL, decimal.NewFromInt(48), 5)
+	stlOK, err := NewOrder(6, "cl-6", "sub-1", "ZLEK26", SideBuy, OrderTypeSTL, decimal.NewFromInt(48), 5)
 	require.NoError(t, err)
 	require.NoError(t, stlOK.SetConditional(decimal.NewFromInt(47)))
 	require.NotNil(t, stlOK.StopPrice)

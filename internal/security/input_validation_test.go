@@ -13,7 +13,7 @@ import (
 func TestValidateID_Valid(t *testing.T) {
 	valid := []string{
 		"045C100001-1",          // sub_account_no (dev seed)
-		"ZLEK25",                // contract_code
+		"ZLEK26",                // contract_code
 		"RAM-1-3-1690000000000", // client_order_id k6 ramp
 		"SPK-1-0-1690000000000", // client_order_id k6 spike
 		"K6-U-1",                // X-User-ID k6

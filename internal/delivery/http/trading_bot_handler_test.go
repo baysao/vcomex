@@ -32,7 +32,7 @@ func newTBHandlerRig(t *testing.T) (*TradingBotHandler, *security.TokenIssuer, *
 		t.Fatalf("seed sub: %v", err)
 	}
 	ct := &entity.Contract{
-		ContractCode: "ZLEK25", CommodityCode: "ZLE", ContractName: "Dau dau tuong K25",
+		ContractCode: "ZLEK26", CommodityCode: "ZLE", ContractName: "Dau dau tuong K25",
 		ExpiryMonth: 5, ExpiryYear: 2026,
 		RefPrice:        decimal.RequireFromString("62.5000"),
 		CeilingPrice:    decimal.RequireFromString("65.0000"),
@@ -58,9 +58,9 @@ func newTBHandlerRig(t *testing.T) (*TradingBotHandler, *security.TokenIssuer, *
 	return h, issuer, mux
 }
 
-const tbSnowBody = `{"sub_account_no":"045C000123-1","type":"snowball","symbol":"ZLEK25","direction":"BUY","leverage_x":5,"params":{"side":"BUY","ratioPct":"20","leverageX":5,"amount":"200.00","autoClose":true},"capital":"500.00"}`
+const tbSnowBody = `{"sub_account_no":"045C000123-1","type":"snowball","symbol":"ZLEK26","direction":"BUY","leverage_x":5,"params":{"side":"BUY","ratioPct":"20","leverageX":5,"amount":"200.00","autoClose":true},"capital":"500.00"}`
 
-const tbGridBody = `{"sub_account_no":"045C000123-1","type":"futures-grid","symbol":"ZLEK25","direction":"Neutral","leverage_x":5,"params":{"lower":"55","upper":"65","n":10,"arithmetic":true,"capital":"1000","trailingUp":false,"takeProfitPct":"0","stopLossPct":"0","sellAllAtStop":false},"capital":"1000"}`
+const tbGridBody = `{"sub_account_no":"045C000123-1","type":"futures-grid","symbol":"ZLEK26","direction":"Neutral","leverage_x":5,"params":{"lower":"55","upper":"65","n":10,"arithmetic":true,"capital":"1000","trailingUp":false,"takeProfitPct":"0","stopLossPct":"0","sellAllAtStop":false},"capital":"1000"}`
 
 func tbDecodeData(t *testing.T, body string) map[string]any {
 	t.Helper()

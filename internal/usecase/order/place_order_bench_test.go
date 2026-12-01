@@ -40,7 +40,7 @@ func BenchmarkPlaceOrder(b *testing.B) {
 	}
 
 	contract := &entity.Contract{
-		ContractCode:    "ZLEK25",
+		ContractCode:    "ZLEK26",
 		CommodityCode:   "ZLE",
 		ExpiryMonth:     5,
 		ExpiryYear:      2026,
@@ -79,7 +79,7 @@ func BenchmarkPlaceOrder(b *testing.B) {
 			OrderID:       n,
 			ClientOrderID: fmt.Sprintf("BENCH-%d", n),
 			SubAccountNo:  "045C000123-1",
-			ContractCode:  "ZLEK25",
+			ContractCode:  "ZLEK26",
 			Side:          entity.SideBuy,
 			OrderType:     entity.OrderTypeLO,
 			Price:         decimal.RequireFromString("62.5000"),

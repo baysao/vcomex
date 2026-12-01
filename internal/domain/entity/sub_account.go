@@ -233,3 +233,14 @@ func (s *SubAccount) CheckVersion(expected int64) error {
 	}
 	return nil
 }
+
+// SubAccountWithCustomer: 09-69 — DTO listing tiểu khoản kèm thông tin khách
+// hàng cho trang Nộp Sở MXV (15 cột theo mockup HDSD §2.3.2).
+type SubAccountWithCustomer struct {
+	SubAccount
+	CustomerCode   string `json:"customer_code"`
+	FullName       string `json:"full_name"`
+	CustomerType   string `json:"customer_type"`
+	CustomerStatus string `json:"customer_status"`
+	IDNumber       string `json:"id_number"`
+}

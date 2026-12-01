@@ -28,7 +28,7 @@ func TestCopyHandler_EndToEnd(t *testing.T) {
 	followerA := botToken(t, issuer, "8", InvestorRoleClaim)
 
 	w := botPost(t, mux, "/api/v1/trading/copy/masters", maker,
-		`{"master_id":"M1","owner_sub_no":"045C000123-1","strategy_id":"GRID-ARITH","symbol":"ZLEK25"}`)
+		`{"master_id":"M1","owner_sub_no":"045C000123-1","strategy_id":"GRID-ARITH","symbol":"ZLEK26"}`)
 	if w.Code != http.StatusOK {
 		t.Fatalf("submit: %d %s", w.Code, w.Body.String())
 	}
@@ -80,7 +80,7 @@ func TestCopyHandler_EndToEnd(t *testing.T) {
 	}
 
 	w = botPost(t, mux, "/api/v1/trading/copy/publish", maker,
-		`{"master_intent_id":"MI-1","master_id":"M1","owner_sub_no":"045C000123-1","contract_code":"ZLEK25","side":"BUY","master_lots":50,"master_price":"60","master_equity":"50000"}`)
+		`{"master_intent_id":"MI-1","master_id":"M1","owner_sub_no":"045C000123-1","contract_code":"ZLEK26","side":"BUY","master_lots":50,"master_price":"60","master_equity":"50000"}`)
 	if w.Code != http.StatusOK {
 		t.Fatalf("publish: %d %s", w.Code, w.Body.String())
 	}
@@ -171,7 +171,7 @@ func TestCopyHandler_MySubscriptions(t *testing.T) {
 	followerA := botToken(t, issuer, "8", InvestorRoleClaim)
 
 	w := botPost(t, mux, "/api/v1/trading/copy/masters", maker,
-		`{"master_id":"M1","owner_sub_no":"045C000123-1","strategy_id":"S","symbol":"ZLEK25"}`)
+		`{"master_id":"M1","owner_sub_no":"045C000123-1","strategy_id":"S","symbol":"ZLEK26"}`)
 	if w.Code != http.StatusOK {
 		t.Fatalf("submit: %d %s", w.Code, w.Body.String())
 	}
@@ -244,17 +244,17 @@ func TestCopyHandler_MasterProfile(t *testing.T) {
 	checker := botToken(t, issuer, "7", InvestorRoleClaim)
 
 	w := botPost(t, mux, "/api/v1/trading/copy/masters", maker,
-		`{"master_id":"MP1","owner_sub_no":"045C000123-1","strategy_id":"S","symbol":"ZLEK25","nickname":"ProTrader","intro":"day-trading","visibility":"PRIVATE"}`)
+		`{"master_id":"MP1","owner_sub_no":"045C000123-1","strategy_id":"S","symbol":"ZLEK26","nickname":"ProTrader","intro":"day-trading","visibility":"PRIVATE"}`)
 	if w.Code != http.StatusOK {
 		t.Fatalf("submit profile: %d %s", w.Code, w.Body.String())
 	}
 	w = botPost(t, mux, "/api/v1/trading/copy/masters", maker,
-		`{"master_id":"MP2","owner_sub_no":"045C000123-1","symbol":"ZLEK25","nickname":"A"}`)
+		`{"master_id":"MP2","owner_sub_no":"045C000123-1","symbol":"ZLEK26","nickname":"A"}`)
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("nickname 1 ký tự phải 400, nhận %d %s", w.Code, w.Body.String())
 	}
 	w = botPost(t, mux, "/api/v1/trading/copy/masters", maker,
-		`{"master_id":"MP1","owner_sub_no":"045C000123-1","symbol":"ZLEK25"}`)
+		`{"master_id":"MP1","owner_sub_no":"045C000123-1","symbol":"ZLEK26"}`)
 	if w.Code != http.StatusConflict {
 		t.Fatalf("trùng phải 409, nhận %d %s", w.Code, w.Body.String())
 	}
@@ -323,7 +323,7 @@ func TestCopyHandler_LeaderboardMetrics(t *testing.T) {
 	followerA := botToken(t, issuer, "8", InvestorRoleClaim)
 
 	w := botPost(t, mux, "/api/v1/trading/copy/masters", maker,
-		`{"master_id":"M1","owner_sub_no":"045C000123-1","strategy_id":"S","symbol":"ZLEK25"}`)
+		`{"master_id":"M1","owner_sub_no":"045C000123-1","strategy_id":"S","symbol":"ZLEK26"}`)
 	if w.Code != http.StatusOK {
 		t.Fatalf("submit: %d %s", w.Code, w.Body.String())
 	}
@@ -381,7 +381,7 @@ func newCopyHandlerRig(t *testing.T, stores *copy.MemStores) (*CopyHandler, *sec
 		}
 	}
 	if err := contractRepo.Save(ctx, &entity.Contract{
-		ContractCode: "ZLEK25", CommodityCode: "ZLE", ContractName: "Dau dau tuong K25",
+		ContractCode: "ZLEK26", CommodityCode: "ZLE", ContractName: "Dau dau tuong K25",
 		ExpiryMonth: 5, ExpiryYear: 2026,
 		RefPrice:        decimal.RequireFromString("62.5000"),
 		CeilingPrice:    decimal.RequireFromString("65.0000"),

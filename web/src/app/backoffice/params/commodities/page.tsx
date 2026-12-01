@@ -48,6 +48,8 @@ const COMMODITY_GROUPS = [
 /** 10 sở giao dịch (đặc tả nghiệp vụ). */
 const COMMODITY_EXCHANGES = [
   'CBOT', 'ICE EU', 'ICE SGX', 'NYMEX', 'COMEX', 'SGX', 'LME', 'ICE US', 'TOCOM', 'BMDX',
+  // Mã sàn MXV công bố (18_01): ACM, OSE, ICEEU, ICEUS.
+  'ACM', 'OSE', 'ICEEU', 'ICEUS',
 ] as const;
 
 /** 4 loại tiền gốc (đặc tả nghiệp vụ). */

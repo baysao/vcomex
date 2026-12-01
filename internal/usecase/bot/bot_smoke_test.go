@@ -41,7 +41,7 @@ func TestBotPaperSmoke_EndToEnd(t *testing.T) {
 	// 3. Paper place: venue 0 call, SENT/PAPER-.
 	out, err := placeUC.Execute(ctx, order.PlaceOrderInput{
 		OrderID: 99001, ClientOrderID: "CL-SMOKE-01",
-		SubAccountNo: "045C000123-1", ContractCode: "ZLEK25",
+		SubAccountNo: "045C000123-1", ContractCode: "ZLEK26",
 		Side: entity.SideBuy, OrderType: entity.OrderTypeLO,
 		Price: decimal.RequireFromString("62.5000"), Quantity: 1, Paper: true,
 	})
@@ -100,7 +100,7 @@ func seedSubAndContract(t *testing.T, ctx context.Context, subRepo *inmemory.InM
 		t.Fatalf("seed sub: %v", err)
 	}
 	ct := &entity.Contract{
-		ContractCode: "ZLEK25", CommodityCode: "ZLE",
+		ContractCode: "ZLEK26", CommodityCode: "ZLE",
 		ContractName: "Dầu đậu tương K25",
 		ExpiryMonth:  5, ExpiryYear: 2026,
 		RefPrice:        decimal.RequireFromString("62.5000"),

@@ -62,7 +62,7 @@ func newCopyRig(t *testing.T) (*copy.CopyService, *inmemory.InMemoryOrderReposit
 		}
 	}
 	if err := contractRepo.Save(ctx, &entity.Contract{
-		ContractCode: "ZLEK25", CommodityCode: "ZLE", ContractName: "Dau dau tuong K25",
+		ContractCode: "ZLEK26", CommodityCode: "ZLE", ContractName: "Dau dau tuong K25",
 		ExpiryMonth: 5, ExpiryYear: 2026,
 		RefPrice:        decimal.RequireFromString("62.5000"),
 		CeilingPrice:    decimal.RequireFromString("65.0000"),
@@ -85,7 +85,7 @@ func newCopyRig(t *testing.T) (*copy.CopyService, *inmemory.InMemoryOrderReposit
 func submitApprove(t *testing.T, svc *copy.CopyService, maker, checker string) {
 	t.Helper()
 	ctx := context.Background()
-	if _, err := svc.SubmitMaster(ctx, "M1", "045C000123-1", "GRID-ARITH", "ZLEK25", maker); err != nil {
+	if _, err := svc.SubmitMaster(ctx, "M1", "045C000123-1", "GRID-ARITH", "ZLEK26", maker); err != nil {
 		t.Fatalf("SubmitMaster: %v", err)
 	}
 	if _, err := svc.ApproveMaster(ctx, "M1", checker); err != nil {
@@ -98,7 +98,7 @@ func submitApprove(t *testing.T, svc *copy.CopyService, maker, checker string) {
 func TestCopy_ApproveSoD(t *testing.T) {
 	svc, _, _ := newCopyRig(t)
 	ctx := context.Background()
-	if _, err := svc.SubmitMaster(ctx, "M1", "045C000123-1", "GRID-ARITH", "ZLEK25", "maker-1"); err != nil {
+	if _, err := svc.SubmitMaster(ctx, "M1", "045C000123-1", "GRID-ARITH", "ZLEK26", "maker-1"); err != nil {
 		t.Fatalf("SubmitMaster: %v", err)
 	}
 	if _, err := svc.ApproveMaster(ctx, "M1", "maker-1"); err == nil {
@@ -138,7 +138,7 @@ func TestCopy_ListFollowerSubs(t *testing.T) {
 	svc := copy.NewCopyService(stores, stores, stores, stores, placeUC, cancelUC, orderRepo,
 		security.NewRBACGuard(nil), &copyAlerter{}, 1, 1)
 	submitApprove(t, svc, "maker-1", "checker-9")
-	if _, err := svc.SubmitMaster(ctx, "M2", "045C000123-1", "GRID-ARITH", "ZLEK25", "maker-1"); err != nil {
+	if _, err := svc.SubmitMaster(ctx, "M2", "045C000123-1", "GRID-ARITH", "ZLEK26", "maker-1"); err != nil {
 		t.Fatalf("SubmitMaster M2: %v", err)
 	}
 	if _, err := svc.ApproveMaster(ctx, "M2", "checker-9"); err != nil {
@@ -201,7 +201,7 @@ func TestCopy_ListFollowerSubs(t *testing.T) {
 func TestCopy_SubscribeNeedsApproval(t *testing.T) {
 	svc, _, _ := newCopyRig(t)
 	ctx := context.Background()
-	if _, err := svc.SubmitMaster(ctx, "M1", "045C000123-1", "GRID-ARITH", "ZLEK25", "maker-1"); err != nil {
+	if _, err := svc.SubmitMaster(ctx, "M1", "045C000123-1", "GRID-ARITH", "ZLEK26", "maker-1"); err != nil {
 		t.Fatalf("SubmitMaster: %v", err)
 	}
 	err := svc.Subscribe(ctx, &copy.CopySubscription{ID: "S1", MasterID: "M1",
@@ -227,7 +227,7 @@ func TestCopy_FanOutRatioFixed(t *testing.T) {
 		}
 	}
 	rep, err := svc.FanOut(ctx, copy.MasterFillEvent{
-		MasterIntentID: "MI-1", MasterID: "M1", ContractCode: "ZLEK25",
+		MasterIntentID: "MI-1", MasterID: "M1", ContractCode: "ZLEK26",
 		Side: entity.SideBuy, MasterLots: 50, MasterPrice: d("60"), MasterEquity: d("50000"),
 	})
 	if err != nil {
@@ -257,7 +257,7 @@ func TestCopy_FanOutRatioFixed(t *testing.T) {
 	}
 	// Fan-out lại cùng intent ⇒ idempotent, không đặt thêm.
 	rep2, err := svc.FanOut(ctx, copy.MasterFillEvent{
-		MasterIntentID: "MI-1", MasterID: "M1", ContractCode: "ZLEK25",
+		MasterIntentID: "MI-1", MasterID: "M1", ContractCode: "ZLEK26",
 		Side: entity.SideBuy, MasterLots: 50, MasterPrice: d("60"), MasterEquity: d("50000"),
 	})
 	if err != nil {
@@ -282,7 +282,7 @@ func TestCopy_SlippagePauseAt3(t *testing.T) {
 		t.Fatalf("Subscribe: %v", err)
 	}
 	if _, err := svc.FanOut(ctx, copy.MasterFillEvent{
-		MasterIntentID: "MI-1", MasterID: "M1", ContractCode: "ZLEK25",
+		MasterIntentID: "MI-1", MasterID: "M1", ContractCode: "ZLEK26",
 		Side: entity.SideBuy, MasterLots: 50, MasterPrice: d("60"), MasterEquity: d("50000"),
 	}); err != nil {
 		t.Fatalf("FanOut: %v", err)
@@ -307,7 +307,7 @@ func TestCopy_SlippagePauseAt3(t *testing.T) {
 	}
 	// paused ⇒ intent mới không mở leg mới cho sub này.
 	rep, err := svc.FanOut(ctx, copy.MasterFillEvent{
-		MasterIntentID: "MI-2", MasterID: "M1", ContractCode: "ZLEK25",
+		MasterIntentID: "MI-2", MasterID: "M1", ContractCode: "ZLEK26",
 		Side: entity.SideBuy, MasterLots: 50, MasterPrice: d("60"), MasterEquity: d("50000"),
 	})
 	if err != nil {
@@ -330,7 +330,7 @@ func TestCopy_CancelPropagatesAndCSL(t *testing.T) {
 		t.Fatalf("Subscribe: %v", err)
 	}
 	if _, err := svc.FanOut(ctx, copy.MasterFillEvent{
-		MasterIntentID: "MI-1", MasterID: "M1", ContractCode: "ZLEK25",
+		MasterIntentID: "MI-1", MasterID: "M1", ContractCode: "ZLEK26",
 		Side: entity.SideBuy, MasterLots: 50, MasterPrice: d("60"), MasterEquity: d("50000"),
 	}); err != nil {
 		t.Fatalf("FanOut: %v", err)
@@ -356,7 +356,7 @@ func TestCopy_CancelPropagatesAndCSL(t *testing.T) {
 	}
 	_ = n
 	rep, err := svc.FanOut(ctx, copy.MasterFillEvent{
-		MasterIntentID: "MI-3", MasterID: "M1", ContractCode: "ZLEK25",
+		MasterIntentID: "MI-3", MasterID: "M1", ContractCode: "ZLEK26",
 		Side: entity.SideBuy, MasterLots: 50, MasterPrice: d("60"), MasterEquity: d("50000"),
 	})
 	if err != nil {
@@ -386,7 +386,7 @@ func TestCopy_BoardScoresDeadStillRanks(t *testing.T) {
 	if !ok || !v.IsPositive() {
 		t.Fatalf("master lãi phải có score dương, nhận %+v", scores)
 	}
-	if _, err := svc.SubmitMaster(ctx, "M2", "045C000123-1", "GRID-ARITH", "ZLEK25", "maker-1"); err != nil {
+	if _, err := svc.SubmitMaster(ctx, "M2", "045C000123-1", "GRID-ARITH", "ZLEK26", "maker-1"); err != nil {
 		t.Fatalf("SubmitMaster M2: %v", err)
 	}
 	scores, err = svc.BoardMasterScores(ctx)
@@ -407,7 +407,7 @@ func TestCopy_FIFORealizedPoints(t *testing.T) {
 	fill := func(intent, side string, lots int64, price string) {
 		t.Helper()
 		if _, err := svc.FanOut(ctx, copy.MasterFillEvent{MasterIntentID: intent,
-			MasterID: "M1", ContractCode: "ZLEK25", Side: entity.OrderSide(side),
+			MasterID: "M1", ContractCode: "ZLEK26", Side: entity.OrderSide(side),
 			MasterLots: lots, MasterPrice: d(price), MasterEquity: d("50000")}); err != nil {
 			t.Fatalf("FanOut %s: %v", intent, err)
 		}
@@ -458,12 +458,12 @@ func TestCopy_MasterProfile(t *testing.T) {
 		{"vis-lạ", "Ok", "", "HIDDEN"},
 	}
 	for _, c := range bad {
-		if _, err := svc.SubmitMasterProfile(ctx, "MX-"+c.name, "045C000123-1", "S", "ZLEK25",
+		if _, err := svc.SubmitMasterProfile(ctx, "MX-"+c.name, "045C000123-1", "S", "ZLEK26",
 			c.nick, c.intro, copy.MasterVisibility(c.vis), "maker-1"); err == nil {
 			t.Fatalf("%s phải 400-validation", c.name)
 		}
 	}
-	m, err := svc.SubmitMasterProfile(ctx, "MP1", "045C000123-1", "S", "ZLEK25",
+	m, err := svc.SubmitMasterProfile(ctx, "MP1", "045C000123-1", "S", "ZLEK26",
 		"ProTrader", "day-trading SI", copy.MasterPrivate, "maker-1")
 	if err != nil {
 		t.Fatalf("submit PRIVATE: %v", err)
@@ -496,7 +496,7 @@ func TestCopy_MasterProfile(t *testing.T) {
 		t.Fatal("người khác sửa hồ sơ phải chặn")
 	}
 	// Mine: owner thấy PENDING của mình.
-	if _, err := svc.SubmitMaster(ctx, "MP2", "045C000123-1", "S", "ZLEK25", "maker-1"); err != nil {
+	if _, err := svc.SubmitMaster(ctx, "MP2", "045C000123-1", "S", "ZLEK26", "maker-1"); err != nil {
 		t.Fatalf("submit MP2: %v", err)
 	}
 	mine, err := svc.ListOwnerMasters(ctx, "045C000123-1")

@@ -29,7 +29,7 @@ func (f *fakeVenue) ListOpenOrders(ctx context.Context, sub string) ([]bot.Venue
 
 func seedReconcileOrder(t *testing.T, repo *inmemory.InMemoryOrderRepository, id int64, cid string) {
 	t.Helper()
-	ord, err := entity.NewOrder(id, cid, "045C000123-1", "ZLEK25", entity.SideBuy,
+	ord, err := entity.NewOrder(id, cid, "045C000123-1", "ZLEK26", entity.SideBuy,
 		entity.OrderTypeLO, decimal.RequireFromString("62.5000"), 1)
 	if err != nil {
 		t.Fatalf("NewOrder: %v", err)

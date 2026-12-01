@@ -23,7 +23,7 @@ func TestAuditLog_GenesisAndChainLinkage(t *testing.T) {
 		ResourceID: "ORD-99881",
 	}
 	payload1 := map[string]any{
-		"contract_code": "ZLEK25",
+		"contract_code": "ZLEK26",
 		"price":         "62.5000",
 		"quantity":      5,
 		"side":          "BUY",

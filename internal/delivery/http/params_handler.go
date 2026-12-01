@@ -233,6 +233,9 @@ var (
 	commodityExchanges = map[string]bool{
 		"CBOT": true, "ICE EU": true, "ICE SGX": true, "NYMEX": true, "COMEX": true,
 		"SGX": true, "LME": true, "ICE US": true, "TOCOM": true, "BMDX": true,
+		// Mã sàn MXV công bố (18_01): ACM = Apex Commodity Market, OSE = Osaka
+		// Exchange, ICEEU/ICEUS là cách MXV viết ICE Europe / ICE US.
+		"ACM": true, "OSE": true, "ICEEU": true, "ICEUS": true,
 	}
 	// Tiền tệ: đặc tả ghi "CYN (Chinese Yuan)" nhưng DB/ISO dùng **CNY**
 	// (`currency_exchange_rates` có CNY, không có CYN) ⇒ nhận cả hai, `fxRateFor`
@@ -796,7 +799,7 @@ const (
 	// contractCodeLen - mã HĐ = 3 (mã HH) + 1 (ký tự tháng) + 2 (năm).
 	contractCodeLen = 6
 	// devSeedContractCode - dòng dev seed (market watch + WS giá đọc) ⇒ KHÔNG xoá.
-	devSeedContractCode = "ZLEK25"
+	devSeedContractCode = "ZLEK26"
 )
 
 // contractStatuses - 3 trạng thái CK (đặc tả).
@@ -860,7 +863,7 @@ func (h *ParamsHandler) SaveContract(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	// 09-39: snapshot dòng ĐANG LƯU để biết field nào client thực sự đổi ⇒
-	// chỉ validate phần đổi (dòng cũ `ZLEK25` có `status='ACTIVE'` ngoài enum
+	// chỉ validate phần đổi (dòng cũ `ZLEK26` có `status='ACTIVE'` ngoài enum
 	// và `expiry_year=2026` lệch mã "25" ⇒ vẫn phải sửa được field khác).
 	before := *contract
 	if req.CommodityCode != "" {
@@ -968,7 +971,7 @@ func (h *ParamsHandler) SaveContract(w http.ResponseWriter, r *http.Request) {
 // validateContract kiểm tra nghiệp vụ hợp đồng (09-39).
 //
 // Quy tắc: **chỉ kiểm field ĐÃ ĐỔI** so với dòng đang lưu (mã HĐ — vì là
-// khoá — luôn được kiểm). Nhờ vậy dòng cũ (`ZLEK25`: `status='ACTIVE'` ngoài
+// khoá — luôn được kiểm). Nhờ vậy dòng cũ (`ZLEK26`: `status='ACTIVE'` ngoài
 // enum 3 giá trị, `expiry_year=2026` lệch 2 số cuối của mã "25") vẫn sửa được
 // field khác mà không vi phạm. Khi TẠO ⇒ mọi field đều "đã đổi" ⇒ kiểm hết.
 //
@@ -1128,7 +1131,7 @@ func sameContractDate(a, b *time.Time) bool {
 // DeleteContract = SUBMIT GD 9997 (09-52). KHÔNG xóa vật lý — duyệt xong
 // engine set `status = EXPIRED`.
 //
-// Mã dev seed (`ZLEK25`) bị CHẶN: market watch + WebSocket giá đọc dòng đó
+// Mã dev seed (`ZLEK26`) bị CHẶN: market watch + WebSocket giá đọc dòng đó
 // (dữ liệu chung với dev-server) — xoá ⇒ các màn khác mất dữ liệu.
 func (h *ParamsHandler) DeleteContract(w http.ResponseWriter, r *http.Request) {
 	code := strings.TrimSpace(r.PathValue("code"))

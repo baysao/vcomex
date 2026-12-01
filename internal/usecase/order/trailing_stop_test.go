@@ -36,7 +36,7 @@ func setupTrailFixture(t *testing.T, ltp string) *trailFixture {
 	fix := &MockFIXGateway{}
 	events := &MockEventPublisher{}
 	feed := pricefeed.NewInMemoryPriceFeed()
-	require.NoError(t, feed.SetPrice(context.Background(), "ZLEK25", decimal.RequireFromString(ltp)))
+	require.NoError(t, feed.SetPrice(context.Background(), "ZLEK26", decimal.RequireFromString(ltp)))
 
 	registry := order.NewConditionalRegistry()
 	engine := order.NewTriggerEngine(orderRepo, subRepo, ctrRepo, risk, fix, events, registry)
@@ -58,7 +58,7 @@ func (fx *trailFixture) placeTrail(t *testing.T, orderID int64, clientID string,
 		OrderID:       orderID,
 		ClientOrderID: clientID,
 		SubAccountNo:  "045C000123-1",
-		ContractCode:  "ZLEK25",
+		ContractCode:  "ZLEK26",
 		Side:          side,
 		OrderType:     entity.OrderTypeTrailingStop,
 		Quantity:      2,
@@ -75,7 +75,7 @@ func assertStop(t *testing.T, ord *entity.Order, want string) {
 	require.True(t, ord.CurrentStopPx.Equal(decimal.RequireFromString(want)), "CurrentStopPx=%s want=%s", ord.CurrentStopPx, want)
 }
 
-// TC-ORD-TRL-01 (P0): Long ZLEK25 @45.00, Trailing Stop Bán offset 1.0000 →
+// TC-ORD-TRL-01 (P0): Long ZLEK26 @45.00, Trailing Stop Bán offset 1.0000 →
 // giá tăng 48.00 → stop nâng thành 47.00 → giá giảm về 47.00 → kích hoạt MKT bán (35=D OrdType MKT).
 func TestTC_ORD_TRL_01_TrailingStopMovesThenActivatesMarket(t *testing.T) {
 	fx := setupTrailFixture(t, "45.0000")
@@ -89,17 +89,17 @@ func TestTC_ORD_TRL_01_TrailingStopMovesThenActivatesMarket(t *testing.T) {
 	assert.Empty(t, fx.fix.sentOrders) // chưa gửi FIX khi nạp (hold-then-send)
 
 	// Giá tăng 48.00 → stop nâng thành 47.00 (một chiều), KHÔNG gửi 35=G (trail in-memory).
-	require.NoError(t, fx.engine.OnTick(context.Background(), tickAt("ZLEK25", "48.0000")))
+	require.NoError(t, fx.engine.OnTick(context.Background(), tickAt("ZLEK26", "48.0000")))
 	assertStop(t, ord, "47.0000")
 	assert.Empty(t, fx.fix.sentOrders)
 
 	// No-regress (AC-2): giá hạ nhưng vẫn trên stop mới (47.5 > 47) → stop GIỮ 47, không kích hoạt.
-	require.NoError(t, fx.engine.OnTick(context.Background(), tickAt("ZLEK25", "47.5000")))
+	require.NoError(t, fx.engine.OnTick(context.Background(), tickAt("ZLEK26", "47.5000")))
 	assertStop(t, ord, "47.0000")
 	assert.Empty(t, fx.fix.sentOrders)
 
 	// Giá giảm về 47.00 → chạm CurrentStopPx → kích hoạt MKT BÁN (35=D OrdType MKT).
-	require.NoError(t, fx.engine.OnTick(context.Background(), tickAt("ZLEK25", "47.0000")))
+	require.NoError(t, fx.engine.OnTick(context.Background(), tickAt("ZLEK26", "47.0000")))
 	require.Len(t, fx.fix.sentOrders, 1)
 	sent := fx.fix.sentOrders[0]
 	assert.Equal(t, entity.OrderTypeMKT, sent.OrderType)
@@ -124,17 +124,17 @@ func TestTrailingStop_BuyMirror_ProtectsShort(t *testing.T) {
 	assertStop(t, ord, "51.5000") // stop khởi tạo = refPrice + offset = 51.5
 
 	// Giá xuống 45 → stop hạ thành 46.5 (bám theo một chiều).
-	require.NoError(t, fx.engine.OnTick(context.Background(), tickAt("ZLEK25", "45.0000")))
+	require.NoError(t, fx.engine.OnTick(context.Background(), tickAt("ZLEK26", "45.0000")))
 	assertStop(t, ord, "46.5000")
 	assert.Empty(t, fx.fix.sentOrders)
 
 	// No-regress: giá 46 (còn dưới stop) → candidate 47.5 > 46.5 → stop GIỮ 46.5, không kích hoạt.
-	require.NoError(t, fx.engine.OnTick(context.Background(), tickAt("ZLEK25", "46.0000")))
+	require.NoError(t, fx.engine.OnTick(context.Background(), tickAt("ZLEK26", "46.0000")))
 	assertStop(t, ord, "46.5000")
 	assert.Empty(t, fx.fix.sentOrders)
 
 	// Giá lên chạm 46.5 → kích hoạt MKT MUA.
-	require.NoError(t, fx.engine.OnTick(context.Background(), tickAt("ZLEK25", "46.5000")))
+	require.NoError(t, fx.engine.OnTick(context.Background(), tickAt("ZLEK26", "46.5000")))
 	require.Len(t, fx.fix.sentOrders, 1)
 	assert.Equal(t, entity.OrderTypeMKT, fx.fix.sentOrders[0].OrderType)
 	assert.Equal(t, entity.SideBuy, fx.fix.sentOrders[0].Side)
@@ -148,7 +148,7 @@ func TestTrailingStop_PlaceRejectsInvalid(t *testing.T) {
 		OrderID:       9601,
 		ClientOrderID: "CL-TRL-BAD",
 		SubAccountNo:  "045C000123-1",
-		ContractCode:  "ZLEK25",
+		ContractCode:  "ZLEK26",
 		Side:          entity.SideSell,
 		OrderType:     entity.OrderTypeTrailingStop,
 		Quantity:      2,
@@ -189,11 +189,11 @@ func TestTrailingStop_RiskFailAtActivation_RejectedNotSent(t *testing.T) {
 
 	fx.risk.shouldFail = true
 	// Trail vẫn chạy bình thường khi giá lên 48 → stop 47.
-	require.NoError(t, fx.engine.OnTick(context.Background(), tickAt("ZLEK25", "48.0000")))
+	require.NoError(t, fx.engine.OnTick(context.Background(), tickAt("ZLEK26", "48.0000")))
 	assertStop(t, ord, "47.0000")
 
 	// Chạm 47 → re-risk fail → REJECTED + event, KHÔNG gửi (Rule #2 không gửi lệnh thiếu ký quỹ).
-	require.NoError(t, fx.engine.OnTick(context.Background(), tickAt("ZLEK25", "47.0000")))
+	require.NoError(t, fx.engine.OnTick(context.Background(), tickAt("ZLEK26", "47.0000")))
 	assert.Empty(t, fx.fix.sentOrders)
 	require.Len(t, fx.events.rejectedEvents, 1)
 	saved, err := fx.orderRepo.FindByID(context.Background(), ord.OrderID)
@@ -207,12 +207,12 @@ func TestTrailingStop_TickStorm_SingleActivation(t *testing.T) {
 	fx := setupTrailFixture(t, "45.0000")
 	ord := fx.placeTrail(t, 9701, "CL-TRL-STORM", entity.SideSell, "45.0000", "1.0000")
 
-	require.NoError(t, fx.engine.OnTick(context.Background(), tickAt("ZLEK25", "48.0000"))) // stop 44→47
+	require.NoError(t, fx.engine.OnTick(context.Background(), tickAt("ZLEK26", "48.0000"))) // stop 44→47
 	assertStop(t, ord, "47.0000")
 
-	require.NoError(t, fx.engine.OnTick(context.Background(), tickAt("ZLEK25", "47.0000"))) // chạm → 1
-	require.NoError(t, fx.engine.OnTick(context.Background(), tickAt("ZLEK25", "47.0000"))) // lặp → bỏ qua
-	require.NoError(t, fx.engine.OnTick(context.Background(), tickAt("ZLEK25", "46.5000"))) // sâu hơn → bỏ qua
+	require.NoError(t, fx.engine.OnTick(context.Background(), tickAt("ZLEK26", "47.0000"))) // chạm → 1
+	require.NoError(t, fx.engine.OnTick(context.Background(), tickAt("ZLEK26", "47.0000"))) // lặp → bỏ qua
+	require.NoError(t, fx.engine.OnTick(context.Background(), tickAt("ZLEK26", "46.5000"))) // sâu hơn → bỏ qua
 
 	require.Len(t, fx.fix.sentOrders, 1)
 	require.Len(t, fx.events.placedEvents, 1)

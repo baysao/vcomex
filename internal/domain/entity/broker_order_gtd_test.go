@@ -16,7 +16,7 @@ func newGTDCandidate(tif TimeInForce, expire *time.Time) *BrokerOrder {
 		SubAccountNo: "045C000123-1",
 		Side:         SideBuy,
 		OrderType:    OrderTypeLO,
-		ContractCode: "ZLEK25",
+		ContractCode: "ZLEK26",
 		Quantity:     2,
 		Price:        decimal.RequireFromString("1040.5000"),
 		TimeInForce:  tif,
@@ -89,7 +89,7 @@ func TestBrokerOrder_GTD_DoesNotWeakenExistingRules(t *testing.T) {
 // đọc thay cho giá trị hardcode "0" (07-15 root cause F2).
 func TestOrder_CarriesTimeInForceAndExpireDate(t *testing.T) {
 	future := time.Now().Add(72 * time.Hour)
-	o, err := NewOrder(1, "cl-1", "sub-1", "ZLEK25", SideBuy, OrderTypeLO,
+	o, err := NewOrder(1, "cl-1", "sub-1", "ZLEK26", SideBuy, OrderTypeLO,
 		decimal.RequireFromString("1040.5000"), 2)
 	require.NoError(t, err)
 

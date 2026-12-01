@@ -270,7 +270,7 @@ func TestTradingRead_ViThe(t *testing.T) {
 	store := &fakeReportStore{
 		positions: []*entity.OpenPosition{
 			{
-				SubAccountNo: "045C100001-1", ContractCode: "ZLEK25", Side: entity.SideBuy,
+				SubAccountNo: "045C100001-1", ContractCode: "ZLEK26", Side: entity.SideBuy,
 				OpenQuantity: 1, AvgCostPrice: decimal.RequireFromString("1040.5"),
 				TotalFeeVND: decimal.RequireFromString("25"),
 			},

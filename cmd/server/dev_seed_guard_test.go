@@ -25,8 +25,8 @@ import (
 // chỉ trong `DELETE FROM contracts|commodities`. `seedMarketReference` bản thân
 // không xoá gì — nó check-then-insert — nên không cần kiểm tra ở `main.go`.
 var devDeletePatterns = []*regexp.Regexp{
-	// DELETE ... contract_code = 'ZLEK25'  (viết tay hoặc nối chuỗi)
-	regexp.MustCompile(`(?i)DELETE\s+FROM\s+contracts\b[^\n;]*contract_code\s*=\s*'?\s*` + `ZLEK25`),
+	// DELETE ... contract_code = 'ZLEK26'  (viết tay hoặc nối chuỗi)
+	regexp.MustCompile(`(?i)DELETE\s+FROM\s+contracts\b[^\n;]*contract_code\s*=\s*'?\s*` + `ZLEK26`),
 	regexp.MustCompile(`(?i)DELETE\s+FROM\s+commodities\b[^\n;]*commodity_code\s*=\s*'?\s*` + `ZLE`),
 	// Dạng nối chuỗi: `... = '` + devContract + `'` hoặc dùng hằng trực tiếp.
 	regexp.MustCompile(`(?i)DELETE\s+FROM\s+contracts\b[^\n;]*devContract`),

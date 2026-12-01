@@ -185,8 +185,8 @@ func TestPgCashRepository_ParityWithRAM(t *testing.T) {
 	}
 
 	// Cost basis: zero-default rồi upsert, avg khớp 4 chữ số.
-	rc, _ := ram.GetPositionCostBasis(ctx, subA, "ZLEK25")
-	pc, _ := pg.GetPositionCostBasis(ctx, subA, "ZLEK25")
+	rc, _ := ram.GetPositionCostBasis(ctx, subA, "ZLEK26")
+	pc, _ := pg.GetPositionCostBasis(ctx, subA, "ZLEK26")
 	for _, c := range []*entity.PositionCostBasis{rc, pc} {
 		c.LongQty = 10
 		c.AvgLongCost = dec4("1040.5000")
@@ -198,7 +198,7 @@ func TestPgCashRepository_ParityWithRAM(t *testing.T) {
 	if err := pg.UpdatePositionCostBasis(ctx, pc); err != nil {
 		t.Fatalf("pg cost: %v", err)
 	}
-	gotC, err := pg.GetPositionCostBasis(ctx, subA, "ZLEK25")
+	gotC, err := pg.GetPositionCostBasis(ctx, subA, "ZLEK26")
 	if err != nil {
 		t.Fatalf("pg get cost: %v", err)
 	}

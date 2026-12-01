@@ -8,6 +8,7 @@ import (
 
 	"fcom-trading-platform/internal/adapter/repository/inmemory"
 	"fcom-trading-platform/internal/domain/entity"
+	"fcom-trading-platform/internal/domain/port"
 	"fcom-trading-platform/internal/infrastructure/bank"
 
 	"github.com/shopspring/decimal"
@@ -142,6 +143,16 @@ func (m *mockSubAcctRepo) UpdateSubAccount(_ context.Context, a *entity.SubAccou
 func (m *mockSubAcctRepo) DeleteSubAccount(_ context.Context, _, no string) error {
 	delete(m.accounts, no)
 	return nil
+}
+
+// ListPagedWithCustomer — 09-69. Mock không có customer data → fields rỗng.
+func (m *mockSubAcctRepo) ListPagedWithCustomer(_ context.Context, _ port.SubAccountFilter) ([]*entity.SubAccountWithCustomer, int, error) {
+	list := make([]*entity.SubAccountWithCustomer, 0)
+	for _, a := range m.accounts {
+		copied := *a
+		list = append(list, &entity.SubAccountWithCustomer{SubAccount: copied})
+	}
+	return list, len(list), nil
 }
 
 // newBackofficeGateway dựng gateway fake-provider VCB (auto-settle) dùng chung 2 mock store với approval UC.

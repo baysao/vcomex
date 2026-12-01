@@ -29,14 +29,14 @@ type triggerFixture struct {
 	engine    *order.TriggerEngine
 }
 
-// setupTriggerFixture khởi tạo fixture với LTP ZLEK25 = 45.0000.
+// setupTriggerFixture khởi tạo fixture với LTP ZLEK26 = 45.0000.
 func setupTriggerFixture(t *testing.T) *triggerFixture {
 	subRepo, ctrRepo, orderRepo := setupTestEnvironment(t)
 	risk := &MockRiskValidator{}
 	fix := &MockFIXGateway{}
 	events := &MockEventPublisher{}
 	feed := pricefeed.NewInMemoryPriceFeed()
-	require.NoError(t, feed.SetPrice(context.Background(), "ZLEK25", decimal.RequireFromString("45.0000")))
+	require.NoError(t, feed.SetPrice(context.Background(), "ZLEK26", decimal.RequireFromString("45.0000")))
 	registry := order.NewConditionalRegistry()
 	engine := order.NewTriggerEngine(orderRepo, subRepo, ctrRepo, risk, fix, events, registry)
 	return &triggerFixture{
@@ -55,7 +55,7 @@ func (fx *triggerFixture) arm(
 	orderType entity.OrderType,
 	price, stop string,
 ) *entity.Order {
-	ord, err := entity.NewOrder(orderID, clientID, "045C000123-1", "ZLEK25", side, orderType, decimal.RequireFromString(price), 2)
+	ord, err := entity.NewOrder(orderID, clientID, "045C000123-1", "ZLEK26", side, orderType, decimal.RequireFromString(price), 2)
 	require.NoError(t, err)
 	require.NoError(t, ord.SetConditional(decimal.RequireFromString(stop)))
 	require.NoError(t, fx.engine.ArmOrder(context.Background(), fx.feed, ord))
@@ -78,27 +78,27 @@ func TestTriggerEngine_ArmsConditionalOrder(t *testing.T) {
 	assert.Empty(t, fx.fix.sentOrders)
 
 	// STP Mua stop <= LTP → từ chối nạp (§4)
-	badBuy, err := entity.NewOrder(9002, "CL-COND-002", "045C000123-1", "ZLEK25", entity.SideBuy, entity.OrderTypeSTP, decimal.Zero, 2)
+	badBuy, err := entity.NewOrder(9002, "CL-COND-002", "045C000123-1", "ZLEK26", entity.SideBuy, entity.OrderTypeSTP, decimal.Zero, 2)
 	require.NoError(t, err)
 	require.NoError(t, badBuy.SetConditional(decimal.RequireFromString("43.0000")))
 	err = fx.engine.ArmOrder(context.Background(), fx.feed, badBuy)
 	assert.ErrorIs(t, err, entity.ErrInvalidStopPrice)
 
 	// STP Bán stop >= LTP → từ chối nạp (§4)
-	badSell, err := entity.NewOrder(9003, "CL-COND-003", "045C000123-1", "ZLEK25", entity.SideSell, entity.OrderTypeSTP, decimal.Zero, 2)
+	badSell, err := entity.NewOrder(9003, "CL-COND-003", "045C000123-1", "ZLEK26", entity.SideSell, entity.OrderTypeSTP, decimal.Zero, 2)
 	require.NoError(t, err)
 	require.NoError(t, badSell.SetConditional(decimal.RequireFromString("47.0000")))
 	err = fx.engine.ArmOrder(context.Background(), fx.feed, badSell)
 	assert.ErrorIs(t, err, entity.ErrInvalidStopPrice)
 
 	// Loại lệnh không phải STP/STL → từ chối
-	lo, err := entity.NewOrder(9004, "CL-COND-004", "045C000123-1", "ZLEK25", entity.SideBuy, entity.OrderTypeLO, decimal.RequireFromString("50.0000"), 2)
+	lo, err := entity.NewOrder(9004, "CL-COND-004", "045C000123-1", "ZLEK26", entity.SideBuy, entity.OrderTypeLO, decimal.RequireFromString("50.0000"), 2)
 	require.NoError(t, err)
 	err = fx.engine.ArmOrder(context.Background(), fx.feed, lo)
 	assert.ErrorIs(t, err, entity.ErrInvalidOrderStateTransition)
 
 	// Thiếu stop_price → từ chối
-	noStop, err := entity.NewOrder(9005, "CL-COND-005", "045C000123-1", "ZLEK25", entity.SideBuy, entity.OrderTypeSTP, decimal.Zero, 2)
+	noStop, err := entity.NewOrder(9005, "CL-COND-005", "045C000123-1", "ZLEK26", entity.SideBuy, entity.OrderTypeSTP, decimal.Zero, 2)
 	require.NoError(t, err)
 	err = fx.engine.ArmOrder(context.Background(), fx.feed, noStop)
 	assert.ErrorIs(t, err, entity.ErrInvalidStopPrice)
@@ -112,11 +112,11 @@ func TestTriggerEngine_STPBuy_ActivatesMarketOnCross(t *testing.T) {
 	fx.arm(t, 9011, "CL-TRG-001", entity.SideBuy, entity.OrderTypeSTP, "0", "47.0000") // LTP 45
 
 	// Chưa chạm: LTP 46 < stop 47 → không gửi
-	require.NoError(t, fx.engine.OnTick(context.Background(), tickAt("ZLEK25", "46.0000")))
+	require.NoError(t, fx.engine.OnTick(context.Background(), tickAt("ZLEK26", "46.0000")))
 	assert.Empty(t, fx.fix.sentOrders)
 
 	// Chạm: LTP 47 >= stop 47 → kích hoạt MKT
-	require.NoError(t, fx.engine.OnTick(context.Background(), tickAt("ZLEK25", "47.0000")))
+	require.NoError(t, fx.engine.OnTick(context.Background(), tickAt("ZLEK26", "47.0000")))
 	require.Len(t, fx.fix.sentOrders, 1)
 	sent := fx.fix.sentOrders[0]
 	assert.Equal(t, entity.OrderTypeMKT, sent.OrderType)
@@ -139,7 +139,7 @@ func TestTriggerEngine_STPSell_ActivatesMarketOnCross(t *testing.T) {
 	fx.arm(t, 9012, "CL-TRG-002", entity.SideSell, entity.OrderTypeSTP, "0", "43.0000") // LTP 45
 
 	// Chạm: LTP 43 <= stop 43 → kích hoạt MKT bán
-	require.NoError(t, fx.engine.OnTick(context.Background(), tickAt("ZLEK25", "43.0000")))
+	require.NoError(t, fx.engine.OnTick(context.Background(), tickAt("ZLEK26", "43.0000")))
 	require.Len(t, fx.fix.sentOrders, 1)
 	sent := fx.fix.sentOrders[0]
 	assert.Equal(t, entity.OrderTypeMKT, sent.OrderType)
@@ -151,7 +151,7 @@ func TestTriggerEngine_STL_ActivatesAsLimitOnCross(t *testing.T) {
 	// STL Mua: stop 47 > LTP 45, price 48 >= stop 47 → hợp lệ; chạm LTP 47 → LO giữ giá 48
 	fx.arm(t, 9013, "CL-TRG-003", entity.SideBuy, entity.OrderTypeSTL, "48.0000", "47.0000")
 
-	require.NoError(t, fx.engine.OnTick(context.Background(), tickAt("ZLEK25", "47.0000")))
+	require.NoError(t, fx.engine.OnTick(context.Background(), tickAt("ZLEK26", "47.0000")))
 	require.Len(t, fx.fix.sentOrders, 1)
 	sent := fx.fix.sentOrders[0]
 	assert.Equal(t, entity.OrderTypeLO, sent.OrderType)
@@ -164,8 +164,8 @@ func TestTriggerEngine_TickStorm_SingleActivation(t *testing.T) {
 	fx.arm(t, 9014, "CL-TRG-STORM", entity.SideBuy, entity.OrderTypeSTP, "0", "47.0000")
 
 	// 2 tick liên tiếp đều vượt stop → chỉ 1 lần gửi (exactly-once, MarkTriggered chặn lần 2)
-	require.NoError(t, fx.engine.OnTick(context.Background(), tickAt("ZLEK25", "47.0000")))
-	require.NoError(t, fx.engine.OnTick(context.Background(), tickAt("ZLEK25", "48.0000")))
+	require.NoError(t, fx.engine.OnTick(context.Background(), tickAt("ZLEK26", "47.0000")))
+	require.NoError(t, fx.engine.OnTick(context.Background(), tickAt("ZLEK26", "48.0000")))
 	assert.Len(t, fx.fix.sentOrders, 1)
 	assert.Len(t, fx.events.placedEvents, 1)
 	assert.Equal(t, order.ConditionalTriggered, mustCondState(t, fx.registry, 9014))
@@ -176,7 +176,7 @@ func TestTriggerEngine_RiskFailAtActivation_RejectedNotSent(t *testing.T) {
 	fx.risk.shouldFail = true
 	fx.arm(t, 9015, "CL-TRG-RISK", entity.SideBuy, entity.OrderTypeSTP, "0", "47.0000")
 
-	require.NoError(t, fx.engine.OnTick(context.Background(), tickAt("ZLEK25", "47.0000")))
+	require.NoError(t, fx.engine.OnTick(context.Background(), tickAt("ZLEK26", "47.0000")))
 
 	// Rule #2: thiếu margin tại thời điểm kích hoạt → KHÔNG gửi FIX, REJECTED + event
 	assert.Empty(t, fx.fix.sentOrders)

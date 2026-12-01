@@ -60,8 +60,8 @@ func TestPgPosition_RebuildFromMatches(t *testing.T) {
 		if !p.TotalFeeVND.Equal(wantFee) {
 			t.Fatalf("total_fee_vnd = %s, want %s", p.TotalFeeVND, wantFee)
 		}
-		if p.ContractCode != "ZLEK25" {
-			t.Fatalf("contract = %s, want ZLEK25", p.ContractCode)
+		if p.ContractCode != "ZLEK26" {
+			t.Fatalf("contract = %s, want ZLEK26", p.ContractCode)
 		}
 	})
 

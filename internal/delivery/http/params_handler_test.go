@@ -1154,7 +1154,7 @@ func TestContract_DeleteValidation(t *testing.T) {
 	}
 }
 
-// AC-1: xoá mã dev seed `ZLEK25` ⇒ 409 + dòng CÒN nguyên vẹn.
+// AC-1: xoá mã dev seed `ZLEK26` ⇒ 409 + dòng CÒN nguyên vẹn.
 func TestContract_DeleteRejectsDevSeed(t *testing.T) {
 	mux, repo := newParamsTestMuxWithRepo()
 	seed := &entity.ContractConfig{
@@ -2874,4 +2874,58 @@ func TestParams_SubmitAndApprove(t *testing.T) {
 	if err != nil || fsRow.FeeName != "Biểu phí 88" {
 		t.Fatalf("fee schedule sau duyet: %v", err)
 	}
+}
+
+// AC-8 (18_01): allowlist sàn nhận 4 mã MXV mới (ACM/OSE/ICEEU/ICEUS) và vẫn
+// từ chối mã ngoài danh sách. FE `COMMODITY_EXCHANGES` phải khớp danh sách này.
+// 09-52: PUT chỉ tạo GD PENDING - CHECKER duyệt xong row mới vào bảng chính.
+func TestCommodity_ExchangeAllowlist(t *testing.T) {
+	cases := []struct{ code, exchange string }{
+		{"ZTSTEXA1", "ACM"},
+		{"ZTSTEXA2", "OSE"},
+		{"ZTSTEXA3", "ICEEU"},
+		{"ZTSTEXA4", "ICEUS"},
+		{"ZTSTEXA5", "CBOT"},
+		{"ZTSTEXA6", "ICE EU"},
+	}
+	for _, c := range cases {
+		t.Run("nhận "+c.exchange, func(t *testing.T) {
+			mux, repo := newParamsTestMuxWithRepo()
+			seedUSDfxRate(t, repo)
+			body := commodityValidBody()
+			body["exchange"] = c.exchange
+			got, _, resp := paramsCall(t, mux, "PUT",
+				"/api/v1/backoffice/params/commodities/"+c.code, body, "maker-1", entity.UserRoleMaker)
+			if got != http.StatusCreated {
+				t.Fatalf("sàn %q: status = %d, want 201 (body %v)", c.exchange, got, resp)
+			}
+			if aprCode, aprResp := paramsApprove(t, mux, paramsTxID(t, resp)); aprCode != http.StatusOK {
+				t.Fatalf("sàn %q: duyệt: status = %d (body %v)", c.exchange, aprCode, aprResp)
+			}
+			row, err := repo.GetCommodity(t.Context(), c.code)
+			if err != nil {
+				t.Fatalf("sàn %q: đọc lại: %v", c.exchange, err)
+			}
+			if row.Exchange != c.exchange {
+				t.Fatalf("exchange = %q, want %q", row.Exchange, c.exchange)
+			}
+		})
+	}
+
+	t.Run("từ chối mã rác", func(t *testing.T) {
+		mux, repo := newParamsTestMuxWithRepo()
+		seedUSDfxRate(t, repo)
+		body := commodityValidBody()
+		body["exchange"] = "NASDAQ"
+		got, _, resp := paramsCall(t, mux, "PUT",
+			"/api/v1/backoffice/params/commodities/ZTSTEXBAD", body, "maker-1", entity.UserRoleChecker)
+		if got != http.StatusBadRequest {
+			t.Fatalf("sàn rác: status = %d, want 400 (body %v)", got, resp)
+		}
+		if ec, ok := resp["error"].(map[string]any); ok {
+			if code, _ := ec["code"].(string); code != ErrCodeParamsValidation {
+				t.Fatalf("error code = %q, want %q", code, ErrCodeParamsValidation)
+			}
+		}
+	})
 }

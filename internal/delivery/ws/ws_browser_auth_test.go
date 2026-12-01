@@ -18,7 +18,7 @@ import (
 // tra cũ (format ID, sub tồn tại, throttle), không được bỏ bước nào.
 func dialWSBrowser(t *testing.T, srv *httptest.Server, queryUser, sub string) (*websocket.Conn, *http.Response, error) {
 	t.Helper()
-	url := "ws" + strings.TrimPrefix(srv.URL, "http") + "/ws?sub=" + sub + "&symbol=ZLEK25"
+	url := "ws" + strings.TrimPrefix(srv.URL, "http") + "/ws?sub=" + sub + "&symbol=ZLEK26"
 	if queryUser != "" {
 		url += "&user=" + queryUser
 	}
@@ -81,7 +81,7 @@ func TestWS_HeaderBeatsQuery(t *testing.T) {
 
 	// Header hợp lệ + query sai ⇒ header thắng, không 401.
 	// (Query chỉ là dự phòng khi header vắng mặt.)
-	url := "ws" + strings.TrimPrefix(srv.URL, "http") + "/ws?sub=" + testSub + "&symbol=ZLEK25&user=!!!-sai"
+	url := "ws" + strings.TrimPrefix(srv.URL, "http") + "/ws?sub=" + testSub + "&symbol=ZLEK26&user=!!!-sai"
 	h := http.Header{}
 	h.Set(HeaderUserID, knownUser)
 	conn, resp, err := websocket.DefaultDialer.Dial(url, h)

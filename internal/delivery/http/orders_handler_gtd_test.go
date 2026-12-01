@@ -26,7 +26,7 @@ const gtdBaseBody = `{
   "customer_id": "CUST-0001",
   "side": "BUY",
   "order_type": "LO",
-  "contract_code": "ZLEK25",
+  "contract_code": "ZLEK26",
   "quantity": 2,
   "price": "1040.5000",
   "time_in_force": "GTD",

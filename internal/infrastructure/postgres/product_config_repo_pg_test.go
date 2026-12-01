@@ -991,7 +991,7 @@ func TestPgCommodity_DeleteVersionGuard(t *testing.T) {
 
 // TestPgContract_DeleteVersionGuard — DELETE hợp đồng trên PostgreSQL thật
 // (09-39): sai version ⇒ ErrOptimisticLocking; đúng version ⇒ dòng mất; dòng
-// dev seed `ZLEK25` **không** bị đụng (fixture mã riêng theo Shared Dev Seed Rule).
+// dev seed `ZLEK26` **không** bị đụng (fixture mã riêng theo Shared Dev Seed Rule).
 func TestPgContract_DeleteVersionGuard(t *testing.T) {
 	pool := requirePostgres(t)
 	ctx := context.Background()
@@ -1053,9 +1053,9 @@ func TestPgContract_DeleteVersionGuard(t *testing.T) {
 	if _, err := pg.GetContract(ctx, code); !errors.Is(err, persistence.ErrProductConfigNotFound) {
 		t.Fatalf("sau xoá: %v, want ErrProductConfigNotFound", err)
 	}
-	// Dòng dev seed `ZLEK25` còn nguyên.
-	if _, err := pg.GetContract(ctx, "ZLEK25"); err != nil {
-		t.Fatalf("dòng dev seed ZLEK25 phải còn: %v", err)
+	// Dòng dev seed `ZLEK26` còn nguyên.
+	if _, err := pg.GetContract(ctx, "ZLEK26"); err != nil {
+		t.Fatalf("dòng dev seed ZLEK26 phải còn: %v", err)
 	}
 }
 

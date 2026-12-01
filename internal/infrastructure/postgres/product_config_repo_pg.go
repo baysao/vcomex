@@ -455,8 +455,9 @@ func scanCfgCommodity(row pgx.Row) (*entity.CommodityConfig, error) {
 	// Columns` giờ dựng hàng với MỌI cột nullable đều NULL.
 	var countryCode, quoteDesc, expiration, priceLimitType, notes *string
 	var tradingHours, maker, checker *string
+	var idCol *string
 	var priceLimitValue *decimal.Decimal
-	err := row.Scan(&c.ID, &c.CommodityCode, &c.CommodityName, &c.CommodityGroup, &c.Exchange,
+	err := row.Scan(&idCol, &c.CommodityCode, &c.CommodityName, &c.CommodityGroup, &c.Exchange,
 		&countryCode, &c.MinTickStep, &c.ContractSize, &c.ContractUnit, &c.Lot, &c.MinQty,
 		&quoteDesc, &c.PriceQuoteUnit, &expiration, &c.MarginOriginalCurrency,
 		&c.MarginVND, &c.CurrencyCode, &c.CommodityFee, &c.Status, &priceLimitType,
@@ -472,6 +473,13 @@ func scanCfgCommodity(row pgx.Row) (*entity.CommodityConfig, error) {
 	c.TradingHours = derefString(tradingHours)
 	c.MakerID = derefString(maker)
 	c.CheckerID = derefString(checker)
+	// `id` NULLable + UNIQUE: hàng do migration nạp (hoặc ghi thẳng bằng SQL) có
+	// thể để trống. Quét vào `string` sẽ làm **mọi** lần `List` hỏng, nên rút về
+	// `commodity_code` — đúng quy ước `SaveCommodity` đang dùng.
+	c.ID = derefString(idCol)
+	if c.ID == "" {
+		c.ID = c.CommodityCode
+	}
 	if priceLimitValue != nil {
 		c.PriceLimitValue = *priceLimitValue
 	}

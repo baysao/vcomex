@@ -103,7 +103,7 @@ func (f *pgOwnershipFallback) FindOwnershipBySubAccount(_ context.Context, sub s
 
 const (
 	devSubPrefix = "045C10000"
-	devContract  = "ZLEK25"
+	devContract  = "ZLEK26"
 	// devCommodity là hàng hóa tham chiếu cho `devContract`. Tách thành hằng để
 	// test không phải viết chuỗi `"ZLE"` rải rác (07-20: test đã từng xoá đúng
 	// cặp mã này và làm sạch market watch của dev).
@@ -139,7 +139,7 @@ func seedContract(contractRepo *inmemory.InMemoryContractRepository) {
 	_ = contractRepo.Save(context.Background(), &entity.Contract{
 		ContractCode:    devContract,
 		CommodityCode:   "ZLE",
-		ContractName:    "Dau dau tuong ky han (dev load-test)",
+		ContractName:    "Dầu đậu tương CBOT - kỳ hạn 05/2026",
 		ExpiryMonth:     5,
 		ExpiryYear:      2026,
 		LastTradingDate: time.Now().AddDate(0, 2, 0),
@@ -198,7 +198,7 @@ func seedMarketReference(ctx context.Context, repo *postgres.PgProductConfigRepo
 	} else {
 		if err := repo.SaveCommodity(ctx, &entity.CommodityConfig{
 			CommodityCode:          commodityCode,
-			CommodityName:          "Dau dau tuong ky han",
+			CommodityName:          "Dầu đậu tương",
 			CommodityGroup:         "AGRICULTURE",
 			MinTickStep:            minStep,
 			MarginOriginalCurrency: marginOrig,
@@ -226,7 +226,7 @@ func seedMarketReference(ctx context.Context, repo *postgres.PgProductConfigRepo
 	if err := repo.SaveContract(ctx, &entity.ContractConfig{
 		CommodityCode:   commodityCode,
 		ContractCode:    contractCode,
-		ContractName:    "Dau dau tuong ky han (dev load-test)",
+		ContractName:    "Dầu đậu tương CBOT - kỳ hạn 05/2026",
 		LastTradingDay:  &lastTrading,
 		ExpiryMonth:     5,
 		ExpiryYear:      2026,
@@ -1152,7 +1152,7 @@ func main() {
 	})
 
 	addr := ":" + httpPort
-	log.Printf("FCOM dev/load-test server listening on %s (ws://localhost%s/ws?sub=...&symbol=ZLEK25, POST %s/orders)", addr, addr, addr)
+	log.Printf("FCOM dev/load-test server listening on %s (ws://localhost%s/ws?sub=...&symbol=ZLEK26, POST %s/orders)", addr, addr, addr)
 	log.Printf("WS: max_connections=%d stream_interval=%dms throttle=>10 reconnect/s -> 429 (TC-WS-THR-01)", wsMaxConns, streamIntervalMS)
 	log.Printf("FRD-03: %d subs seeded; order spam guard 50/5s -> 429 + Risk alert (15m ban)", len(subs))
 	log.Printf("Loan: POST/GET %s/api/v1/backoffice/loans[/{id}[/approve|/reject|/disburse|/repay|/settle-early]] | GET .../loans/risk/{exposure|portfolio}", addr)

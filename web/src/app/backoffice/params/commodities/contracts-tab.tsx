@@ -172,7 +172,7 @@ export default function ContractsTab({ commodities }: { commodities: CommodityCo
 
   const [form, setForm] = useState<Form | null>(null);
   // `initial` = giá trị lúc mở modal. Khi SỬA, chỉ validate field **đã đổi**
-  // ⇒ dòng legacy (`ZLEK25`: `status='ACTIVE'`, `expiry_year=2026` lệch mã
+  // ⇒ dòng legacy (`ZLEK26`: `status='ACTIVE'`, `expiry_year=2026` lệch mã
   // "25") vẫn sửa được khi chỉ đổi một field khác.
   const [initial, setInitial] = useState<Form | null>(null);
   const [formErr, setFormErr] = useState<{ text: string; kind: 'error' | 'warn' } | null>(null);

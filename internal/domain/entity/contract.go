@@ -41,7 +41,7 @@ type Commodity struct {
 // `first_notice_day`, `reference_price`) do `ContractConfig` trong
 // `entity/product_config.go` đọc cho phân hệ tham số. Xem `Commodity`.
 type Contract struct {
-	ContractCode    string          `db:"contract_code" json:"contract_code"` // ZLEK25, SILF26...
+	ContractCode    string          `db:"contract_code" json:"contract_code"` // ZLEK26, SILF26...
 	CommodityCode   string          `db:"commodity_code" json:"commodity_code"`
 	ContractName    string          `db:"contract_name" json:"contract_name"`
 	FirstNoticeDate *time.Time      `db:"first_notice_date" json:"first_notice_date,omitempty"`

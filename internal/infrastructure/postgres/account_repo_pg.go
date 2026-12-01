@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -394,6 +395,83 @@ func (r *PgSubAccountRepository) DeleteSubAccount(ctx context.Context, customerI
 		return fmt.Errorf("sub-account %s not found", subAccountNo)
 	}
 	return nil
+}
+
+// ListPagedWithCustomer: 09-69 — JOIN sub_accounts + customers cho trang Nộp Sở MXV.
+func (r *PgSubAccountRepository) ListPagedWithCustomer(ctx context.Context, filter port.SubAccountFilter) ([]*entity.SubAccountWithCustomer, int, error) {
+	where := []string{"1=1"}
+	args := []any{}
+	argIdx := 1
+
+	if filter.SubAccountType != nil {
+		where = append(where, fmt.Sprintf("s.sub_account_type = $%d", argIdx))
+		args = append(args, string(*filter.SubAccountType))
+		argIdx++
+	}
+	if filter.Status != nil {
+		where = append(where, fmt.Sprintf("s.status = $%d", argIdx))
+		args = append(args, *filter.Status)
+		argIdx++
+	}
+	if filter.SearchQuery != "" {
+		where = append(where, fmt.Sprintf("(s.sub_account_no ILIKE $%d OR c.customer_code ILIKE $%d OR c.full_name ILIKE $%d OR c.id_number ILIKE $%d)", argIdx, argIdx, argIdx, argIdx))
+		args = append(args, "%"+filter.SearchQuery+"%")
+		argIdx++
+	}
+	whereSQL := strings.Join(where, " AND ")
+
+	var total int
+	countSQL := fmt.Sprintf(`SELECT count(*) FROM sub_accounts s LEFT JOIN customers c ON c.customer_id = s.customer_id WHERE %s`, whereSQL)
+	if err := r.pool.QueryRow(ctx, countSQL, args...).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+
+	limit := filter.Limit
+	if limit <= 0 {
+		limit = 20
+	}
+	dataSQL := fmt.Sprintf(`SELECT s.sub_account_no, s.account_number, s.sub_account_type,
+		COALESCE(s.account_type_id,''), COALESCE(s.fee_scheme_id,''),
+		s.cash_balance_tvkd, s.cash_balance_mxv,
+		s.pending_deposit_mxv, s.pending_withdraw_mxv, s.pending_withdraw_bank,
+		s.version_id, s.status, s.created_at, s.updated_at,
+		s.mxv_account_type_id, s.mxv_safe_ratio, s.mxv_liquidation_ratio, s.mxv_warning_ratio,
+		s.sub_account_name, s.margin_group, s.limit_group,
+		s.safe_ratio, s.warning_ratio, s.liquidation_ratio, s.closed_at,
+		COALESCE(c.customer_code,''), COALESCE(c.full_name,''), COALESCE(c.customer_type,''), COALESCE(c.status,''), COALESCE(c.id_number,'')
+		FROM sub_accounts s
+		LEFT JOIN customers c ON c.customer_id = s.customer_id
+		WHERE %s
+		ORDER BY s.sub_account_no
+		LIMIT $%d OFFSET $%d`, whereSQL, argIdx, argIdx+1)
+	rows, err := r.pool.Query(ctx, dataSQL, append(args, limit, filter.Offset)...)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	list := make([]*entity.SubAccountWithCustomer, 0)
+	for rows.Next() {
+		s := &entity.SubAccountWithCustomer{}
+		var feeSchemeID *string
+		if err := rows.Scan(
+			&s.SubAccountNo, &s.AccountNumber, &s.SubAccountType,
+			&s.AccountTypeID, &feeSchemeID,
+			&s.CashBalanceTVKD, &s.CashBalanceMXV,
+			&s.PendingDepositMXV, &s.PendingWithdrawMXV, &s.PendingWithdrawBank,
+			&s.VersionID, &s.Status, &s.CreatedAt, &s.UpdatedAt,
+			&s.MXVAccountTypeID, &s.MXVSafeRatio, &s.MXVLiquidationRatio, &s.MXVWarningRatio,
+			&s.SubAccountName, &s.MarginGroup, &s.LimitGroup,
+			&s.SafeRatio, &s.WarningRatio, &s.LiquidationRatio, &s.ClosedAt,
+			&s.CustomerCode, &s.FullName, &s.CustomerType, &s.CustomerStatus, &s.IDNumber,
+		); err != nil {
+			return nil, 0, err
+		}
+		if feeSchemeID != nil {
+			s.FeeSchemeID = feeSchemeID
+		}
+		list = append(list, s)
+	}
+	return list, total, rows.Err()
 }
 
 func nullableStr(s *string) any {

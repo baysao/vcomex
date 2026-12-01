@@ -22,14 +22,14 @@ func mkSpreadPair(id, a, b string) *entity.SpreadPair {
 func TestSpread_SaveAndRead(t *testing.T) {
 	ctx := context.Background()
 	r := NewInMemorySpreadPairRepository()
-	if err := r.Save(ctx, mkSpreadPair("P1", "ZLEK25", "ZLEK26")); err != nil {
+	if err := r.Save(ctx, mkSpreadPair("P1", "ZLEK26", "ZLES26")); err != nil {
 		t.Fatalf("save: %v", err)
 	}
 	got, err := r.GetByID(ctx, "P1")
-	if err != nil || got.LegAContract != "ZLEK25" {
+	if err != nil || got.LegAContract != "ZLEK26" {
 		t.Fatalf("read back: %+v %v", got, err)
 	}
-	byLegs, err := r.GetByLegs(ctx, "ZLEK25", "ZLEK26")
+	byLegs, err := r.GetByLegs(ctx, "ZLEK26", "ZLES26")
 	if err != nil || byLegs.PairID != "P1" {
 		t.Fatalf("read by legs: %+v %v", byLegs, err)
 	}
@@ -38,20 +38,20 @@ func TestSpread_SaveAndRead(t *testing.T) {
 func TestSpread_RejectsBadInput(t *testing.T) {
 	ctx := context.Background()
 	r := NewInMemorySpreadPairRepository()
-	bad := mkSpreadPair("P2", "ZLEK25", "ZLEK25")
+	bad := mkSpreadPair("P2", "ZLEK26", "ZLEK26")
 	if err := r.Save(ctx, bad); err == nil {
 		t.Fatalf("legs trung phai tu choi")
 	}
-	badRho := mkSpreadPair("P3", "ZLEK25", "ZLEK26")
+	badRho := mkSpreadPair("P3", "ZLEK26", "ZLES26")
 	badRho.CorrelationRatio = decimal.RequireFromString("1.500000")
 	if err := r.Save(ctx, badRho); err == nil {
 		t.Fatalf("rho 1.5 phai tu choi")
 	}
-	ok := mkSpreadPair("P4", "ZLEK25", "ZLEK26")
+	ok := mkSpreadPair("P4", "ZLEK26", "ZLES26")
 	if err := r.Save(ctx, ok); err != nil {
 		t.Fatalf("save P4: %v", err)
 	}
-	dup := mkSpreadPair("P5", "ZLEK25", "ZLEK26")
+	dup := mkSpreadPair("P5", "ZLEK26", "ZLES26")
 	if err := r.Save(ctx, dup); err == nil {
 		t.Fatalf("cap trung phai tu choi")
 	}

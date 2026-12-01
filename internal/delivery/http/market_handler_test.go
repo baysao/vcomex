@@ -42,8 +42,8 @@ func (f *fakeMarketQuoteStore) ListQuotes(_ context.Context) ([]port.Quote, erro
 func newMarketTestRig(t *testing.T) (*http.ServeMux, string) {
 	t.Helper()
 	store := &fakeMarketQuoteStore{quotes: map[string]port.Quote{
-		"ZLEK25": {
-			ContractCode:    "ZLEK25",
+		"ZLEK26": {
+			ContractCode:    "ZLEK26",
 			LastPrice:       decimal.RequireFromString("1040.5000"),
 			BidPrice:        decimal.RequireFromString("1040.4000"),
 			AskPrice:        decimal.RequireFromString("1040.6000"),
@@ -84,7 +84,7 @@ func TestMarketHandler_NoToken401(t *testing.T) {
 	mux, _ := newMarketTestRig(t)
 	for _, path := range []string{
 		"/api/v1/trading/market/quotes",
-		"/api/v1/trading/market/quotes/ZLEK25",
+		"/api/v1/trading/market/quotes/ZLEK26",
 	} {
 		rr := doMarketGet(t, mux, path, "")
 		if rr.Code != http.StatusUnauthorized {
@@ -103,7 +103,7 @@ func TestMarketHandler_BadToken401(t *testing.T) {
 
 func TestMarketHandler_GetQuoteEnvelopeAndValues(t *testing.T) {
 	mux, token := newMarketTestRig(t)
-	rr := doMarketGet(t, mux, "/api/v1/trading/market/quotes/ZLEK25", token)
+	rr := doMarketGet(t, mux, "/api/v1/trading/market/quotes/ZLEK26", token)
 	if rr.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200; body=%s", rr.Code, rr.Body.String())
 	}
@@ -167,8 +167,8 @@ func TestMarketHandler_ListQuotesShape(t *testing.T) {
 	if err := json.Unmarshal(rr.Body.Bytes(), &env); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	if len(env.Data) != 1 || env.Data[0]["contract_code"] != "ZLEK25" {
-		t.Fatalf("list = %v, want đúng 1 dòng ZLEK25", env.Data)
+	if len(env.Data) != 1 || env.Data[0]["contract_code"] != "ZLEK26" {
+		t.Fatalf("list = %v, want đúng 1 dòng ZLEK26", env.Data)
 	}
 }
 

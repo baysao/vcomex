@@ -66,7 +66,7 @@ func setupOcoFixture(t *testing.T, ltp string) *ocoFixture {
 	fixGW := &ocoFixGateway{MockFIXGateway: &MockFIXGateway{}}
 	events := &ocoEvents{MockEventPublisher: &MockEventPublisher{}}
 	feed := pricefeed.NewInMemoryPriceFeed()
-	require.NoError(t, feed.SetPrice(context.Background(), "ZLEK25", decimal.RequireFromString(ltp)))
+	require.NoError(t, feed.SetPrice(context.Background(), "ZLEK26", decimal.RequireFromString(ltp)))
 
 	registry := order.NewConditionalRegistry()
 	engine := order.NewTriggerEngine(orderRepo, subRepo, ctrRepo, &MockRiskValidator{}, fixGW, events, registry)
@@ -87,13 +87,13 @@ func decPtr(s string) *decimal.Decimal {
 	return &d
 }
 
-// placeOCO đặt cặp OCO chuẩn TC-ORD-OCO-01: Long ZLEK25 @45 → SELL TP LO 48.00 + SL STP 43.00.
+// placeOCO đặt cặp OCO chuẩn TC-ORD-OCO-01: Long ZLEK26 @45 → SELL TP LO 48.00 + SL STP 43.00.
 func (fx *ocoFixture) placeOCO(t *testing.T, orderID int64, clientID string) (*entity.Order, string) {
 	out, err := fx.ocon.PlaceOco(context.Background(), order.PlaceOrderInput{
 		OrderID:       orderID,
 		ClientOrderID: clientID,
 		SubAccountNo:  "045C000123-1",
-		ContractCode:  "ZLEK25",
+		ContractCode:  "ZLEK26",
 		Side:          entity.SideSell,
 		OrderType:     entity.OrderTypeOCO,
 		Price:         decimal.RequireFromString("48.0000"),
@@ -105,7 +105,7 @@ func (fx *ocoFixture) placeOCO(t *testing.T, orderID int64, clientID string) (*e
 	return out.Order, *out.Order.OcoGroupID
 }
 
-// TC-ORD-OCO-01 (P0): đặt OCO TP LO 48.00 + SL STP 43.00 cho vị thế Long ZLEK25 @45.
+// TC-ORD-OCO-01 (P0): đặt OCO TP LO 48.00 + SL STP 43.00 cho vị thế Long ZLEK26 @45.
 // Khi TP LO khớp (35=8 Filled) → SL STP 43.00 tự động HỦY (CANCELED_BY_OCO),
 // group DONE, consumedBy TP, KHÔNG gửi 35=F (SL chưa từng tới sàn).
 func TestOco_TC_ORD_OCO_01_TPFill_CancelsSL(t *testing.T) {
@@ -135,7 +135,7 @@ func TestOco_TC_ORD_OCO_01_TPFill_CancelsSL(t *testing.T) {
 		ClOrdID:   tp.ClientOrderID,
 		OrderID:   "MXV_OCO_TP_001",
 		OrdStatus: "2",
-		Symbol:    "ZLEK25",
+		Symbol:    "ZLEK26",
 		Side:      entity.SideSell,
 		LastQty:   2,
 		LastPx:    decimal.RequireFromString("48.0000"),
@@ -172,11 +172,11 @@ func TestOco_SLTrigger_CancelsTPViaFix(t *testing.T) {
 	slID := tp.OrderID + 1
 
 	// Chưa chạm: LTP 44 (> stop 43) → không kích hoạt.
-	require.NoError(t, fx.engine.OnTick(context.Background(), tickAt("ZLEK25", "44.0000")))
+	require.NoError(t, fx.engine.OnTick(context.Background(), tickAt("ZLEK26", "44.0000")))
 	assert.Len(t, fx.fix.sentOrders, 1)
 
 	// Chạm: LTP 43 <= stop 43 → SL kích hoạt MKT + hủy TP (35=F) trong cùng call.
-	require.NoError(t, fx.engine.OnTick(context.Background(), tickAt("ZLEK25", "43.0000")))
+	require.NoError(t, fx.engine.OnTick(context.Background(), tickAt("ZLEK26", "43.0000")))
 
 	require.Len(t, fx.fix.sentOrders, 2) // TP LO + SL MKT
 	act := fx.fix.sentOrders[1]
@@ -259,7 +259,7 @@ func TestOco_Validate_RejectsInvalidPairs(t *testing.T) {
 		OrderID:       9401,
 		ClientOrderID: "CL-OCO-BAD1",
 		SubAccountNo:  "045C000123-1",
-		ContractCode:  "ZLEK25",
+		ContractCode:  "ZLEK26",
 		Side:          entity.SideSell,
 		OrderType:     entity.OrderTypeOCO,
 		Price:         decimal.RequireFromString("43.0000"),
@@ -273,7 +273,7 @@ func TestOco_Validate_RejectsInvalidPairs(t *testing.T) {
 		OrderID:       9402,
 		ClientOrderID: "CL-OCO-BAD2",
 		SubAccountNo:  "045C000123-1",
-		ContractCode:  "ZLEK25",
+		ContractCode:  "ZLEK26",
 		Side:          entity.SideBuy,
 		OrderType:     entity.OrderTypeOCO,
 		Price:         decimal.RequireFromString("48.0000"),
@@ -287,7 +287,7 @@ func TestOco_Validate_RejectsInvalidPairs(t *testing.T) {
 		OrderID:       9403,
 		ClientOrderID: "CL-OCO-BAD3",
 		SubAccountNo:  "045C000123-1",
-		ContractCode:  "ZLEK25",
+		ContractCode:  "ZLEK26",
 		Side:          entity.SideSell,
 		OrderType:     entity.OrderTypeOCO,
 		Price:         decimal.RequireFromString("48.0000"),
@@ -300,7 +300,7 @@ func TestOco_Validate_RejectsInvalidPairs(t *testing.T) {
 		OrderID:       9404,
 		ClientOrderID: "CL-OCO-BAD4",
 		SubAccountNo:  "045C000123-1",
-		ContractCode:  "ZLEK25",
+		ContractCode:  "ZLEK26",
 		Side:          entity.SideSell,
 		OrderType:     entity.OrderTypeLO,
 		Price:         decimal.RequireFromString("48.0000"),
@@ -313,7 +313,7 @@ func TestOco_Validate_RejectsInvalidPairs(t *testing.T) {
 		OrderID:       9405,
 		ClientOrderID: "CL-OCO-BAD5",
 		SubAccountNo:  "045C000123-1",
-		ContractCode:  "ZLEK25",
+		ContractCode:  "ZLEK26",
 		Side:          entity.SideSell,
 		OrderType:     entity.OrderTypeOCO,
 		Price:         decimal.RequireFromString("52.0000"),
@@ -336,7 +336,7 @@ func TestOco_PlaceOrder_Branching(t *testing.T) {
 	fixGW := &MockFIXGateway{}
 	events := &MockEventPublisher{}
 	feed := pricefeed.NewInMemoryPriceFeed()
-	require.NoError(t, feed.SetPrice(context.Background(), "ZLEK25", decimal.RequireFromString("45.0000")))
+	require.NoError(t, feed.SetPrice(context.Background(), "ZLEK26", decimal.RequireFromString("45.0000")))
 	registry := order.NewConditionalRegistry()
 	engine := order.NewTriggerEngine(orderRepo, subRepo, ctrRepo, risk, fixGW, events, registry)
 	ocon := order.NewOcoManager(orderRepo, subRepo, ctrRepo, risk, fixGW, events, engine, feed, registry)
@@ -348,7 +348,7 @@ func TestOco_PlaceOrder_Branching(t *testing.T) {
 		OrderID:       9501,
 		ClientOrderID: "CL-OCO-UC",
 		SubAccountNo:  "045C000123-1",
-		ContractCode:  "ZLEK25",
+		ContractCode:  "ZLEK26",
 		Side:          entity.SideSell,
 		OrderType:     entity.OrderTypeOCO,
 		Price:         decimal.RequireFromString("48.0000"),
@@ -371,7 +371,7 @@ func TestOco_PlaceOrder_Branching(t *testing.T) {
 		OrderID:       9502,
 		ClientOrderID: "CL-ORD-9502",
 		SubAccountNo:  "045C000123-1",
-		ContractCode:  "ZLEK25",
+		ContractCode:  "ZLEK26",
 		Side:          entity.SideBuy,
 		OrderType:     entity.OrderTypeLO,
 		Price:         decimal.RequireFromString("62.5000"),

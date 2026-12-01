@@ -340,6 +340,58 @@ export async function listCustomers(
   return { customers: data, meta };
 }
 
+// ── 09-69: Listing tiểu khoản kèm khách hàng (trang Nộp Sở MXV) ─────────────
+
+export type SubAccountType = 'STANDARD' | 'NANO' | 'LME' | 'SPREAD';
+
+export interface SubAccountWithCustomer {
+  sub_account_no: string;
+  account_number: string;
+  customer_id?: string;
+  account_type?: string;
+  account_sub_type?: string;
+  sub_account_type: SubAccountType;
+  account_type_id: string;
+  fee_scheme_id?: string;
+  cash_balance_tvkd: string;
+  cash_balance_mxv: string;
+  pending_deposit_mxv: string;
+  pending_withdraw_mxv: string;
+  pending_withdraw_bank: string;
+  version_id: number;
+  status: string;
+  created_at: string;
+  updated_at: string;
+  sub_account_name?: string;
+  customer_code: string;
+  full_name: string;
+  customer_type: string;
+  customer_status: string;
+  id_number: string;
+}
+
+export interface ListSubAccountsParams {
+  sub_account_type?: string;
+  status?: string;
+  q?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export async function listSubAccounts(
+  params: ListSubAccountsParams = {},
+  userId?: string,
+): Promise<{ items: SubAccountWithCustomer[]; meta?: ApiMeta }> {
+  const qs = new URLSearchParams();
+  if (params.sub_account_type) qs.set('sub_account_type', params.sub_account_type);
+  if (params.status) qs.set('status', params.status);
+  if (params.q) qs.set('q', params.q);
+  qs.set('limit', String(params.limit ?? 20));
+  qs.set('offset', String(params.offset ?? 0));
+  const { data, meta } = await usersFetch<SubAccountWithCustomer[]>(`/sub-accounts?${qs.toString()}`, { userId, base: CUSTOMERS_API });
+  return { items: data, meta };
+}
+
 export async function getCustomerDetail(id: string, userId?: string): Promise<CustomerDetail> {
   const { data } = await usersFetch<CustomerDetail>(`/${encodeURIComponent(id)}`, { userId, base: CUSTOMERS_API });
   return data;

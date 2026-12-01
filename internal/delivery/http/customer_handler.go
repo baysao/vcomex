@@ -68,6 +68,8 @@ func (h *CustomerHandler) Register(mux *http.ServeMux) {
 	// 09-65: lookup auto-fill form người ủy quyền — literal single-segment
 	// (query param) để không đụng multi-segment `{id}/documents`.
 	mux.HandleFunc("GET /api/v1/backoffice/customers/lookup-by-id-number", h.LookupCustomerByIDNumber)
+	// 09-69: listing tiểu khoản kèm khách hàng — literal trước wildcard {id}.
+	mux.HandleFunc("GET /api/v1/backoffice/customers/sub-accounts", h.ListSubAccounts)
 	mux.HandleFunc("POST /api/v1/backoffice/customers", h.CreateCustomer)
 	mux.HandleFunc("GET /api/v1/backoffice/customers", h.ListCustomers)
 	mux.HandleFunc("GET /api/v1/backoffice/customers/{id}", h.GetCustomerDetail)
@@ -355,6 +357,75 @@ func (h *CustomerHandler) ListCustomers(w http.ResponseWriter, r *http.Request) 
 	}
 	if items == nil {
 		items = []*entity.Customer{}
+	}
+	totalPages := 0
+	if limit > 0 {
+		totalPages = (total + limit - 1) / limit
+	}
+	WritePaged(w, items, &Meta{
+		Page:         offset/limit + 1,
+		Limit:        limit,
+		TotalRecords: total,
+		TotalPages:   totalPages,
+	})
+}
+
+// ListSubAccounts: 09-69 — GET /api/v1/backoffice/customers/sub-accounts
+// Listing tiểu khoản kèm thông tin khách hàng (15 cột) cho trang Nộp Sở MXV.
+func (h *CustomerHandler) ListSubAccounts(w http.ResponseWriter, r *http.Request) {
+	appsec.SetSecurityHeaders(w)
+	q := r.URL.Query()
+
+	var filter port.SubAccountFilter
+	if s := strings.TrimSpace(q.Get("sub_account_type")); s != "" {
+		st := entity.SubAccountType(strings.ToUpper(s))
+		switch st {
+		case entity.SubAccountStandard, entity.SubAccountNano, entity.SubAccountLME, entity.SubAccountSpread:
+			filter.SubAccountType = &st
+		default:
+			WriteError(w, http.StatusBadRequest, ErrCodeCustomerValidation, "invalid sub_account_type: "+s)
+			return
+		}
+	}
+	if s := strings.TrimSpace(q.Get("status")); s != "" {
+		st := strings.ToUpper(s)
+		switch st {
+		case "ACTIVE", "LOCKED", "CLOSED":
+			filter.Status = &st
+		default:
+			WriteError(w, http.StatusBadRequest, ErrCodeCustomerValidation, "invalid status: "+s)
+			return
+		}
+	}
+	filter.SearchQuery = strings.TrimSpace(q.Get("q"))
+	limit := 20
+	if s := strings.TrimSpace(q.Get("limit")); s != "" {
+		v, err := strconv.Atoi(s)
+		if err != nil || v < 1 || v > 100 {
+			WriteError(w, http.StatusBadRequest, ErrCodeCustomerValidation, "invalid limit: "+s)
+			return
+		}
+		limit = v
+	}
+	offset := 0
+	if s := strings.TrimSpace(q.Get("offset")); s != "" {
+		v, err := strconv.Atoi(s)
+		if err != nil || v < 0 {
+			WriteError(w, http.StatusBadRequest, ErrCodeCustomerValidation, "invalid offset: "+s)
+			return
+		}
+		offset = v
+	}
+	filter.Limit = limit
+	filter.Offset = offset
+
+	items, total, err := h.service.ListSubAccountsWithCustomer(r.Context(), filter)
+	if err != nil {
+		writeCustomerDomainError(w, err)
+		return
+	}
+	if items == nil {
+		items = []*entity.SubAccountWithCustomer{}
 	}
 	totalPages := 0
 	if limit > 0 {

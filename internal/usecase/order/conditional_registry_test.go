@@ -19,7 +19,7 @@ func mustCondState(t *testing.T, reg *order.ConditionalRegistry, orderID int64) 
 func TestConditionalRegistry_StateMachine(t *testing.T) {
 	reg := order.NewConditionalRegistry()
 
-	ord := &entity.Order{OrderID: 1, ContractCode: "ZLEK25", Status: entity.OrderStatusPendingSend}
+	ord := &entity.Order{OrderID: 1, ContractCode: "ZLEK26", Status: entity.OrderStatusPendingSend}
 	require.NoError(t, reg.Arm(ord))
 	assert.Equal(t, order.ConditionalArmed, mustCondState(t, reg, 1))
 
@@ -27,7 +27,7 @@ func TestConditionalRegistry_StateMachine(t *testing.T) {
 	require.Error(t, reg.Arm(ord))
 
 	// Snapshot theo contract
-	arms := reg.ArmedByContract("ZLEK25")
+	arms := reg.ArmedByContract("ZLEK26")
 	require.Len(t, arms, 1)
 	assert.Empty(t, reg.ArmedByContract("OTHER"))
 
@@ -42,15 +42,15 @@ func TestConditionalRegistry_StateMachine(t *testing.T) {
 	assert.Equal(t, order.ConditionalTriggered, mustCondState(t, reg, 1))
 
 	// Path cancel
-	ord2 := &entity.Order{OrderID: 2, ContractCode: "ZLEK25"}
+	ord2 := &entity.Order{OrderID: 2, ContractCode: "ZLEK26"}
 	require.NoError(t, reg.Arm(ord2))
 	assert.True(t, reg.MarkCanceled(2))
 	assert.Equal(t, order.ConditionalCanceled, mustCondState(t, reg, 2))
 
 	// Snapshot trả bản sao — mutate không ảnh hưởng registry
-	ord3 := &entity.Order{OrderID: 3, ContractCode: "ZLEK25", Quantity: 5}
+	ord3 := &entity.Order{OrderID: 3, ContractCode: "ZLEK26", Quantity: 5}
 	require.NoError(t, reg.Arm(ord3))
-	for _, s := range reg.ArmedByContract("ZLEK25") {
+	for _, s := range reg.ArmedByContract("ZLEK26") {
 		if s.OrderID == 3 {
 			s.Quantity = 999
 		}

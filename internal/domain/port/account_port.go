@@ -6,6 +6,15 @@ import (
 	"fcom-trading-platform/internal/domain/entity"
 )
 
+// SubAccountFilter: 09-69 — filter cho listing tiểu khoản kèm khách hàng.
+type SubAccountFilter struct {
+	SubAccountType *entity.SubAccountType
+	Status         *string
+	SearchQuery    string
+	Offset         int
+	Limit          int
+}
+
 // SubAccountRepository định nghĩa Driven Port tương tác CSDL cho tiểu khoản với khóa lạc quan (version_id)
 type SubAccountRepository interface {
 	FindBySubAccountNo(ctx context.Context, subAccountNo string) (*entity.SubAccount, error)
@@ -17,6 +26,8 @@ type SubAccountRepository interface {
 	CreateSubAccount(ctx context.Context, subAccount *entity.SubAccount) error
 	UpdateSubAccount(ctx context.Context, subAccount *entity.SubAccount, expectedVersion int64) error
 	DeleteSubAccount(ctx context.Context, customerID, subAccountNo string) error
+	// 09-69: listing tiểu khoản JOIN customers cho trang Nộp Sở MXV (15 cột).
+	ListPagedWithCustomer(ctx context.Context, filter SubAccountFilter) ([]*entity.SubAccountWithCustomer, int, error)
 }
 
 // CashTransactionRepository định nghĩa Driven Port ghi nhận sổ cái nộp/rút tiền (DT01-DT62)

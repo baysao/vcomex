@@ -420,7 +420,7 @@ export async function exportCommoditiesCsv(userId?: string): Promise<Blob> {
 /**
  * 09-52 — submit GD xoá 9997 (không xoá vật lý; duyệt ⇒ EXPIRED). Server trả
  * 400 nếu thiếu `version_id`, 409 nếu lệch (hoặc còn GD đang chờ duyệt), 404
- * nếu mã không có, 409 nếu là mã dev seed `ZLEK25`.
+ * nếu mã không có, 409 nếu là mã dev seed `ZLEK26`.
  */
 export async function deleteContract(
   code: string,

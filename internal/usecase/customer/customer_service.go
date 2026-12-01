@@ -477,6 +477,12 @@ func (s *CustomerService) ListCustomers(ctx context.Context, filter port.Custome
 	return s.repo.List(ctx, filter)
 }
 
+// ListSubAccountsWithCustomer: 09-69 — listing tiểu khoản kèm thông tin khách
+// hàng cho trang Nộp Sở MXV (15 cột).
+func (s *CustomerService) ListSubAccountsWithCustomer(ctx context.Context, filter port.SubAccountFilter) ([]*entity.SubAccountWithCustomer, int, error) {
+	return s.subAccRepo.ListPagedWithCustomer(ctx, filter)
+}
+
 // NextCustomerCode trả về mã KH kế tiếp (KH%06d) từ repo — handler GET /customers/next-code.
 func (s *CustomerService) NextCustomerCode(ctx context.Context) (string, error) {
 	return s.repo.NextCustomerCode(ctx)

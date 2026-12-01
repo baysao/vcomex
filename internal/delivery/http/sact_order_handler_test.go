@@ -139,7 +139,7 @@ func baseOrderPort() *fakeSACTOrderPort {
 	}}
 }
 
-const validLimitBody = `{"sub_account_no":"045C100001-1","symbol":"ZLEK25","side":"BUY","type":"LIMIT","qty":1,"limit_price":"72500","time_in_force":"DAY"}`
+const validLimitBody = `{"sub_account_no":"045C100001-1","symbol":"ZLEK26","side":"BUY","type":"LIMIT","qty":1,"limit_price":"72500","time_in_force":"DAY"}`
 
 // AC-1: LIMIT BUY đủ sức mua → 200 + order_id, adapter nhận đúng tham số.
 func TestSACTOrderHandler_AC1_LimitBuy(t *testing.T) {
@@ -158,7 +158,7 @@ func TestSACTOrderHandler_AC1_LimitBuy(t *testing.T) {
 	if env.Data.OrderId != "SACT-1" {
 		t.Errorf("order_id = %q, cần SACT-1", env.Data.OrderId)
 	}
-	if !ord.called || ord.lastAcct != "ACC-1" || ord.lastReq.Instrument != "ZLEK25" ||
+	if !ord.called || ord.lastAcct != "ACC-1" || ord.lastReq.Instrument != "ZLEK26" ||
 		ord.lastReq.Side != "BUY" || ord.lastReq.Type != "LIMIT" || ord.lastReq.TimeType != "T" ||
 		ord.lastReq.Username != "045C9975791" {
 		t.Errorf("adapter không nhận đúng tham số: %+v acct=%q", ord.lastReq, ord.lastAcct)
@@ -174,7 +174,7 @@ func TestSACTOrderHandler_AC2_MarketSell(t *testing.T) {
 	ord.resp = &port.PlaceOrderResponse{OrderId: "SACT-2", Status: "FILLED", Side: "SELL", Quantity: 2}
 	h, tokenA := newSACTOrderTestHandler(t, baseOwn(), baseAuth(), ord,
 		&fakeCredStore{creds: validSACTCreds()})
-	rec := doSACTOrderReq(h, tokenA, `{"sub_account_no":"045C100001-1","symbol":"ZLEK25","side":"SELL","type":"MARKET","qty":2}`)
+	rec := doSACTOrderReq(h, tokenA, `{"sub_account_no":"045C100001-1","symbol":"ZLEK26","side":"SELL","type":"MARKET","qty":2}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, cần 200 (%s)", rec.Code, rec.Body.String())
 	}
@@ -201,11 +201,11 @@ func TestSACTOrderHandler_AC3_BuyingPower(t *testing.T) {
 // AC-4: đầu vào sai → 400 validation, KHÔNG gọi adapter.
 func TestSACTOrderHandler_AC4_Invalid(t *testing.T) {
 	cases := map[string]string{
-		"LIMIT thiếu giá":   `{"sub_account_no":"045C100001-1","symbol":"ZLEK25","side":"BUY","type":"LIMIT","qty":1}`,
-		"qty bằng 0":        `{"sub_account_no":"045C100001-1","symbol":"ZLEK25","side":"BUY","type":"LIMIT","qty":0,"limit_price":"72500"}`,
-		"MARKET kèm giá":    `{"sub_account_no":"045C100001-1","symbol":"ZLEK25","side":"SELL","type":"MARKET","qty":1,"limit_price":"72500"}`,
-		"thiếu sub":         `{"symbol":"ZLEK25","side":"BUY","type":"LIMIT","qty":1,"limit_price":"72500"}`,
-		"giá không phải số": `{"sub_account_no":"045C100001-1","symbol":"ZLEK25","side":"BUY","type":"LIMIT","qty":1,"limit_price":"abc"}`,
+		"LIMIT thiếu giá":   `{"sub_account_no":"045C100001-1","symbol":"ZLEK26","side":"BUY","type":"LIMIT","qty":1}`,
+		"qty bằng 0":        `{"sub_account_no":"045C100001-1","symbol":"ZLEK26","side":"BUY","type":"LIMIT","qty":0,"limit_price":"72500"}`,
+		"MARKET kèm giá":    `{"sub_account_no":"045C100001-1","symbol":"ZLEK26","side":"SELL","type":"MARKET","qty":1,"limit_price":"72500"}`,
+		"thiếu sub":         `{"symbol":"ZLEK26","side":"BUY","type":"LIMIT","qty":1,"limit_price":"72500"}`,
+		"giá không phải số": `{"sub_account_no":"045C100001-1","symbol":"ZLEK26","side":"BUY","type":"LIMIT","qty":1,"limit_price":"abc"}`,
 	}
 	for name, body := range cases {
 		ord := baseOrderPort()
@@ -311,7 +311,7 @@ func TestSACTOrderHandler_RefreshVaChuaLogin(t *testing.T) {
 			"045C200002-1": {UserID: 77, CustomerID: "CUST-B", IsCallTrading: false},
 		}}
 		h, tokenA := newSACTOrderTestHandler(t, own, baseAuth(), ord, &fakeCredStore{creds: validSACTCreds()})
-		rec := doSACTOrderReq(h, tokenA, `{"sub_account_no":"045C200002-1","symbol":"ZLEK25","side":"BUY","type":"LIMIT","qty":1,"limit_price":"72500"}`)
+		rec := doSACTOrderReq(h, tokenA, `{"sub_account_no":"045C200002-1","symbol":"ZLEK26","side":"BUY","type":"LIMIT","qty":1,"limit_price":"72500"}`)
 		if rec.Code != http.StatusForbidden || envelopeCode(t, rec) != ErrCodeTradeForbidden {
 			t.Errorf("got (%d,%s), cần (403,%s)", rec.Code, envelopeCode(t, rec), ErrCodeTradeForbidden)
 		}

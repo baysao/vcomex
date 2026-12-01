@@ -41,7 +41,7 @@ func TestSetTimeInForce_HopDong(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			o, err := entity.NewOrder(1, "CLI-"+tc.name, "045C100001-1", "ZLEK25",
+			o, err := entity.NewOrder(1, "CLI-"+tc.name, "045C100001-1", "ZLEK26",
 				entity.SideBuy, entity.OrderTypeLO, decimal.RequireFromString("1040.5"), 3)
 			if err != nil {
 				t.Fatalf("NewOrder: %v", err)
@@ -98,7 +98,7 @@ func TestPlaceOrderInput_DenTruongFIX(t *testing.T) {
 			uc, gw := newTIFUseCase(t)
 			_, err := uc.Execute(context.Background(), orderuc.PlaceOrderInput{
 				OrderID: 100, ClientOrderID: "CLI-" + tc.name, SubAccountNo: "045C100001-1",
-				ContractCode: "ZLEK25", Side: entity.SideBuy, OrderType: entity.OrderTypeLO,
+				ContractCode: "ZLEK26", Side: entity.SideBuy, OrderType: entity.OrderTypeLO,
 				Price: decimal.RequireFromString("1040.5"), Quantity: 3,
 				TimeInForce: tc.tif, ExpireDate: tc.expire,
 			})
@@ -128,7 +128,7 @@ func TestPlaceOrderInput_GTDLoiChanSom(t *testing.T) {
 	uc, gw := newTIFUseCase(t)
 	_, err := uc.Execute(context.Background(), orderuc.PlaceOrderInput{
 		OrderID: 200, ClientOrderID: "CLI-GTD-BAD", SubAccountNo: "045C100001-1",
-		ContractCode: "ZLEK25", Side: entity.SideBuy, OrderType: entity.OrderTypeLO,
+		ContractCode: "ZLEK26", Side: entity.SideBuy, OrderType: entity.OrderTypeLO,
 		Price: decimal.RequireFromString("1040.5"), Quantity: 3,
 		TimeInForce: entity.TIFGTD,
 	})
@@ -143,7 +143,7 @@ func TestPlaceOrderInput_GTDLoiChanSom(t *testing.T) {
 func newTIFUseCase(t *testing.T) (*orderuc.PlaceOrderUseCase, *fix.QuickFIXGatewayAdapter) {
 	t.Helper()
 	sub := &entity.SubAccount{SubAccountNo: "045C100001-1", Status: "ACTIVE"}
-	contract := &entity.Contract{ContractCode: "ZLEK25", CeilingPrice: decimal.RequireFromString("1450"), FloorPrice: decimal.RequireFromString("650"), RefPrice: decimal.RequireFromString("1040.5")}
+	contract := &entity.Contract{ContractCode: "ZLEK26", CeilingPrice: decimal.RequireFromString("1450"), FloorPrice: decimal.RequireFromString("650"), RefPrice: decimal.RequireFromString("1040.5")}
 
 	subRepo := inmemory.NewInMemorySubAccountRepository()
 	if err := subRepo.Save(context.Background(), sub); err != nil {

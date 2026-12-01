@@ -367,7 +367,7 @@ func run0922Scenario(t *testing.T, repo port.CustomerRepository) cust0922Obs {
 	if err != nil {
 		t.Fatalf("GetPendingKYCOlderThanDays: %v", err)
 	}
-	obs.PendingOver1DayIDs = sortedIDs0922(pending)
+	obs.PendingOver1DayIDs = filterPrefix0922(sortedIDs0922(pending))
 
 	// --- 5 nhóm dữ liệu phụ ---
 	for _, n := range []string{"CCCD-1", "PASSPORT-1"} {
@@ -491,6 +491,22 @@ func sortedIDs0922(rows []*entity.Customer) []string {
 		out = append(out, r.CustomerID)
 	}
 	sort.Strings(out)
+	return out
+}
+
+// filterPrefix0922 chỉ giữ hồ sơ của fixture (tiền tố `C0922`).
+//
+// DB dev `sact` dùng chung: `GetPendingKYCOlderThanDays` là truy vấn **toàn
+// bảng**, nên một hồ sơ PENDING_KYC do UI/seed khác tạo từ nhiều ngày trước sẽ
+// lọt vào kết quả và làm test đỏ dù code đúng. Cùng lý do đã ghi ở
+// `TestPgCustomerRepositoryPendingKYCThreshold`.
+func filterPrefix0922(ids []string) []string {
+	out := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if strings.HasPrefix(id, cust0922Prefix) {
+			out = append(out, id)
+		}
+	}
 	return out
 }
 

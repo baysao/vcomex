@@ -24,7 +24,7 @@ func newOrder0715(sub, id string, tif entity.TimeInForce, expire *time.Time) *en
 	return &entity.BrokerOrder{
 		OrderID: id, SubAccountNo: sub, CustomerID: "C1",
 		Side: entity.SideBuy, OrderType: entity.OrderTypeLO,
-		ContractCode: "ZLEK25", Quantity: 2, Price: dec24("1040.5000"),
+		ContractCode: "ZLEK26", Quantity: 2, Price: dec24("1040.5000"),
 		TimeInForce: tif, ExpireDate: expire,
 		Status: entity.OrderStatusPending, MakerID: "user-001",
 	}
@@ -51,7 +51,7 @@ func TestPgOrder_GTDPassesTimeInForceCheck(t *testing.T) {
 	_, err := pool.Exec(ctx, `INSERT INTO broker_orders
 		(order_id, sub_account_no, customer_id, side, order_type, contract_code,
 		 quantity, price, stop_price, time_in_force, expire_date, status, maker_id)
-		VALUES ($1,$2,$3,'BUY','LO','ZLEK25',2,$4,0,'GTD',$5,'PENDING','user-001')`,
+		VALUES ($1,$2,$3,'BUY','LO','ZLEK26',2,$4,0,'GTD',$5,'PENDING','user-001')`,
 		ord0715Prefix+"RAW"+tag, sub, "C1", dec24("1040.5000"), expire)
 	if err != nil {
 		t.Fatalf("PG tu choi time_in_force='GTD': %v\n"+
@@ -84,7 +84,7 @@ func TestPgOrder_CheckStillRejectsUnknownTIF(t *testing.T) {
 	_, err := pool.Exec(ctx, `INSERT INTO broker_orders
 		(order_id, sub_account_no, customer_id, side, order_type, contract_code,
 		 quantity, price, stop_price, time_in_force, status, maker_id)
-		VALUES ($1,$2,$3,'BUY','LO','ZLEK25',2,$4,0,'GTX','PENDING','user-001')`,
+		VALUES ($1,$2,$3,'BUY','LO','ZLEK26',2,$4,0,'GTX','PENDING','user-001')`,
 		ord0715Prefix+"BAD"+tag, ord0715Prefix+tag, "C1", dec24("1040.5000"))
 	if err == nil {
 		t.Fatal("CHECK van nhan 'GTX' — CHECK da bi noi qua mau!")

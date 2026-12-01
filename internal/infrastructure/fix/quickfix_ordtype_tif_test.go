@@ -30,7 +30,7 @@ func tagValue(raw, tag string) string {
 }
 
 func gwOrder(tif entity.TimeInForce, ot entity.OrderType, expire *time.Time) *entity.Order {
-	o, err := entity.NewOrder(1, "cl-1", "045C000123-1", "ZLEK25",
+	o, err := entity.NewOrder(1, "cl-1", "045C000123-1", "ZLEK26",
 		entity.SideBuy, ot, decimal.RequireFromString("1040.5000"), 2)
 	if err != nil {
 		panic(err)
@@ -173,7 +173,7 @@ func TestSimulator_AcceptsStopOrderTypes(t *testing.T) {
 	for _, ordType := range []string{"1", "2", "3", "4"} {
 		t.Run("40="+ordType, func(t *testing.T) {
 			sim := fix.NewMXVTestnetSimulator()
-			raw := "8=FIX.4.4|35=D|49=MXV_GW|56=FCOM_TV045|11=cl-1|55=ZLEK25|54=1|" +
+			raw := "8=FIX.4.4|35=D|49=MXV_GW|56=FCOM_TV045|11=cl-1|55=ZLEK26|54=1|" +
 				"38=2|40=" + ordType + "|44=1040.5000|59=0|1=045C000123-1|"
 			reply, err := sim.HandleInboundFIX(raw)
 			require.NoError(t, err, "ordType %s phải được simulator chấp nhận", ordType)
@@ -187,7 +187,7 @@ func TestSimulator_AcceptsStopOrderTypes(t *testing.T) {
 func TestSimulator_OrderTypeSemantics(t *testing.T) {
 	send := func(ordType string) string {
 		sim := fix.NewMXVTestnetSimulator()
-		raw := "8=FIX.4.4|35=D|49=MXV_GW|56=FCOM_TV045|11=cl-1|55=ZLEK25|54=1|" +
+		raw := "8=FIX.4.4|35=D|49=MXV_GW|56=FCOM_TV045|11=cl-1|55=ZLEK26|54=1|" +
 			"38=2|40=" + ordType + "|44=1040.5000|59=0|1=045C000123-1|"
 		reply, err := sim.HandleInboundFIX(raw)
 		require.NoError(t, err)
@@ -204,7 +204,7 @@ func TestSimulator_OrderTypeSemantics(t *testing.T) {
 // Lệnh có tag 126 (GTD) vẫn phải qua được simulator.
 func TestSimulator_AcceptsGTDWithExpireTime(t *testing.T) {
 	sim := fix.NewMXVTestnetSimulator()
-	raw := "8=FIX.4.4|35=D|49=MXV_GW|56=FCOM_TV045|11=cl-1|55=ZLEK25|54=1|" +
+	raw := "8=FIX.4.4|35=D|49=MXV_GW|56=FCOM_TV045|11=cl-1|55=ZLEK26|54=1|" +
 		"38=2|40=2|44=1040.5000|59=2|126=20261231-15:04:05|1=045C000123-1|"
 	reply, err := sim.HandleInboundFIX(raw)
 	require.NoError(t, err)

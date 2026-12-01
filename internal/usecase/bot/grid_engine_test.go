@@ -14,7 +14,7 @@ import (
 func d2(s string) decimal.Decimal { return decimal.RequireFromString(s) }
 
 func testGridCfg() bot.GridConfig {
-	return bot.GridConfig{Symbol: "ZLEK25", Lower: d2("55"), Upper: d2("65"), N: 10,
+	return bot.GridConfig{Symbol: "ZLEK26", Lower: d2("55"), Upper: d2("65"), N: 10,
 		Capital: d2("1000"), FeeBps: d2("10"), SlippageBps: d2("2.5"), TargetBps: d2("10"), MinNotional: d2("5")}
 }
 

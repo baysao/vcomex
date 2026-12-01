@@ -3,6 +3,8 @@ package inmemory
 import (
 	"context"
 	"fmt"
+	"sort"
+	"strings"
 	"sync"
 
 	"fcom-trading-platform/internal/domain/entity"
@@ -110,6 +112,51 @@ func (r *InMemorySubAccountRepository) DeleteSubAccount(ctx context.Context, cus
 	acc.Status = "CLOSED"
 	acc.VersionID++
 	return nil
+}
+
+// ListPagedWithCustomer: 09-69 — oracle parity với PgSubAccountRepository.
+// In-memory repo không có customer data → customer fields luôn rỗng.
+func (r *InMemorySubAccountRepository) ListPagedWithCustomer(ctx context.Context, filter port.SubAccountFilter) ([]*entity.SubAccountWithCustomer, int, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	var filtered []*entity.SubAccountWithCustomer
+	for _, acc := range r.accounts {
+		if filter.SubAccountType != nil && acc.SubAccountType != *filter.SubAccountType {
+			continue
+		}
+		if filter.Status != nil && acc.Status != *filter.Status {
+			continue
+		}
+		if filter.SearchQuery != "" {
+			q := strings.ToLower(filter.SearchQuery)
+			if !strings.Contains(strings.ToLower(acc.SubAccountNo), q) &&
+				!strings.Contains(strings.ToLower(acc.CustomerID), q) {
+				continue
+			}
+		}
+		copied := *acc
+		filtered = append(filtered, &entity.SubAccountWithCustomer{SubAccount: copied})
+	}
+
+	total := len(filtered)
+	sort.Slice(filtered, func(i, j int) bool {
+		return filtered[i].SubAccountNo < filtered[j].SubAccountNo
+	})
+
+	limit := filter.Limit
+	if limit <= 0 {
+		limit = 20
+	}
+	offset := filter.Offset
+	if offset >= total {
+		return []*entity.SubAccountWithCustomer{}, total, nil
+	}
+	end := offset + limit
+	if end > total {
+		end = total
+	}
+	return filtered[offset:end], total, nil
 }
 
 // InMemoryCashTransactionRepository cài đặt port.CashTransactionRepository

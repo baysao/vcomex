@@ -48,7 +48,7 @@ func newBotHandlerRig(t *testing.T) (*BotHandler, *security.TokenIssuer, *inmemo
 		t.Fatalf("seed sub: %v", err)
 	}
 	ct := &entity.Contract{
-		ContractCode: "ZLEK25", CommodityCode: "ZLE", ContractName: "Dầu đậu tương K25",
+		ContractCode: "ZLEK26", CommodityCode: "ZLE", ContractName: "Dầu đậu tương K25",
 		ExpiryMonth: 5, ExpiryYear: 2026,
 		RefPrice:        decimal.RequireFromString("62.5000"),
 		CeilingPrice:    decimal.RequireFromString("65.0000"),
@@ -133,7 +133,7 @@ func botGet(t *testing.T, mux *http.ServeMux, path, token string) *httptest.Resp
 	return w
 }
 
-const botGridBody = `{"grid_id":"GRID-H1","sub_account_no":"045C000123-1","symbol":"ZLEK25","lower":"55","upper":"65","n":10,"capital":"1000","fee_bps":"10","target_bps":"10","min_notional":"5","entry_price":"60"}`
+const botGridBody = `{"grid_id":"GRID-H1","sub_account_no":"045C000123-1","symbol":"ZLEK26","lower":"55","upper":"65","n":10,"capital":"1000","fee_bps":"10","target_bps":"10","min_notional":"5","entry_price":"60"}`
 
 // TestBotHandler_CreateStopResumeGet chứng minh AC-3/AC-4 stimuli: tạo (rải
 // ladder paper) → stop → resume → status đọc đúng, guard chặn kẻ lạ.
@@ -214,7 +214,7 @@ func TestBotHandler_CreateRejectsBadConfig(t *testing.T) {
 	h.Register(mux)
 	investor := botToken(t, issuer, "9", InvestorRoleClaim)
 
-	bad := `{"grid_id":"GRID-BAD","sub_account_no":"045C000123-1","symbol":"ZLEK25","lower":"57","upper":"63","n":50,"capital":"1000","fee_bps":"10","target_bps":"10","min_notional":"5","entry_price":"60"}`
+	bad := `{"grid_id":"GRID-BAD","sub_account_no":"045C000123-1","symbol":"ZLEK26","lower":"57","upper":"63","n":50,"capital":"1000","fee_bps":"10","target_bps":"10","min_notional":"5","entry_price":"60"}`
 	w := botPost(t, mux, "/api/v1/trading/bots/grid", investor, bad)
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("config bleed phải 400, nhận %d: %s", w.Code, w.Body.String())

@@ -111,7 +111,7 @@ func setupTestEnvironment(t *testing.T) (
 
 	// Seed active commodity contract
 	contract := &entity.Contract{
-		ContractCode:    "ZLEK25",
+		ContractCode:    "ZLEK26",
 		CommodityCode:   "ZLE",
 		ContractName:    "Dầu đậu tương kỳ hạn Tháng 5/2026",
 		ExpiryMonth:     5,
@@ -148,7 +148,7 @@ func TestPlaceOrderUseCase_Success(t *testing.T) {
 		OrderID:       888001,
 		ClientOrderID: "CL-UUID-123456",
 		SubAccountNo:  "045C000123-1",
-		ContractCode:  "ZLEK25",
+		ContractCode:  "ZLEK26",
 		Side:          entity.SideBuy,
 		OrderType:     entity.OrderTypeLO,
 		Price:         decimal.RequireFromString("62.5000"),
@@ -201,7 +201,7 @@ func TestPlaceOrderUseCase_PreTradeRiskRejection(t *testing.T) {
 		OrderID:       888002,
 		ClientOrderID: "CL-UUID-RISK-FAIL",
 		SubAccountNo:  "045C000123-1",
-		ContractCode:  "ZLEK25",
+		ContractCode:  "ZLEK26",
 		Side:          entity.SideBuy,
 		OrderType:     entity.OrderTypeLO,
 		Price:         decimal.RequireFromString("62.5000"),
@@ -250,7 +250,7 @@ func TestPlaceOrderUseCase_LockedSubAccount(t *testing.T) {
 		OrderID:       888003,
 		ClientOrderID: "CL-LOCKED",
 		SubAccountNo:  "045C999999-1",
-		ContractCode:  "ZLEK25",
+		ContractCode:  "ZLEK26",
 		Side:          entity.SideBuy,
 		OrderType:     entity.OrderTypeLO,
 		Price:         decimal.RequireFromString("62.5000"),

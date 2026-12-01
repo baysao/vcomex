@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"fcom-trading-platform/internal/domain/entity"
+	"fcom-trading-platform/internal/domain/port"
 )
 
 // Mock repos and ports for MarginEngine tests
@@ -64,6 +65,16 @@ func (m *mockSubAccountRepo) UpdateSubAccount(_ context.Context, a *entity.SubAc
 func (m *mockSubAccountRepo) DeleteSubAccount(_ context.Context, _, no string) error {
 	delete(m.subAccounts, no)
 	return nil
+}
+
+// ListPagedWithCustomer — 09-69. Mock không có customer data → fields rỗng.
+func (m *mockSubAccountRepo) ListPagedWithCustomer(_ context.Context, _ port.SubAccountFilter) ([]*entity.SubAccountWithCustomer, int, error) {
+	list := make([]*entity.SubAccountWithCustomer, 0)
+	for _, acc := range m.subAccounts {
+		copied := *acc
+		list = append(list, &entity.SubAccountWithCustomer{SubAccount: copied})
+	}
+	return list, len(list), nil
 }
 
 type mockPositionRepo struct {

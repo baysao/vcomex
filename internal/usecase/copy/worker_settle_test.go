@@ -34,7 +34,7 @@ func TestFanOutWorker_ChaosKillMidStream(t *testing.T) {
 	w.Start()
 	for _, intent := range []string{"K-1", "K-2", "K-3", "K-4"} {
 		if err := w.Enqueue(copy.MasterFillEvent{
-			MasterIntentID: intent, MasterID: "M1", ContractCode: "ZLEK25",
+			MasterIntentID: intent, MasterID: "M1", ContractCode: "ZLEK26",
 			Side: entity.SideBuy, MasterLots: 50, MasterPrice: d("60"), MasterEquity: d("50000"),
 		}); err != nil {
 			t.Fatalf("Enqueue %s: %v", intent, err)

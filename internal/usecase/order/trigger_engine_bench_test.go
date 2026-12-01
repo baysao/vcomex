@@ -34,11 +34,11 @@ func seedBenchSubAccount(b *testing.B, repo *inmemory.InMemorySubAccountReposito
 	}
 }
 
-// seedBenchContract tạo hợp đồng ZLEK25 ACTIVE cho benchmark.
+// seedBenchContract tạo hợp đồng ZLEK26 ACTIVE cho benchmark.
 func seedBenchContract(b *testing.B, repo *inmemory.InMemoryContractRepository) {
 	b.Helper()
 	ctr := &entity.Contract{
-		ContractCode:    "ZLEK25",
+		ContractCode:    "ZLEK26",
 		CommodityCode:   "ZLE",
 		ExpiryMonth:     5,
 		ExpiryYear:      2026,
@@ -78,7 +78,7 @@ func armTrailingBench(b *testing.B, engine *order.TriggerEngine, feed *pricefeed
 		ord, err := entity.NewOrder(
 			int64(base)+int64(j)+1,
 			"BENCH-TRL",
-			"045C000123-1", "ZLEK25",
+			"045C000123-1", "ZLEK26",
 			entity.SideSell, entity.OrderTypeTrailingStop,
 			decimal.Zero, 2,
 		)
@@ -115,12 +115,12 @@ func BenchmarkTriggerEngine(b *testing.B) {
 	fix := &MockFIXGateway{}
 	events := &MockEventPublisher{}
 	feed := pricefeed.NewInMemoryPriceFeed()
-	if err := feed.SetPrice(context.Background(), "ZLEK25", decimal.RequireFromString("45.0000")); err != nil {
+	if err := feed.SetPrice(context.Background(), "ZLEK26", decimal.RequireFromString("45.0000")); err != nil {
 		b.Fatal(err)
 	}
 
 	burstTick := port.PriceTick{
-		ContractCode: "ZLEK25",
+		ContractCode: "ZLEK26",
 		Price:        decimal.RequireFromString("48.0000"), // chạm stop 48 (SELL: 48 <= 48)
 		Timestamp:    time.Now(),
 	}

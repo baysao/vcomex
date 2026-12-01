@@ -88,7 +88,7 @@ func envelopeCode(t *testing.T, rec *httptest.ResponseRecorder) string {
 	return env.Code
 }
 
-const validPlaceBody = `{"sub_account_no":"045C100001-1","contract_code":"ZLEK25","side":"BUY","order_type":"LO","price":"1040.5","quantity":"3","time_in_force":"DAY"}`
+const validPlaceBody = `{"sub_account_no":"045C100001-1","contract_code":"ZLEK26","side":"BUY","order_type":"LO","price":"1040.5","quantity":"3","time_in_force":"DAY"}`
 
 // TestTradeOrder_AC1_CapHaiChieu — AC-1 đòi **cả hai chiều**: chủ hợp lệ thì qua
 // guard, và tiểu khoản của người khác thì phải bị chặn. Chỉ kiểm chiều dễ thì
@@ -251,9 +251,9 @@ func TestTradeOrder_LoiDauVao(t *testing.T) {
 
 	cases := map[string]string{
 		"thiếu contract_code": `{"sub_account_no":"045C100001-1","side":"BUY","order_type":"LO","price":"1","quantity":"1"}`,
-		"thiếu side":          `{"sub_account_no":"045C100001-1","contract_code":"ZLEK25","order_type":"LO","price":"1","quantity":"1"}`,
-		"thiếu price":         `{"sub_account_no":"045C100001-1","contract_code":"ZLEK25","side":"BUY","order_type":"LO","quantity":"1"}`,
-		"giá là số JSON thô":  `{"sub_account_no":"045C100001-1","contract_code":"ZLEK25","side":"BUY","order_type":"LO","price":1040.5,"quantity":"1"}`,
+		"thiếu side":          `{"sub_account_no":"045C100001-1","contract_code":"ZLEK26","order_type":"LO","price":"1","quantity":"1"}`,
+		"thiếu price":         `{"sub_account_no":"045C100001-1","contract_code":"ZLEK26","side":"BUY","order_type":"LO","quantity":"1"}`,
+		"giá là số JSON thô":  `{"sub_account_no":"045C100001-1","contract_code":"ZLEK26","side":"BUY","order_type":"LO","price":1040.5,"quantity":"1"}`,
 		"JSON hỏng":           `{khong phai json`,
 	}
 	for name, body := range cases {
@@ -356,7 +356,7 @@ func TestTradeOrder_UnknownFieldBiTuChoi(t *testing.T) {
 	token := issueToken(t, issuer, "9", InvestorRoleClaim)
 
 	rec := doTradeReq(t, h, "POST", "/api/v1/trading/orders/CLI-1/cancel", token,
-		`{"sub_account_no":"045C100001-1","contract_code":"ZLEK25"}`)
+		`{"sub_account_no":"045C100001-1","contract_code":"ZLEK26"}`)
 	if rec.Code != http.StatusBadRequest {
 		t.Errorf("status = %d, cần 400 (field lạ phải bị từ chối)", rec.Code)
 	}

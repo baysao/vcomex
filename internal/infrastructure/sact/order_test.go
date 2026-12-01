@@ -59,7 +59,7 @@ func newOrderTestServer(t *testing.T) (*SACTOrderAdapter, *orderServer) {
 func orderTestReq() port.PlaceOrderRequest {
 	return port.PlaceOrderRequest{
 		Username:   "045C9975791",
-		Instrument: "ZLEK25",
+		Instrument: "ZLEK26",
 		Side:       "BUY",
 		Type:       "LIMIT",
 		Qty:        1,
@@ -160,7 +160,7 @@ func TestSACTOrder_Timeout(t *testing.T) {
 // TestSACTOrder_Cancel — path + payload cancel.
 func TestSACTOrder_Cancel(t *testing.T) {
 	a, srv := newOrderTestServer(t)
-	if err := a.CancelOrder(context.Background(), "tok", "ACC-1", "045C9975791", "O-1", "BUY", "ZLEK25"); err != nil {
+	if err := a.CancelOrder(context.Background(), "tok", "ACC-1", "045C9975791", "O-1", "BUY", "ZLEK26"); err != nil {
 		t.Fatalf("CancelOrder: %v", err)
 	}
 	if len(srv.steps) != 1 || srv.steps[0].path != "/trade/accounts/ACC-1/orders/cancel" {

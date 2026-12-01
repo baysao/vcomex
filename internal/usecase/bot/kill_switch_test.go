@@ -62,7 +62,7 @@ func (f *fakeAlerter) SendHaltAlert(ctx context.Context, sub, reason string, can
 
 func seedSentOrder(t *testing.T, repo *inmemory.InMemoryOrderRepository, id int64, cid, sub string) {
 	t.Helper()
-	ord, err := entity.NewOrder(id, cid, sub, "ZLEK25", entity.SideBuy, entity.OrderTypeLO,
+	ord, err := entity.NewOrder(id, cid, sub, "ZLEK26", entity.SideBuy, entity.OrderTypeLO,
 		decimal.RequireFromString("62.5000"), 1)
 	if err != nil {
 		t.Fatalf("NewOrder error: %v", err)

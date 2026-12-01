@@ -299,7 +299,7 @@ func TestTC_ORD_007_CancelPendingOrder_Success(t *testing.T) {
 }
 
 // TC-ORD-OCO-01 (P0): Đặt Lệnh OCO end-to-end — cặp TP LO 48.00 + SL STP 43.00 cho vị thế
-// Long ZLEK25. TP LO có điện 35=D (OrdType 2 Limit) vào sổ MXV; SL giữ ARMED in-memory
+// Long ZLEK26. TP LO có điện 35=D (OrdType 2 Limit) vào sổ MXV; SL giữ ARMED in-memory
 // (không có điện FIX). Khi TP khớp (35=8 Filled) → SL tự động HỦY (CANCELED_BY_OCO).
 func TestTC_ORD_OCO_01_EndToEnd(t *testing.T) {
 	ctx := context.Background()
@@ -310,7 +310,7 @@ func TestTC_ORD_OCO_01_EndToEnd(t *testing.T) {
 	fixGW := fix.NewQuickFIXGatewayAdapter("FCOM_TV045", "MXV_GW")
 	events := &MockEventPublisher{}
 	feed := pricefeed.NewInMemoryPriceFeed()
-	require.NoError(t, feed.SetPrice(ctx, "ZLEK25", decimal.RequireFromString("45.0000")))
+	require.NoError(t, feed.SetPrice(ctx, "ZLEK26", decimal.RequireFromString("45.0000")))
 
 	registry := order.NewConditionalRegistry()
 	engine := order.NewTriggerEngine(orderRepo, subRepo, ctrRepo, risk, fixGW, events, registry)
@@ -324,7 +324,7 @@ func TestTC_ORD_OCO_01_EndToEnd(t *testing.T) {
 		OrderID:       9701,
 		ClientOrderID: "ORD_OCO_TC001",
 		SubAccountNo:  "045C000123-1",
-		ContractCode:  "ZLEK25",
+		ContractCode:  "ZLEK26",
 		Side:          entity.SideSell,
 		OrderType:     entity.OrderTypeOCO,
 		Price:         decimal.RequireFromString("48.0000"),
@@ -345,7 +345,7 @@ func TestTC_ORD_OCO_01_EndToEnd(t *testing.T) {
 	require.NotEmpty(t, rawTP)
 	assert.Contains(t, rawTP, "35=D|")
 	assert.Contains(t, rawTP, "40=2|") // Limit
-	assert.Contains(t, rawTP, "55=ZLEK25|")
+	assert.Contains(t, rawTP, "55=ZLEK26|")
 	assert.Contains(t, rawTP, "54=2|") // Sell
 	assert.Contains(t, rawTP, "44=48|")
 	assert.Empty(t, fixGW.GetSentRawMessage("ORD_OCO_TC001-SL"))
@@ -360,7 +360,7 @@ func TestTC_ORD_OCO_01_EndToEnd(t *testing.T) {
 		ClOrdID:   "ORD_OCO_TC001-TP",
 		OrderID:   "MXV_OCO_TC001",
 		OrdStatus: "2",
-		Symbol:    "ZLEK25",
+		Symbol:    "ZLEK26",
 		Side:      entity.SideSell,
 		LastQty:   2,
 		LastPx:    decimal.RequireFromString("48.0000"),

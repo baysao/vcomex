@@ -35,7 +35,7 @@ func newTestGateway(maxConns int) (*Gateway, *ReconnectThrottle) {
 
 func dialWS(t *testing.T, srv *httptest.Server, userID, sub string) (*websocket.Conn, *http.Response, error) {
 	t.Helper()
-	url := "ws" + strings.TrimPrefix(srv.URL, "http") + "/ws?sub=" + sub + "&symbol=ZLEK25"
+	url := "ws" + strings.TrimPrefix(srv.URL, "http") + "/ws?sub=" + sub + "&symbol=ZLEK26"
 	h := http.Header{}
 	if userID != "" {
 		h.Set(HeaderUserID, userID)
@@ -94,7 +94,7 @@ func TestWS_PriceStream_ValidTick(t *testing.T) {
 	var tick Tick
 	require.NoError(t, conn.ReadJSON(&tick))
 	assert.True(t, tick.Ts > 0, "ts phai > 0")
-	assert.Equal(t, "ZLEK25", tick.Sym)
+	assert.Equal(t, "ZLEK26", tick.Sym)
 	assert.Regexp(t, decimalPriceRe, tick.Prc, "price phai la decimal string")
 }
 
@@ -110,7 +110,7 @@ func TestWS_Throttle_HTTP429(t *testing.T) {
 		}
 	}
 
-	req := httptest.NewRequest(http.MethodGet, "/ws?sub="+testSub+"&symbol=ZLEK25", nil)
+	req := httptest.NewRequest(http.MethodGet, "/ws?sub="+testSub+"&symbol=ZLEK26", nil)
 	req.Header.Set(HeaderUserID, knownUser)
 	rec := httptest.NewRecorder()
 	g.ServeHTTP(rec, req)

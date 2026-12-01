@@ -29,7 +29,7 @@ const (
 	// không gửi được header tuỳ ý, nên client browser truyền danh tính qua
 	// `?user=`. Đường này KHÔNG bỏ qua bước validate nào (xem ServeHTTP).
 	QueryUser     = "user"
-	defaultSymbol = "ZLEK25"
+	defaultSymbol = "ZLEK26"
 )
 
 // Tick la mot message tren price stream. Prc luon la chuoi decimal (khong bao gio float).

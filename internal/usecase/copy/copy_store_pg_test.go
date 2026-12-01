@@ -40,7 +40,7 @@ func TestPgCopyStore_RoundTrip(t *testing.T) {
 	t.Cleanup(clean)
 
 	if err := store.SaveMaster(ctx, &copy.CopyMaster{ID: mid, OwnerSubNo: "045C100001-1",
-		StrategyID: "GRID-ARITH", Symbol: "ZLEK25", Status: copy.MasterPending,
+		StrategyID: "GRID-ARITH", Symbol: "ZLEK26", Status: copy.MasterPending,
 		MakerID: "maker-t", VersionID: 1, CreatedAt: now}); err != nil {
 		t.Fatalf("SaveMaster: %v", err)
 	}
@@ -104,7 +104,7 @@ func TestPgCopyStore_MasterProfile(t *testing.T) {
 	t.Cleanup(clean)
 
 	if err := store.SaveMaster(ctx, &copy.CopyMaster{ID: mid, OwnerSubNo: "045C100001-1",
-		StrategyID: "S", Symbol: "ZLEK25", Status: copy.MasterPending,
+		StrategyID: "S", Symbol: "ZLEK26", Status: copy.MasterPending,
 		Nickname: "ProTrader", Intro: "day-trading SI", Visibility: copy.MasterPrivate,
 		MakerID: "maker-t", VersionID: 1, CreatedAt: now}); err != nil {
 		t.Fatalf("SaveMaster: %v", err)
@@ -166,26 +166,26 @@ func TestPgCopyStore_MasterFills(t *testing.T) {
 	t.Cleanup(clean)
 
 	if err := store.SaveMaster(ctx, &copy.CopyMaster{ID: mid, OwnerSubNo: "045C100001-1",
-		StrategyID: "S", Symbol: "ZLEK25", Status: copy.MasterApproved,
+		StrategyID: "S", Symbol: "ZLEK26", Status: copy.MasterApproved,
 		MakerID: "m", VersionID: 1, CreatedAt: time.Now().UTC().Truncate(time.Microsecond)}); err != nil {
 		t.Fatalf("SaveMaster: %v", err)
 	}
 	if err := store.AppendFill(ctx, copy.MasterFill{IntentID: "CP-FILL-I1", MasterID: mid,
-		Symbol: "ZLEK25", Side: "BUY", QtyLots: 10, Price: d("1000")}); err != nil {
+		Symbol: "ZLEK26", Side: "BUY", QtyLots: 10, Price: d("1000")}); err != nil {
 		t.Fatalf("AppendFill: %v", err)
 	}
-	opens, err := store.ListOpenFills(ctx, mid, "ZLEK25")
+	opens, err := store.ListOpenFills(ctx, mid, "ZLEK26")
 	if err != nil || len(opens) != 1 || opens[0].MatchedLots != 0 {
 		t.Fatalf("opens sai: %+v %v", opens, err)
 	}
 	if err := store.MarkFillMatched(ctx, "CP-FILL-I1", 4); err != nil {
 		t.Fatalf("MarkFillMatched: %v", err)
 	}
-	opens, err = store.ListOpenFills(ctx, mid, "ZLEK25")
+	opens, err = store.ListOpenFills(ctx, mid, "ZLEK26")
 	if err != nil || len(opens) != 1 || opens[0].MatchedLots != 4 {
 		t.Fatalf("opens sau mark sai: %+v %v", opens, err)
 	}
-	if err := store.AppendRealized(ctx, copy.MasterRealized{MasterID: mid, Symbol: "ZLEK25",
+	if err := store.AppendRealized(ctx, copy.MasterRealized{MasterID: mid, Symbol: "ZLEK26",
 		CloseIntent: "C1", OpenIntent: "CP-FILL-I1", Points: d("40"), Lots: 4}); err != nil {
 		t.Fatalf("AppendRealized: %v", err)
 	}

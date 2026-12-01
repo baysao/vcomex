@@ -355,11 +355,11 @@ type devSampleOrder struct {
 func seedDevSampleOrders(ctx context.Context, pool *pgxpool.Pool, subNo, customerID string) {
 	samples := []devSampleOrder{
 		// FILLED + khớp đủ: dòng khớp lệnh có dữ liệu đầy đủ.
-		{"DEV-ORD-0001", "ZLEK25", "BUY", "FILLED", 3, "1040.5000", 3},
+		{"DEV-ORD-0001", "ZLEK26", "BUY", "FILLED", 3, "1040.5000", 3},
 		// PARTIAL_FILLED + khớp một phần: lịch sử khớp phải hiện số lượng < lệnh.
-		{"DEV-ORD-0002", "ZLEK25", "SELL", "PARTIAL_FILLED", 5, "1038.0000", 2},
+		{"DEV-ORD-0002", "ZLEK26", "SELL", "PARTIAL_FILLED", 5, "1038.0000", 2},
 		// SENT, chưa khớp: lịch sử đặt lệnh có dòng, lịch sử khớp thì không.
-		{"DEV-ORD-0003", "ZLEK25", "BUY", "SENT", 1, "1042.0000", 0},
+		{"DEV-ORD-0003", "ZLEK26", "BUY", "SENT", 1, "1042.0000", 0},
 		// CANCELED: để UI không chỉ toàn trạng thái "thành công".
 		{"DEV-ORD-0004", "ZCEU26", "SELL", "CANCELED", 2, "650.0000", 0},
 	}

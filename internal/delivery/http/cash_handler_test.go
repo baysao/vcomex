@@ -164,7 +164,7 @@ func TestCashHandler_BalanceAndCost(t *testing.T) {
 		t.Fatalf("zero-default must be 0.0000: %v", env["data"])
 	}
 
-	req = httptest.NewRequest(http.MethodPut, "/api/v1/backoffice/cash/position-cost/SUB-NEW-1/ZLEK25",
+	req = httptest.NewRequest(http.MethodPut, "/api/v1/backoffice/cash/position-cost/SUB-NEW-1/ZLEK26",
 		strings.NewReader(`{"long_qty":10,"avg_long_cost":"1040.5000","avg_short_cost":"0.0000","version_id":1}`))
 	rec = httptest.NewRecorder()
 	mux.ServeHTTP(rec, req)
