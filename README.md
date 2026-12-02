@@ -2,9 +2,17 @@
 
 > Nền tảng giao dịch phái sinh hàng hóa thế hệ mới kết nối Sở Giao dịch Hàng hóa Việt Nam (MXV), xử lý khớp lệnh độ trễ thấp (< 5ms), kiểm soát rủi ro thời gian thực và quản trị nghiệp vụ môi giới/kế toán toàn diện.
 
-**Type:** Application  
-**Skill Loadout:** PAUL, AEGIS, ui-ux-pro-max, test-driven-development, microservices-architect  
-**Quality Gates:** Test coverage >= 85%, Strict financial precision (`shopspring/decimal` / `NUMERIC(18,4)`), Latency P99 < 5ms, OWASP Top 10 Security Audit pass  
+## In English
+
+VComex is a commodity derivatives trading platform for brokers connected to the Mercantile Exchange of Vietnam (MXV): order entry, real-time risk checks, and the brokerage and accounting back office. It is my own project, built from September 2026.
+
+- **Backend:** Go (clean architecture: `domain`, `usecase`, `adapter`, `delivery`, `infrastructure`), PostgreSQL via `pgx`, all money in `shopspring/decimal` and `NUMERIC(18,4)`, never floats.
+- **Clients:** Next.js 16 web trading app (`web/`) and a Flutter mobile app (`mobile/`).
+- **Local stack:** `docker compose up` starts PostgreSQL 16, Redis 7, Kafka, the order engine and the web app.
+- **Measured:** P99 under 5 ms on the core order path (risk check plus routing), from `BenchmarkPlaceOrder` in `internal/usecase/order/place_order_bench_test.go`. Run it with `go test -bench PlaceOrder ./internal/usecase/order/`. End-to-end HTTP/WebSocket latency is a separate, larger budget.
+- **Tests:** 178 Go test files.
+
+The rest of this document is in Vietnamese.
 
 ---
 
