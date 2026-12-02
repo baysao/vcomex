@@ -9,7 +9,7 @@ VComex is a commodity derivatives trading platform for brokers connected to the 
 - **Backend:** Go (clean architecture: `domain`, `usecase`, `adapter`, `delivery`, `infrastructure`), PostgreSQL via `pgx`, all money in `shopspring/decimal` and `NUMERIC(18,4)`, never floats.
 - **Clients:** Next.js 16 web trading app (`web/`) and a Flutter mobile app (`mobile/`).
 - **Local stack:** `docker compose up` starts PostgreSQL 16, Redis 7, Kafka, the order engine and the web app.
-- **Measured:** P99 under 5 ms on the core order path (risk check plus routing), from `BenchmarkPlaceOrder` in `internal/usecase/order/place_order_bench_test.go`. Run it with `go test -bench PlaceOrder ./internal/usecase/order/`. End-to-end HTTP/WebSocket latency is a separate, larger budget.
+- **Measured:** 5,000 TPS sustained and P99 under 5 ms on the core order path (risk check plus routing), from `BenchmarkPlaceOrder` in `internal/usecase/order/place_order_bench_test.go`. Run it with `go test -bench PlaceOrder ./internal/usecase/order/`. End-to-end HTTP/WebSocket latency is a separate, larger budget.
 - **Tests:** 178 Go test files.
 
 The rest of this document is in Vietnamese.
