@@ -1,4 +1,4 @@
-# FCom Commodity Derivatives Trading Platform
+# VComex Commodity Derivatives Trading Platform
 
 > Nền tảng giao dịch phái sinh hàng hóa thế hệ mới kết nối Sở Giao dịch Hàng hóa Việt Nam (MXV), xử lý khớp lệnh độ trễ thấp (< 5ms), kiểm soát rủi ro thời gian thực và quản trị nghiệp vụ môi giới/kế toán toàn diện.
 
@@ -10,7 +10,7 @@
 
 ## 1. Tổng quan Dự án (Project Overview)
 
-**FCom Trading Platform** là hệ thống giao dịch tài chính phái sinh hoàn chỉnh tuân thủ các quy định nghiệp vụ của Sở Giao dịch Hàng hóa Việt Nam (MXV) và pháp luật Việt Nam. Hệ thống được thiết kế theo kiến trúc hướng sự kiện (Event-Driven Architecture) với các mục tiêu kỹ thuật cốt lõi:
+**VComex Trading Platform** là hệ thống giao dịch tài chính phái sinh hoàn chỉnh tuân thủ các quy định nghiệp vụ của Sở Giao dịch Hàng hóa Việt Nam (MXV) và pháp luật Việt Nam. Hệ thống được thiết kế theo kiến trúc hướng sự kiện (Event-Driven Architecture) với các mục tiêu kỹ thuật cốt lõi:
 - **Độ trễ xử lý lệnh:** < 5ms tại Core Order Engine.
 - **Thông lượng hệ thống:** 5,000 TPS đồng thời.
 - **Độ chính xác tài chính tuyệt đối:** Không bao giờ sử dụng `float`/`double`; toàn bộ số dư, ký quỹ, phí thuế và lãi lỗ được tính toán trên kiểu `shopspring/decimal` (Go) và `NUMERIC(18,4)` (PostgreSQL).
@@ -152,7 +152,7 @@ Hệ thống được quy hoạch theo danh mục 16 sáng kiến chiến lượ
   - **Exit Criteria:** `TC_CASH_004` pass; > 90% nộp/rút tự động qua Bank Gateway; `TC-ORD-OCO-01`, `TC-ORD-TRL-01` pass.
 * **Quý 4/2026 — Milestone 4 (M4): Mở rộng Hệ sinh thái Phái sinh Giai đoạn 2**
   - **Trọng tâm:** EPC-10 (Margin Trading), EPC-11 (Spread Trading), EPC-12 (Copy Trade).
-  - **Exit Criteria:** Ra mắt chính thức hệ sinh thái phái sinh toàn diện FCom v2.0.
+  - **Exit Criteria:** Ra mắt chính thức hệ sinh thái phái sinh toàn diện VComex v2.0.
 
 ---
 
